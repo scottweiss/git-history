@@ -2,9 +2,10 @@
 // second or so, and here they fade into each other, with the work of those days
 // flying out from the capital.
 
-import { dateline } from './draw-land.js';
-import { HOUR, clamp, glow, plume } from './muster.js';
+import { glow, plume } from './camps.js';
+import { HOUR, clamp } from './muster.js';
 import { dated, name as nameOf } from './names.js';
+import { dateline } from './ornaments.js';
 import { pace } from './past.js';
 import { HIGH, WIDE, node } from './world.js';
 

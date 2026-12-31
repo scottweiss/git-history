@@ -1,10 +1,11 @@
 // Draws the land as it was, away from the page. Each moment is sent back as a
 // finished picture, and the page fades from one to the next.
 
-import { drawLand, parchment, shallows, wash } from './draw-land.js';
-import { PALETTES } from './ink.js';
+import { drawLand } from './draw-land.js';
 import { letter } from './names.js';
+import { parchment, shallows, wash } from './paper.js';
 import { Past } from './past.js';
+import { PALETTES } from './pen.js';
 import { build } from './world.js';
 
 const FONTS = { Fell: 'fell', 'Fell Italic': 'fell-italic', 'Fell Caps': 'fell-caps', Uncial: 'uncial' };

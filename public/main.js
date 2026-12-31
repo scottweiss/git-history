@@ -1,13 +1,15 @@
-import { drawLand, parchment, shallows, wash } from './draw-land.js';
-import { PALETTES } from './ink.js';
-import { HOUR, Muster, clamp, sigil } from './muster.js';
+import { sigil } from './camps.js';
+import { drawLand } from './draw-land.js';
+import { HOUR, Muster, clamp } from './muster.js';
 import { dated, letter, name as nameOf, plain } from './names.js';
+import { parchment, shallows, wash } from './paper.js';
+import { PALETTES } from './pen.js';
 import { Replay } from './replay.js';
 import { HIGH, WIDE, node } from './world.js';
 
 const POLL = 4000;
 const SPARE = 0.16; // how far the land is drawn past the window, for dragging
-const CLOSEST = 14;
+const CLOSEST = 40;
 const CALM = 33; // ms between frames when only flags and fires move
 
 const $ = (id) => document.getElementById(id);
@@ -34,8 +36,13 @@ const chronicle = [];
 const pal = () => PALETTES[moon ? 'moon' : 'day'];
 const fit = () => Math.min(innerWidth / WIDE, innerHeight / HIGH);
 const zoom = () => view.k / fit();
-// Banners grow a little as you come closer, and with the window.
-const scale = () => clamp(Math.min(innerWidth / 1500, innerHeight / 940), 0.72, 2) * clamp(zoom() ** 0.22, 0.9, 1.5);
+// From afar banners are signs, which hardly grow as you come closer. Up close
+// they stand on the land, as large as they are beside its trees and houses.
+const LIFE = 0.214; // map units to a unit of what moves
+function scale() {
+  const sign = clamp(Math.min(innerWidth / 1500, innerHeight / 940), 0.72, 2) * clamp(zoom() ** 0.22, 0.9, 1.5);
+  return (sign ** 4 + (view.k * LIFE) ** 4) ** 0.25;
+}
 
 function whole() {
   const k = fit();

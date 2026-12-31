@@ -31,10 +31,10 @@ export function build(land) {
   const { rivers, wet } = rain(land.name, provinces, areas, peaks, grid);
   world.rivers = rivers;
   const { spots, features, towns } = people(provinces, areas, peaks, wet, grid, world.capital);
-  Object.assign(world, { spots, towns, features: [...features, ...peaks].sort((a, b) => a.y - b.y) });
+  Object.assign(world, { spots, towns, features: yielding(world.capital, peaks, { spots, features, towns, wet }, grid).sort((a, b) => a.y - b.y) });
   world.areas = areas.map(({ x, y, angle, long, wide, size, spine }) => ({ x, y, angle, long, wide, size, spine }));
   world.cliffs = cliffs(world.coast);
-  world.hamlets = hamlets(provinces, spots, towns, world.features);
+  world.hamlets = hamlets(provinces, spots, towns, world.features, wet, grid, world.capital);
   world.realms = realms(provinces, grid);
   world.seas = seas(grid);
   world.travel = travel(peaks, grid);
@@ -463,6 +463,42 @@ function rain(name, provinces, areas, peaks, grid) {
   return { rivers, wet };
 }
 
+// The walls of the castle would hide the summit of a mountain close to it, or the
+// summit would stand in its name. So the mountain steps aside once all else has its
+// place, as little as it can, to where one sees all of it, and what grew there makes
+// room.
+function yielding(capital, peaks, { spots, features, towns, wet }, grid) {
+  const hidden = (x, y, { w, h }) => {
+    const [dx, dy] = [Math.abs(x - capital.x), y - capital.y];
+    const down = (Math.min(dy, 9) - dy) / h + 1;
+    return dy > -38 && ((down > 0 && dx < 28 + w * (dy > 9 ? 0.5 * down : 0.25)) || (dy > 9 && dy - h < 34 && dx < 32 + w * 0.2));
+  };
+  const under = (p, x, y) => ((x - p.x) / (p.w * 0.52)) ** 2 + ((y - p.y + p.h * 0.28) / (p.h * 0.46)) ** 2 < 1;
+  const large = [...peaks, ...features.filter((f) => f.type === 'pyramid' || f.type === 'mill')];
+  let rest = features;
+  for (const p of peaks) {
+    if (!hidden(p.x, p.y, p)) continue;
+    const free = (x, y) => {
+      const n = node(x, y);
+      return grid.owner[n] === p.province && grid.inland[n] > p.w * 0.4 && !wet[n] && !hidden(x, y, p)
+        && !large.some((o) => o !== p && Math.abs(o.x - x) < (o.w + p.w) * 0.42 && Math.abs(o.y - y) < 17)
+        && !towns.some((t) => Math.abs(t.x - x) < p.w * 0.5 + 9 && t.y > y - p.h && t.y < y + 15);
+    };
+    let best;
+    for (let far = 1; far < 70 && !best; far++) {
+      for (let i = 0; i < 48; i++) {
+        const [x, y] = [p.x + far * Math.cos((i * Math.PI) / 24), p.y + far * Math.sin((i * Math.PI) / 24)];
+        if (free(x, y)) best ??= [x, y];
+      }
+    }
+    if (!best) continue;
+    [p.x, p.y] = best;
+    spots[p.path] = [p.x, p.y - p.h * 0.35, p.province];
+    rest = rest.filter((f) => !under(p, f.x, f.y));
+  }
+  return [...rest, ...peaks];
+}
+
 const SHOWN = { rock: 0.5, wood: 0.92, field: 0.62, moor: 0.55, waste: 0.32 };
 const folderOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const FEATURES = { rock: 'hill', wood: 'tree', field: 'field', moor: 'tuft', waste: 'dune' };
@@ -512,11 +548,13 @@ function people(provinces, areas, peaks, wet, grid, capital) {
       const mid = free2[Math.min(many - 1, Math.floor(t * many))];
       spots[path] = [mid[0], mid[1], p.id];
       for (let n = Math.ceil(from * many - 0.5); n < Math.min(many, to * many - 0.5); n++) {
-        const [x, y] = free2[Math.max(0, n)];
+        const spot = free2[Math.max(0, n)];
         if (roll() > SHOWN[kind]) continue;
+        // Hills run out into the land, so they keep away from the shore.
+        const [x, y] = kind === 'rock' ? inward(grid, spot, gap * 0.62) : spot;
         // Each folder in a forest has its own kind of tree.
         const breed = kind === 'wood' ? hash(folderOf(path)) % 5 : 0;
-        features.push({ type: FEATURES[kind], x, y, w: gap, kb, path, breed, province: p.id, seed: Math.floor(roll() * 1e9) });
+        features.push({ type: FEATURES[kind], x, y, w: gap, kb, path, breed, province: p.id, inland: grid.inland[node(x, y)], seed: Math.floor(roll() * 1e9) });
       }
     });
     towns.push(...settle(p, spots, own));
@@ -527,8 +565,17 @@ function people(provinces, areas, peaks, wet, grid, capital) {
       for (const [path, , kb] of list) {
         const [x, y] = spots[path];
         if (kept.some(([a, b]) => Math.hypot(a - x, b - y) < 34) || own.some((k) => Math.abs(k.x - x) < k.w * 0.6 && y < k.y + 9 && y > k.y - k.h)) continue;
-        kept.push([x, y]);
-        features.push({ type, x, y: y + 4, w: type === 'mill' ? 13 : Math.min(30, 10 + 2.4 * Math.log2(kb)), kb, path, province: p.id, seed: hash(path) });
+        const w = type === 'mill' ? 13 : Math.min(30, 10 + 2.4 * Math.log2(kb));
+        // On firm ground as close to its file as there is any, with some air around it.
+        const firm = (air) => ([a, b]) => grid.owner[node(a, b)] === p.id && Math.hypot(a - capital.x, (b - capital.y) * 1.3) > 34 + w / 2
+          && [-1, -0.5, 0, 0.5, 1].every((k) => [0, 5, 7 + air].map((down) => node(a + k * (w / 2 + air), b + down)).every((n) => grid.high[n] > 0 && !wet[n]))
+          && !kept.some(([c, d]) => Math.hypot(a - c, b - d) < 34) && !own.some((k) => Math.abs(k.x - a) < k.w * 0.5 + w * 0.3 && b < k.y + 9 && b > k.y - k.h)
+          && !towns.some((t) => Math.abs(t.x - a) < 3.5 * t.size + w / 2 + air - 3 && b + 8 + 2 * air > t.y - 1.75 * t.size && b + 4 - w * 0.7 < t.y);
+        const near = Array.from({ length: 160 }, (_, i) => [x + Math.cos(i * 2.4) * 2.4 * Math.sqrt(i), y + Math.sin(i * 2.4) * 2.4 * Math.sqrt(i)]);
+        const at = near.find(firm(3)) ?? near.find(firm(-2)) ?? [x, y];
+        kept.push(at);
+        spots[path] = [...at, p.id];
+        features.push({ type, x: at[0], y: at[1] + 4, w, kb, path, province: p.id, seed: hash(path) });
       }
     }
   });
@@ -536,6 +583,18 @@ function people(provinces, areas, peaks, wet, grid, capital) {
   const large = features.filter((f) => f.type === 'pyramid' || f.type === 'mill');
   const clear = features.filter((f) => large.includes(f) || (!large.some((o) => Math.abs(o.x - f.x) < o.w * 0.75 && f.y < o.y + 5 && f.y > o.y - o.w * 0.9) && !towns.some((t) => Math.hypot(t.x - f.x, (t.y - f.y) * 1.25) < 10 + 2.6 * t.size)));
   return { spots, features: clear, towns };
+}
+
+// The nearest spot that lies this far from the sea, or as far as one gets.
+function inward({ inland, owner }, [x, y], far) {
+  const id = owner[node(x, y)];
+  for (let i = 0; i < 12 && inland[node(x, y)] < far; i++) {
+    const [a, b] = [inland[node(x + 10, y)] - inland[node(x - 10, y)], inland[node(x, y + 10)] - inland[node(x, y - 10)]];
+    const long = Math.hypot(a, b);
+    if (!long || owner[node(x + (a / long) * 1.5, y + (b / long) * 1.5)] !== id) break;
+    [x, y] = [x + (a / long) * 1.5, y + (b / long) * 1.5];
+  }
+  return [x, y];
 }
 
 // The larger folders in a province are its towns.
@@ -556,39 +615,56 @@ function settle(p, spots, own) {
     if (list.length < least || out.length >= 5) break;
     const x = list.reduce((n, s) => n + s[0], 0) / list.length;
     const y = list.reduce((n, s) => n + s[1], 0) / list.length;
-    // At the real spot nearest the middle that is clear of peaks and towns.
-    const ok = list.filter(
-      ([a, b]) => !out.some((t) => Math.hypot(t.x - a, t.y - b) < 40) && !own.some((k) => Math.abs(k.x - a) < k.w * 0.55 && b < k.y + 6 && b > k.y - k.h),
-    );
+    const size = Math.min(4, 1 + Math.log10(list.length) * 1.3);
+    // At the real spot nearest the middle that is clear of peaks and towns, and if
+    // there is one where no summit stands before its walls.
+    const clear = list.filter(([a, b]) => !out.some((t) => Math.hypot(t.x - a, t.y - b) < 40) && !own.some((k) => Math.abs(k.x - a) < k.w * 0.55 && b < k.y + 6 && b > k.y - k.h));
+    const open = clear.filter(([a, b]) => !own.some((k) => Math.abs(k.x - a) < 3.5 * size && b < k.y && b > k.y - k.h - 1.75 * size - 2));
+    const ok = open.length ? open : clear;
     if (!ok.length) continue;
     const at = ok.reduce((a, b) => (Math.hypot(b[0] - x, b[1] - y) < Math.hypot(a[0] - x, a[1] - y) ? b : a));
-    out.push({ name, path: p.path ? `${p.path}/${name}` : name, x: at[0], y: at[1], count: list.length, size: Math.min(4, 1 + Math.log10(list.length) * 1.3), province: p.id });
+    out.push({ name, path: p.path ? `${p.path}/${name}` : name, x: at[0], y: at[1], count: list.length, size, province: p.id });
   }
   return out;
 }
 
-// Folders deeper down, too small for a town.
-function hamlets(provinces, spots, towns, features) {
+// Every other folder with a few files is a hamlet, on open ground near them, if
+// there is room for one.
+function hamlets(provinces, spots, towns, features, wet, grid, capital) {
   const large = features.filter((f) => f.type === 'peak' || f.type === 'pyramid' || f.type === 'mill');
-  const done = [];
   const taken = new Set(towns.map((t) => t.path));
   const met = new Map();
   for (const p of provinces) {
     for (const [path] of p.files) {
       const home = folderOf(path);
       if (!home || home === p.path || taken.has(home)) continue;
-      if (!met.has(home)) met.set(home, []);
+      if (!met.has(home)) met.set(home, [p.id]);
       met.get(home).push(spots[path]);
     }
   }
-  return [...met].filter(([, list]) => list.length > 1).map(([path, list]) => {
-    // On open ground if one of its files lies there.
-    const open = list.find(([x, y]) => !large.some((f) => Math.abs(f.x - x) < f.w * 0.5 + 3 && y < f.y + 4 && y > f.y - (f.h ?? f.w)) &&
-      !towns.some((t) => Math.hypot(t.x - x, (t.y - y) * 1.7) < 6 + 4 * t.size) && !done.some(([a, b]) => Math.hypot(a - x, b - y) < 9));
-    const [x, y] = open ?? list[list.length >> 1];
-    done.push([x, y]);
-    return { path, name: path.slice(path.lastIndexOf('/') + 1), x, y, count: list.length };
-  });
+  const done = [];
+  // How far it is to the next hamlet, where 1 is as far as they are wide or high.
+  const room = ([x, y]) => done.reduce((least, h) => Math.min(least, Math.max(Math.abs(h.x - x) / 17, Math.abs(h.y - y) / 10)), 1);
+  const open = ([x, y], id) => {
+    const n = node(x, y);
+    return grid.owner[n] === id && grid.inland[n] >= 7 && !wet[n] && Math.hypot(capital.x - x, (capital.y - y) * 1.3) > 34 &&
+      !large.some((f) => Math.abs(f.x - x) < f.w * 0.5 + 3 && y < f.y + 4 && y > f.y - (f.h ?? f.w)) &&
+      !towns.some((t) => Math.hypot((t.x - x) / (3.5 * t.size + 8), (t.y - y) / (1.75 * t.size + 8)) < 1);
+  };
+  for (const [path, [id, ...list]] of met) {
+    if (list.length < 2) continue;
+    const [mx, my] = list[list.length >> 1];
+    const around = Array.from({ length: 100 }, (_, i) => [mx + Math.cos(i * 2.4) * 5 * Math.sqrt(i), my + Math.sin(i * 2.4) * 4 * Math.sqrt(i)]);
+    let [best, most] = [null, 0.5];
+    for (const spot of [...list, ...around]) {
+      if (most >= 1) break;
+      if (!open(spot, id)) continue;
+      const free = room(spot);
+      if (free > most) [best, most] = [spot, free];
+    }
+    if (best) done.push({ path, name: path.slice(path.lastIndexOf('/') + 1), x: best[0], y: best[1], count: list.length });
+  }
+  return done;
 }
 
 // Short strokes under the shores that face us, as if the land stood above the sea.
@@ -664,35 +740,254 @@ export function path(next, x, y) {
   return soften(line, 4);
 }
 
-// Roads between provinces. Later ones prefer to join those already there.
+// Roads between provinces. Later ones prefer to join those already there, and
+// where many go the same way there is only one road, as worn as all of them make
+// it. The `line` of each goes all the way, for those who travel on it. Its `parts`
+// are the stretches between two forks that no busier one uses, so the parts of all
+// of them together are the roads of the land, each of them once.
 export function pave(world, list) {
   const cost = world.travel.slice();
-  const at = new Map(world.provinces.map((p) => [p.path, world.areas[p.id]]));
-  const out = [];
-  for (const [a, b, worn] of list) {
-    const [from, to] = [at.get(a), at.get(b)];
-    if (!from?.size || !to?.size) continue;
-    const spot = (p) => (p === world.areas[0] ? world.capital : p);
-    const line = path(journey(cost, spot(to)), spot(from).x, spot(from).y);
-    for (let i = 0; i < line.length; i += 2) cost[step(line[i], line[i + 1])] = Math.min(cost[step(line[i], line[i + 1])], 0.45);
-    // Over the sea it is a ferry.
-    let part = [];
-    let sea = null;
-    const parts = [];
+  // One can cross a river, but no road follows its bed.
+  const off = (v) => v - Math.round(v / WAY) * WAY;
+  for (const { line } of world.rivers) {
     for (let i = 0; i < line.length; i += 2) {
-      const wet = world.high[node(line[i], line[i + 1])] <= 0;
-      if (wet !== sea && part.length) {
-        parts.push({ sea, line: [...part, line[i], line[i + 1]] });
-        part = [];
-      }
-      sea = wet;
-      part.push(line[i], line[i + 1]);
+      const at = step(line[i], line[i + 1]);
+      if (Math.hypot(off(line[i]), off(line[i + 1])) < 3) cost[at] = Math.max(cost[at], 3);
     }
-    parts.push({ sea, line: part });
-    out.push({ from: a, to: b, worn, line, parts: parts.filter((p) => p.line.length > 4), bridges: crossings(line, world.rivers) });
+  }
+  const ends = new Map(world.provinces.map((p) => [p.path, { ...world.areas[p.id], ...(p.id ? {} : world.capital) }]));
+  const spots = new Map(); // where the roads pass each point of the grid
+  const links = new Map(); // the way from one such point to the next, and whose it is
+  const met = new Map(); // how many of them meet at a point
+  const spans = new Set(); // the points that lie on a bridge
+  const roads = [];
+  for (const [from, to, worn] of [...list].sort((a, b) => b[2] - a[2])) {
+    const [start, end] = [ends.get(from), ends.get(to)];
+    if (!start?.size || !end?.size) continue;
+    const next = journey(cost, end);
+    const found = [];
+    for (let i = step(start.x, start.y); i >= 0; i = next[i]) found.push(i);
+    if (found.length < 2) continue;
+    const stops = aside(world, found, { links, spans, spots });
+    for (const i of stops) cost[i] = Math.min(cost[i], 0.45);
+    for (const [i, { x, y }] of [[stops[0], start], [stops.at(-1), end]]) if (!spots.has(i)) spots.set(i, [x, y]);
+    bend(world, stops, spots);
+    const road = { from, to, worn, stops };
+    roads.push(road);
+    stops.slice(1).forEach((b, n) => {
+      const a = stops[n];
+      if (!links.has(link(a, b))) {
+        const line = tread(world, [stops[n - 1] ?? a, a, b, stops[n + 2] ?? b].map((i) => spots.get(i)));
+        links.set(link(a, b), { road, line: a < b ? line : turned(line), used: 0 });
+        const over = crossings(line, world.rivers);
+        for (const i of [a, b]) {
+          met.set(i, (met.get(i) ?? 0) + 1);
+          if (over.some((at) => apart(at, spots.get(i)) < 3.5)) spans.add(i);
+        }
+      }
+      links.get(link(a, b)).used += worn * worn;
+    });
+  }
+  wind(world, [...links].map(([key, { line }]) => ({ a: Math.floor(key / (ACROSS * DOWN)), b: key % (ACROSS * DOWN), line })));
+  const bridges = [];
+  return roads.map((road) => {
+    const { stops, ...about } = road;
+    const line = [];
+    const own = [];
+    let last = null;
+    for (let n = 1; n < stops.length; n++) {
+      const [a, b] = [stops[n - 1], stops[n]];
+      const way = links.get(link(a, b));
+      const piece = a < b ? way.line : turned(way.line);
+      line.push(...(n > 1 ? piece.slice(2) : piece));
+      if (way.road !== road) last = null;
+      else if (last?.used === way.used && met.get(a) < 3) last.line.push(...piece.slice(2));
+      else own.push((last = { used: way.used, line: [...piece] }));
+    }
+    const parts = own.flatMap(({ used, line }) => ashore(world, line).map((p) => ({ ...p, worn: Math.sqrt(used) })));
+    const over = parts.filter((p) => !p.sea).flatMap((p) => crossings(p.line, world.rivers));
+    // Two roads that meet at a river share the bridge.
+    const fresh = over.filter(([x, y]) => {
+      const free = !bridges.some(([a, b]) => Math.hypot(a - x, b - y) < 8);
+      if (free) bridges.push([x, y]);
+      return free;
+    });
+    return { ...about, line, parts, bridges: fresh };
+  });
+}
+
+const link = (a, b) => Math.min(a, b) * ACROSS * DOWN + Math.max(a, b);
+const apart = ([ax, ay], [bx, by]) => Math.hypot(ax - bx, ay - by);
+const turned = (line) => {
+  const out = [];
+  for (let i = line.length - 2; i >= 0; i -= 2) out.push(line[i], line[i + 1]);
+  return out;
+};
+
+// No road turns off on a bridge. It goes along the bank to where the other one gets
+// there, and joins that one or leaves it at this point.
+function aside({ rivers }, stops, { links, spans, spots }) {
+  const grid = (i) => [(i % ACROSS) * WAY, Math.floor(i / ACROSS) * WAY];
+  const out = [stops[0]];
+  const go = (i) => (out.at(-2) === i ? out.pop() : out.push(i));
+  for (const b of stops.slice(1)) {
+    const a = out.at(-1);
+    const [on, off] = spans.has(b) ? [b, a] : [a, b];
+    if (spans.has(on) && !links.has(link(on, off))) {
+      const near = [-1, 0, 1].flatMap((r) => [-1, 0, 1].map((c) => on + r * ACROSS + c));
+      const bank = near.find((i) => i !== off && links.has(link(i, on)) && apart(grid(i), grid(off)) < 1.5 * WAY && !crossings([...grid(off), ...spots.get(i)], rivers).length);
+      if (bank) go(bank);
+    }
+    go(b);
   }
   return out;
 }
+
+// How high the land is between the points of the grid. The sea is below 0.
+function level({ high }, x, y) {
+  const [c, r] = [clamp(x / CELL, 0, COLS - 1.001), clamp(y / CELL, 0, ROWS - 1.001)];
+  const [u, v, i] = [c % 1, r % 1, Math.floor(r) * COLS + Math.floor(c)];
+  return (high[i] * (1 - u) + high[i + 1] * u) * (1 - v) + (high[i + COLS] * (1 - u) + high[i + COLS + 1] * u) * v;
+}
+
+// Finds the spots where a road passes the points of the grid: in soft bends, but
+// on the roads that are there already, and not in the water.
+function bend(world, stops, spots) {
+  const grid = stops.map((i) => [(i % ACROSS) * WAY, Math.floor(i / ACROSS) * WAY]);
+  const kept = stops.map((i) => spots.get(i));
+  let line = grid.flatMap((p, n) => kept[n] ?? p);
+  for (let t = 0; t < 5; t++) {
+    line = soften(line, 1);
+    kept.forEach((p, n) => p && ([line[2 * n], line[2 * n + 1]] = p));
+  }
+  stops.forEach((i, n) => {
+    if (kept[n]) return;
+    const [[a, b], [x, y]] = [grid[n], [line[2 * n], line[2 * n + 1]]];
+    let k = 0;
+    while (k < 1 && level(world, a, b) > 0 && level(world, x + (a - x) * k, y + (b - y) * k) < 3) k += 0.25;
+    spots.set(i, [x + (a - x) * k, y + (b - y) * k]);
+  });
+}
+
+// A spot on a road, or one beside it if a river rises there: a road goes around
+// the spring, on the side where no water runs off.
+const SPRING = 6;
+function around({ rivers }, x, y) {
+  for (const { line } of rivers) {
+    const [dx, dy] = [x - line[0], y - line[1]];
+    if (Math.hypot(dx, dy) > SPRING) continue;
+    const away = Math.atan2(line[1] - line[7], line[0] - line[6]);
+    const a = away + (1.1 / SPRING) * (dy * Math.cos(away) - dx * Math.sin(away));
+    return [line[0] + SPRING * Math.cos(a), line[1] + SPRING * Math.sin(a)];
+  }
+  return [x, y];
+}
+
+// The way between the middle two of four spots, wandering a little. It only
+// depends on where it is, so that roads meet however they come.
+const stray = noise('stray');
+function tread(world, [p, q, r, s]) {
+  const out = [];
+  for (let k = 0; k <= 4; k++) {
+    const t = k / 4;
+    const [x, y] = [0, 1].map((i) => q[i] + 0.5 * t * (r[i] - p[i] + t * (2 * p[i] - 5 * q[i] + 4 * r[i] - s[i] + t * (3 * (q[i] - r[i]) + s[i] - p[i]))));
+    const much = clamp(level(world, x, y) / 9, 0, 1);
+    out.push(...around(world, x + much * (2.6 * stray(x / 43, y / 43) + 0.9 * stray(x / 14, y / 14 + 50)), y + much * (2.6 * stray(x / 43 + 70, y / 43) + 0.9 * stray(x / 14 + 70, y / 14 + 50))));
+  }
+  return out;
+}
+
+// Roads bend around trees and fields, softly, as what pushes one point aside takes
+// those before and after it along. They stay as they are at bridges and shores and
+// where they end.
+function wind(world, links) {
+  const squares = new Map();
+  const square = (x, y) => Math.floor(x / 10) * 1000 + Math.floor(y / 10);
+  for (const { type, x, y, w } of world.features) {
+    if (type !== 'tree' && type !== 'field') continue;
+    if (!squares.has(square(x, y))) squares.set(square(x, y), []);
+    squares.get(square(x, y)).push({ x, y, room: type === 'tree' ? 2.2 : clamp(w * 0.33 + 1, 2.2, 5) });
+  }
+  const shared = new Map();
+  const points = [];
+  const point = (x, y) => points[points.push({ x, y, dx: 0, dy: 0, next: [] }) - 1];
+  const ways = links.map(({ a, b, line }) => {
+    const own = [];
+    for (let i = 0; i < line.length; i += 2) {
+      const end = i ? (i === line.length - 2 ? b : null) : a;
+      if (end !== null && !shared.has(end)) shared.set(end, point(line[i], line[i + 1]));
+      own.push(end === null ? point(line[i], line[i + 1]) : shared.get(end));
+      if (i) {
+        own.at(-1).next.push(own.at(-2));
+        own.at(-2).next.push(own.at(-1));
+      }
+    }
+    for (const [x, y] of crossings(line, world.rivers)) for (const p of own) p.still ||= Math.hypot(p.x - x, p.y - y) < 6;
+    return own;
+  });
+  for (const p of points) p.still ||= p.next.length < 2 || level(world, p.x, p.y) < 5;
+  // What is too close to a stretch, and on which side of it the road goes by.
+  const near = ways.flatMap((own) => {
+    const met = new Set(own.flatMap(({ x, y }) => [-10, 0, 10].flatMap((a) => [-10, 0, 10].map((b) => square(x + a, y + b)))));
+    return [...met].flatMap((key) => squares.get(key) ?? []).flatMap((it) => {
+      let best = null;
+      for (let i = 1; i < own.length; i++) {
+        const [p, q] = [own[i - 1], own[i]];
+        const [ux, uy] = [q.x - p.x, q.y - p.y];
+        const long = Math.hypot(ux, uy) || 1;
+        const t = clamp(((it.x - p.x) * ux + (it.y - p.y) * uy) / long ** 2, 0, 1);
+        const far = Math.hypot(p.x + ux * t - it.x, p.y + uy * t - it.y);
+        const side = (it.x - p.x) * uy - (it.y - p.y) * ux > 0 ? 1 : -1;
+        if (far < (best?.far ?? it.room + 1)) best = { ...it, own, far, nx: (-uy / long) * side, ny: (ux / long) * side };
+      }
+      return best ?? [];
+    });
+  });
+  for (let round = 0; round < 14; round++) {
+    for (const p of points) {
+      const n = p.next.length || 1;
+      [p.ax, p.ay] = p.still ? [0, 0] : [0.4 * p.dx + (0.6 / n) * p.next.reduce((v, q) => v + q.dx, 0), 0.4 * p.dy + (0.6 / n) * p.next.reduce((v, q) => v + q.dy, 0)];
+    }
+    for (const p of points) [p.dx, p.dy] = [p.ax, p.ay];
+    for (const { x, y, room, own, nx, ny } of near) {
+      for (const p of own) {
+        const [rx, ry] = [p.x + p.dx - x, p.y + p.dy - y];
+        const off = rx * nx + ry * ny;
+        const past = Math.max(0, Math.abs(rx * ny - ry * nx) - 1.3);
+        const push = past < room ? Math.sqrt(room ** 2 - past ** 2) - off : 0;
+        if (push > 0 && !p.still) [p.dx, p.dy] = [p.dx + nx * push, p.dy + ny * push];
+      }
+    }
+  }
+  links.forEach(({ line }, n) => ways[n].forEach((p, i) => ([line[2 * i], line[2 * i + 1]] = [p.x + p.dx, p.y + p.dy])));
+}
+
+// Cuts a stretch where it meets the shore. Over the sea it is a ferry, unless it
+// is only a few steps to the other side.
+const FERRY = 6;
+function ashore(world, line) {
+  const parts = [{ sea: level(world, line[0], line[1]) <= 0, line: line.slice(0, 2) }];
+  for (let i = 2; i < line.length; i += 2) {
+    const [ax, ay, bx, by] = line.slice(i - 2, i + 2);
+    const [a, b] = [level(world, ax, ay), level(world, bx, by)];
+    if (b <= 0 !== parts.at(-1).sea) {
+      const shore = [ax + ((bx - ax) * a) / (a - b), ay + ((by - ay) * a) / (a - b)];
+      parts.at(-1).line.push(...shore);
+      parts.push({ sea: b <= 0, line: shore });
+    }
+    parts.at(-1).line.push(bx, by);
+  }
+  return parts.reduce((out, p) => {
+    const last = out.at(-1);
+    const [before, long] = [last ? length(last.line) : Infinity, length(p.line)];
+    if (!last || (Math.min(before, long) > FERRY && last.sea !== p.sea)) return [...out, p];
+    if (long > before) last.sea = p.sea;
+    last.line.push(...p.line.slice(2));
+    return out;
+  }, []);
+}
+
+const length = (line) => line.reduce((sum, v, i) => (i < 2 || i % 2 ? sum : sum + Math.hypot(v - line[i - 2], line[i + 1] - line[i - 1])), 0);
 
 // Where a road crosses a river, and which way it goes there.
 function crossings(road, rivers) {
