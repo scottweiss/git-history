@@ -1,94 +1,86 @@
 # mini-git-viz
 
-A quiet wall print of a git repo. No names, no text. There are four prints, and `v` switches between them:
-
-- **Trunk:** one trunk, with branches that curve out of it and back in.
-- **Marbled ink:** the repo as drops of ink on still water.
-- **Growth rings:** the trunk seen from its end, with a ring for every merge.
-- **Loom:** the repo as cloth, with a band woven for every merge.
-
-The address remembers the choice, so http://localhost:4321/#ink always opens the ink.
-
-`o` turns on black for an OLED screen, in any print: http://localhost:4321/#rings+oled. There the picture keeps drifting and the colors slowly turn into others, so nothing stays on the same pixels for long.
-
-## Trunk
-
-- **Pale branch:** open, with no pull request yet, or only a draft.
-- **Full-color branch:** has an open pull request. In a local repo, one that has been pushed.
-- **Circle on the trunk:** something merged. Longer-lived work leaves a bigger circle, and its branch goes pale.
-- **Branch out in front:** the one committed to last.
-- **Color:** the author. The four most active people each get one; everyone else and bots are gray. With a single author, color varies by branch.
-
-It opens on the present state and then holds still. A commit moves it one step, and a merge moves it far enough to curve the branch back in. After a long absence it jumps straight to the present instead of catching up.
-
-Distances are for looks, not measurement: branches are drawn long enough to curve well, and very long ones are shortened.
-
-## Marbled ink
-
-- **Ink on the water:** something merged. The newest lands near the middle and pushes everything before it outward, so older work is stretched into thin rings. Longer-lived work makes a bigger drop, more commits stir the water more, and a quiet spell leaves more clear water.
-- **Round drop at the edge:** an open branch, larger with more commits. It is pale or full-color for the same reasons as on the trunk, and when it merges it glides in and spreads.
-- **Ripple:** a commit, starting from its branch, or from the middle for the trunk.
-- **Dark dot:** the trunk, shown only while nothing has merged yet.
-
-It holds still between events too. It keeps the last 40 merges, and the oldest pale before they go. A reload gives the same marbling, because each drop depends only on its own merge and the ones around it.
-
-## Growth rings
-
-- **Ring:** something merged, the newest on the outside. The more lines it changed, the thicker it is, and the more files, the more fine lines are in it.
-- **Direction:** the area of the repo. A ring is thickest on the side of what it changed, so the outline takes the shape of the work.
-- **Dark line:** a quiet spell. The longer it was, the thicker the line.
-- **Knot at the edge:** an open branch, facing the area it changes, with a ring for each commit. The wood closes over it when it merges, and work that was open for more than an hour leaves a scar.
-- **Swell through the wood:** a commit.
-
-## Loom
-
-- **Hanging threads:** the areas of the repo, wider for the ones that change more often.
-- **Band of cloth:** something merged, the newest at the top. Its thread lies on top in the areas it changed and hides behind the others. More lines make a taller band, and the dark rows in it are deleted lines.
-- **Plain band:** a quiet spell.
-- **Loose thread above the cloth:** an open branch. When it merges it is beaten into the cloth and the rest of its band is woven.
-- **Plucked threads:** a commit, in the areas its branch changes.
-
-These two never hold quite still: the light goes round them every 100 seconds. If the computer is set to reduce motion, they do. The areas are up to nine folders, chosen when the server starts.
-
-## Run it
-
-Needs Node 22 or later. There is nothing to install.
+A git repo as a hand-inked map, with the work on it as armies, camps and battles.
 
 ```bash
-npm start -- owner/name        # a GitHub repo, private ones included
-npm start -- /path/to/repo     # a repo on this computer
-npm run demo                   # made-up activity
+npm start -- /path/to/repo
 ```
 
-Then open http://localhost:4321. Press `f` or double-click for full screen, and `v` for the other print.
+Then open http://localhost:4322. It needs Node 22 or later and git 2.38 or later. There is nothing to install.
 
-GitHub repos are read through the [`gh`](https://cli.github.com) command, so run `gh auth login` once first. They are checked every minute, local repos every five seconds. Nothing is ever written to either: a local repo is not fetched, so it shows what your last `git fetch` or `git pull` brought in.
+## The land
+
+The land is the file tree of the trunk. It changes slowly, and nothing on it ever moves.
+
+- **Realms and provinces:** folders, larger the more is in them. The folders at the top are realms, with red borders between them.
+- **Mountains:** the biggest code files. Each peak is one file, and the ranges stand where the bulk of the code is.
+- **Hills, forests, farmland, moors and deserts:** other code, tests, docs, settings, and generated files or data.
+- **Towns:** the larger folders inside a province.
+- **The castle:** the trunk.
+- **Roads:** provinces that change together, worn deeper the more often they do. Dotted lines at sea are ferries.
+- **Ruins:** a province whose files are all gone.
+
+Rivers, ships and the sea serpent mean nothing. They just belong on a map.
+
+## What happens on it
+
+- **House:** an agent or a person. A prefix used by three or more branches, as in `pip/faster-tests`, is a house, unless it says what kind of work it is, such as `fix/`. Otherwise it is the author.
+- **Banner with tents:** a branch with work that has not landed, on the file it changes most. Branches of one house that are close together show as one army, with their number on the banner. Come closer and they part.
+- **Campfire:** a commit in the last hour.
+- **Figure with a lantern:** edited files that are not committed yet, in any working folder of the repo.
+- **Color on the land:** where work was done lately, in the color of the house that did most of it. It fades back to bare ink.
+- **Crossed swords in a burst:** branches in conflict, with the number of them. Each would conflict with at least one of the others if they met. Nobody has to merge anything for this to show. Arrows come from the armies that take part.
+- **Plain crossed spears, close up:** branches on the same file that would still merge cleanly.
+- **Red cross:** the branch conflicts with the trunk.
+- **Small pennant:** something landed in the last 24 hours.
+
+New branches march out from the castle, and the chronicle tells what happened.
+
+## Looking around
+
+Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one.
+
+| Key | |
+| --- | --- |
+| `0` or `Esc` | The whole map |
+| `m` | Moonlight, for a dark room |
+| `n` | Hide all names |
+| `f` | Full screen |
+
+The address remembers the last two looks: http://localhost:4322/#moon+bare
+
+## How fresh it is
+
+The map reads the clone on this computer every four seconds and never fetches. Commits made in any working folder of that clone show at once. Work from elsewhere shows after something runs `git fetch` there, and the houses panel says when that last was, in red after half an hour. Uncommitted work can take a minute or so to show, longer in a repo with many large working folders.
+
+Nothing is written to the repo. To find conflicts, merges are tried out with the results kept in a temporary folder. The only trace is that git may renew the date of objects it already has.
 
 ## Settings
 
-Copy `config.example.json` to `config.json` to change anything:
+Copy `realm.example.json` to `realm.json` to change anything:
 
 | Setting | Meaning |
 | --- | --- |
 | `repo` | Used when none is given on the command line |
-| `trunk` | The trunk branch. `null` uses the repo's default branch |
-| `colorBy` | `author`, `branch`, or `auto` |
-| `staleDays` | Lines with no activity for this long are left out |
-| `maxLines` | Open lines shown at once, up to 6 |
-| `ignore` | Long-lived branches that should not appear as lines |
-| `port` | Where the page is served, on this computer only |
+| `trunk` | The trunk branch of that repo. `null` uses the default branch |
+| `title` | The name on the map of that repo. `null` uses the folder's name |
+| `days` | Branches without a commit for this long are left out |
+| `most` | Most branches shown at once |
+| `fade` | Hours for the color of work to fade by half |
+| `ignore` | Long-lived branches that are not work |
+| `port` | Where the page is served, on this computer only. `PORT=4323 npm start -- /other/repo` shows a second map |
 
-Colors are remembered in `.state/`. Delete that folder to assign them again.
-
-## Limits
-
-A local repo cannot tell that a branch was squash-merged, unless the commit subject ends in a pull request number such as `(#12)`. GitHub repos do not have this problem.
+Where everything is on the map is kept in `.atlas/`. Delete that folder to have the land surveyed again.
 
 ## Layout
 
-- `server.js` serves the page and the latest snapshot
-- `src/` reads GitHub or a local repo and strips out names
-- `public/feed.js` turns each snapshot into events: a branch opened, a commit, a merge
-- `public/scene.js`, `ink.js`, `rings.js` and `loom.js` are the four compositions and their motion
-- `public/main.js` draws the first two, and `draw-rings.js` and `draw-loom.js` hold the shaders for the others
+- `server.js` serves the page, the land and the news
+- `src/survey.js` turns the file tree into provinces and gives each file its place
+- `src/life.js` finds the branches, battles, heat and roads, and `src/houses.js` whose they are
+- `public/world.js` shapes the land in a worker, and `names.js` names it
+- `public/ink.js` is the pen, `draw-land.js` draws the sheet and `muster.js` what moves on it
 - `npm test` runs the tests
+
+The lettering is IM Fell English by Igino Marini and Uncial Antiqua by Astigmatic, both under the SIL Open Font License in `public/fonts/`.
+
+The four quiet prints this began as are on the `main` branch.

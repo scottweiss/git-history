@@ -2,10 +2,10 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "demo",
+      "name": "map",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "demo"],
-      "port": 4321
+      "runtimeArgs": ["start"],
+      "port": 4322
     }
   ]
 }

@@ -1,13 +1,12 @@
 {
   "name": "mini-git-viz",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "A quiet wall print of a git repo: one trunk, short lines, full circles.",
+  "description": "A git repo as a hand-inked map, with the work on it as armies, camps and battles.",
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node server.js",
-    "demo": "node server.js --demo",
     "test": "node --test"
   }
 }

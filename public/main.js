@@ -1,333 +1,584 @@
-import { Scene, ease, W, H, X0, TOP, BOT, BAR } from './scene.js';
-import { Ink, SIZE, crest } from './ink.js';
-import { Rings } from './rings.js';
-import { drawRings } from './draw-rings.js';
-import { Loom } from './loom.js';
-import { drawLoom } from './draw-loom.js';
-import { drift, palette } from './palette.js';
+import { drawLand, parchment, shallows, wash } from './draw-land.js';
+import { PALETTES } from './ink.js';
+import { HOUR, Muster, clamp, sigil } from './muster.js';
+import { letter, name as nameOf, plain } from './names.js';
+import { HIGH, WIDE } from './world.js';
 
-const POLL = 5000;
-const SHARPEST = 2; // most device pixels per pixel for the shaded prints
-const PIXELS = 6e6; // and most of them in all, which matters on a 4K screen
-const CALM = 30; // ms between frames while nothing is happening
-const LIGHT = 100; // seconds for the light to go round once
-const TAU = 2 * Math.PI;
+const POLL = 4000;
+const SPARE = 0.16; // how far the land is drawn past the window, for dragging
+const CLOSEST = 14;
+const CALM = 33; // ms between frames when only flags and fires move
 
-const canvas = document.getElementById('print');
-const ctx = canvas.getContext('2d');
-const glass = document.getElementById('glass');
+const $ = (id) => document.getElementById(id);
+const landCanvas = $('land');
+const lifeCanvas = $('life');
 const still = matchMedia('(prefers-reduced-motion: reduce)');
+const muster = new Muster();
+const worker = new Worker('/worker.js', { type: 'module' });
 
-// Each way of showing the repo. `v` goes to the next one and `o` switches to
-// black for an OLED screen. The address remembers both:
-// http://localhost:4321/#rings+oled
-const VIEWS = {
-  trunk: {
-    Scene,
-    size: [W, H],
-    draw: drawTrunk,
-    label: 'A vertical trunk with branches curving out of it, and circles where they merged back',
-  },
-  ink: {
-    Scene: Ink,
-    size: [SIZE, SIZE],
-    draw: drawInk,
-    label: 'Marbled ink: a ring for each merge, the newest in the middle, with open branches as drops around it',
-  },
-  rings: {
-    Scene: Rings,
-    shade: drawRings,
-    label: 'Growth rings: a ring of wood for each merge, with open branches as knots at the edge',
-  },
-  loom: {
-    Scene: Loom,
-    shade: drawLoom,
-    label: 'A loom: a band of cloth for each merge, with open branches as loose threads above it',
-  },
-};
-let gl = null;
-let oled = false;
-let PAPER;
-let PAPER_CSS;
-let INK;
-let INK_CSS;
-let COLORS;
-let view;
-let scene;
-let latest = null;
-let running = false;
-let before = 0;
+let world = null;
+let life = null;
+let labels = null;
+let roads = [];
+let sheets = {}; // drawn once: paper, water and the wash of color
+let view = { k: 1, x: 0, y: 0 };
+let drawn = null; // the view the land was last drawn for
+let moon = false;
+let names = true;
+let over = null;
+let pointer = null;
+let flight = null;
+const chronicle = [];
 
-const tint = (c, k) => `rgb(${COLORS[c].map((v, i) => Math.round(PAPER[i] + (v - PAPER[i]) * k))})`;
+const pal = () => PALETTES[moon ? 'moon' : 'day'];
+const fit = () => Math.min(innerWidth / WIDE, innerHeight / HIGH);
+const zoom = () => view.k / fit();
+// Banners grow a little as you come closer, and with the window.
+const scale = () => clamp(Math.min(innerWidth / 1500, innerHeight / 940), 0.72, 2) * clamp(zoom() ** 0.22, 0.9, 1.5);
 
-function trace(l) {
-  const from = Math.max(l.f, scene.cam - H);
-  ctx.beginPath();
-  ctx.moveTo(X0 + scene.x(l, from), scene.y(from));
-  for (let u = from + 2; u < l.tip; u += 2) ctx.lineTo(X0 + scene.x(l, u), scene.y(u));
-  ctx.lineTo(X0 + scene.x(l, l.tip), scene.y(l.tip));
+function whole() {
+  const k = fit();
+  return { k, x: (innerWidth - WIDE * k) / 2, y: (innerHeight - HIGH * k) / 2 };
+}
+function hold(v) {
+  const k = clamp(v.k, fit() * 0.9, fit() * CLOSEST);
+  // Some of the sheet always stays in the window.
+  const [w, h] = [WIDE * k, HIGH * k];
+  return { k, x: clamp(v.x, innerWidth * 0.6 - w, innerWidth * 0.4), y: clamp(v.y, innerHeight * 0.6 - h, innerHeight * 0.4) };
 }
 
-// A drawn-by-shader view keeps its paint between visits.
-function shaded(v) {
-  gl ??= glass.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'low-power' });
-  v.paint ??= v.shade(gl);
-  return v.paint;
-}
+// ---- The land ----
 
-function dye() {
-  const { paper, ink, colors } = palette(oled, Date.now() / 1000);
-  [PAPER, INK, COLORS] = [paper, ink, colors];
-  [PAPER_CSS, INK_CSS] = [`rgb(${paper})`, `rgb(${ink})`];
-}
-
-// The light, and on an OLED screen where things are, follow the clock on the
-// wall. So a reload carries on from the same place.
-function drawShaded() {
-  const dpr = Math.min(SHARPEST, window.devicePixelRatio || 1, Math.sqrt(PIXELS / (innerWidth * innerHeight)));
-  const width = Math.round(innerWidth * dpr);
-  const height = Math.round(innerHeight * dpr);
-  if (glass.width !== width || glass.height !== height) Object.assign(glass, { width, height });
-  gl.viewport(0, 0, width, height);
-  const now = Date.now() / 1000;
-  const [across, down] = drift(oled, now);
-  const flat = (c) => c.map((v) => v / 255);
-  shaded(view)(scene, {
-    width,
-    height,
-    clock: still.matches ? 0 : performance.now() / 1000,
-    light: still.matches ? 2.2 : ((now % LIGHT) / LIGHT) * TAU,
-    spin: oled ? ((now % 2400) / 2400) * TAU : 0,
-    slide: oled ? (now / 6) % 384 : 0,
-    fell: oled ? 0.24 + 0.1 * Math.sin((now / 780) * TAU) : 0.22,
-    shift: [across * width, down * height],
-    paper: flat(PAPER),
-    ink: flat(INK),
-    colors: COLORS.flatMap(flat),
-    oled: oled ? 1 : 0,
+let later;
+function redraw() {
+  clearTimeout(later);
+  if (!world || !labels) return;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const [mx, my] = [Math.round(innerWidth * SPARE), Math.round(innerHeight * SPARE)];
+  const [w, h] = [innerWidth + 2 * mx, innerHeight + 2 * my];
+  if (landCanvas.width !== Math.round(w * dpr) || landCanvas.height !== Math.round(h * dpr)) {
+    Object.assign(landCanvas, { width: Math.round(w * dpr), height: Math.round(h * dpr) });
+    Object.assign(landCanvas.style, { width: `${w}px`, height: `${h}px` });
+  }
+  const ctx = landCanvas.getContext('2d', { alpha: false });
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const look = moon ? 'moon' : 'day';
+  sheets[`paper ${look}`] ??= parchment(moon);
+  sheets[`water ${look}`] ??= shallows(world, pal());
+  if (life) sheets[`wash ${look}`] ??= wash(world, only(life.heat), muster.find, (house) => muster.color(house, pal()), pal());
+  drawLand(ctx, world, { k: view.k, x: view.x + mx, y: view.y + my }, {
+    width: w, height: h, pal: pal(), fit: fit(), names, labels, roads, made: made(),
+    paper: sheets[`paper ${look}`], water: sheets[`water ${look}`], paint: sheets[`wash ${look}`],
   });
+  drawn = { ...view, mx, my };
+  slide();
 }
 
-function draw() {
-  dye();
-  if (view.shade) return drawShaded();
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.round(innerWidth * dpr);
-  const h = Math.round(innerHeight * dpr);
-  if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
-  const [across, down] = view.size;
-  const k = Math.min(w / across, h / down);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const [right, under] = drift(oled, Date.now() / 1000);
-  ctx.setTransform(k, 0, 0, k, (w - across * k) / 2 + right * w, (h - down * k) / 2 + under * h);
-  view.draw();
+const only = (heat) => (muster.only ? heat.filter((h) => h[2] === muster.only) : heat);
+
+// Until the land is drawn again, the last drawing is moved to where it should be.
+function slide() {
+  if (!drawn) return;
+  const k = view.k / drawn.k;
+  landCanvas.style.transform = `translate(${view.x - (drawn.x + drawn.mx) * k}px, ${view.y - (drawn.y + drawn.my) * k}px) scale(${k})`;
 }
-
-function drawTrunk() {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, W, BOT);
-  ctx.clip();
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = BAR;
-  // Merged branches first, so open ones pass over them.
-  const order = [...scene.lines].sort((a, b) => (a.m === null) - (b.m === null) || a.f - b.f);
-  for (const l of order) {
-    if (l.tip - l.f < 0.5) continue;
-    trace(l);
-    ctx.strokeStyle = tint(l.color, (0.4 + 0.6 * ease(l.p) * (1 - ease(l.k))) * ease(l.fade));
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  ctx.fillStyle = INK_CSS;
-  ctx.fillRect(X0 - BAR / 2, TOP, BAR, BOT - TOP);
-
-  for (const c of scene.circles) {
-    const y = scene.y(c.u);
-    const r = c.r * ease(c.t / 1.8) * ease((BOT - y) / 80);
-    if (r < 0.1) continue;
-    ctx.beginPath();
-    ctx.arc(X0, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = tint(c.color, 1);
-    ctx.fill();
-  }
-}
-
-// A closed curve that passes smoothly through every point.
-function loop(p) {
-  const n = p.length;
-  let [ax, ay, bx, by] = [p[n - 2], p[n - 1], p[0], p[1]];
-  let before = Math.hypot(bx - ax, by - ay);
-  let [hx, hy] = [0, 0]; // from the point to its handles, for a side of length 1
-  const turn = (cx, cy, after) => {
-    const k = 1 / (3 * (before + after) || 1);
-    hx = (cx - ax) * k;
-    hy = (cy - ay) * k;
-  };
-  let side = Math.hypot(p[2] - bx, p[3] - by);
-  turn(p[2], p[3], side);
-  ctx.beginPath();
-  ctx.moveTo(bx, by);
-  for (let i = 2; i <= n; i += 2) {
-    const [ox, oy] = [bx + hx * side, by + hy * side];
-    [ax, ay, bx, by] = [bx, by, p[i % n], p[(i + 1) % n]];
-    before = side;
-    const [cx, cy] = [p[(i + 2) % n], p[(i + 3) % n]];
-    side = Math.hypot(cx - bx, cy - by);
-    turn(cx, cy, side);
-    ctx.bezierCurveTo(ox, oy, bx - hx * before, by - hy * before, bx, by);
-  }
-}
-
-function dot(x, y, r, color) {
-  ctx.beginPath();
-  ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.fill();
-}
-
-function drawInk() {
-  ctx.translate(SIZE / 2, SIZE / 2);
-  ctx.scale(scene.view.zoom, scene.view.zoom);
-  ctx.translate(-scene.view.x, -scene.view.y);
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 0.7;
-  ctx.strokeStyle = PAPER_CSS;
-  for (const d of scene.drops) {
-    const ink = tint(d.color, d.shade * d.s);
-    scene.outlines(d).forEach((p, i) => {
-      loop(p);
-      ctx.fillStyle = i % 2 ? ink : PAPER_CSS;
-      ctx.fill();
-      // Ink squeezed too thin to draw evenly is better left out.
-      if (i % 2 === 0) ctx.stroke();
-    });
-  }
-  for (const m of scene.moves) {
-    if (m.type !== 'ripple') continue;
-    const { front, k } = crest(m);
-    ctx.lineWidth = 1.4 * (1 - k);
-    ctx.strokeStyle = m.color === null ? INK_CSS : tint(m.color, 1);
-    ctx.globalAlpha = 0.7 * (1 - k);
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, front, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  for (const l of scene.floats) {
-    const [x, y] = scene.spot(l);
-    // Clear water around it, so it can be told from the ink it passes over.
-    if (l.landing) dot(x, y, l.r + 3, PAPER_CSS);
-    dot(x, y, l.r, tint(l.color, (0.4 + 0.6 * ease(l.p)) * ease(l.fade)));
-  }
-  dot(0, 0, scene.heart.r, INK_CSS);
-}
-
-function frame(now) {
-  // Slow light needs fewer frames than a merge does.
-  if (!scene.active && now - before < CALM) return requestAnimationFrame(frame);
-  // Small steps keep the speed true on a slow screen. After a long pause, such
-  // as a hidden tab, it carries on from where it was.
-  let left = Math.min(1, Math.max(0, (now - before) / 1000));
-  before = now;
-  for (; left > 0; left -= 0.05) scene.tick(Math.min(0.05, left));
-  draw();
-  running = scene.active || alive();
-  if (running) requestAnimationFrame(frame);
-}
-
-// Some prints keep moving when nothing happens, and on black they all do.
-const alive = () => !still.matches && Boolean(view.shade || oled);
-
-function wake() {
-  if (still.matches) {
-    for (let i = 0; scene.active && i < 8000; i++) scene.tick(0.05);
-    draw();
-  } else if (!running && (scene.active || alive())) {
-    running = true;
-    before = performance.now();
-    requestAnimationFrame(frame);
-  }
-}
-
-function show() {
-  if (scene.apply(latest)) {
-    draw();
-    if (!still.matches) (view.shade ? glass : canvas).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1200, easing: 'ease' });
-  }
+function move(v) {
+  view = hold(v);
+  slide();
+  clearTimeout(later);
+  later = setTimeout(redraw, 130);
   wake();
 }
 
-// Starts the view named in the address, laid out as things stand now.
-function choose() {
-  const [name, ...more] = location.hash.slice(1).split('+');
-  view = VIEWS[name] ?? VIEWS.trunk;
-  oled = more.includes('oled');
-  if (view.shade) {
-    try {
-      shaded(view);
-    } catch (error) {
-      console.error(`This print needs WebGL 2: ${error.message}`);
-      view = VIEWS.trunk;
-    }
-  }
-  scene = new view.Scene();
-  const used = view.shade ? glass : canvas;
-  for (const c of [glass, canvas]) c.hidden = c !== used;
-  used.setAttribute('aria-label', view.label);
-  document.documentElement.classList.toggle('oled', oled);
-  if (latest) show();
-  else draw();
-}
-function go(name, black) {
-  history.replaceState(null, '', `#${name}${black ? '+oled' : ''}`);
-  choose();
-}
-const nameOf = (v) => Object.keys(VIEWS).find((name) => VIEWS[name] === v);
-function nextView() {
-  const names = Object.keys(VIEWS);
-  go(names[(names.indexOf(nameOf(view)) + 1) % names.length], oled);
+function made() {
+  const day = new Date();
+  const n = day.getDate();
+  const nth = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th';
+  const month = day.toLocaleString('en', { month: 'long' });
+  const lands = world.provinces.filter((p) => p.count).length;
+  return [`as it stood on the ${n}${nth} of ${month}, ${day.getFullYear()}`, `${world.files.toLocaleString('en')} places in ${lands} lands`];
 }
 
-async function poll() {
-  try {
-    const res = await fetch('/api/snapshot', { cache: 'no-store' });
-    if (res.ok) {
-      latest = await res.json();
-      show();
-    }
-  } catch {
-    // The server is away: keep showing what is there and try again.
-  }
-  // Ask often until there is something to show.
-  setTimeout(poll, scene.heard === null ? 1000 : POLL);
+// ---- What moves ----
+
+function drawLife() {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const [w, h] = [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)];
+  if (lifeCanvas.width !== w || lifeCanvas.height !== h) Object.assign(lifeCanvas, { width: w, height: h });
+  const ctx = lifeCanvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (!world || !life) return;
+  muster.draw(ctx, { ...view, height: innerHeight }, { pal: pal(), scale: scale(), clock: still.matches ? 0 : performance.now() / 1000, over, zoom: zoom() });
 }
+
+let running = false;
+let before = 0;
+function frame(now) {
+  if (!flight && !muster.active && now - before < CALM) return requestAnimationFrame(frame);
+  const dt = Math.min(0.1, Math.max(0, (now - before) / 1000));
+  before = now;
+  if (flight) {
+    flight.t = Math.min(1, flight.t + dt / 1.1);
+    const e = flight.t < 0.5 ? 4 * flight.t ** 3 : 1 - (-2 * flight.t + 2) ** 3 / 2;
+    // Zoom evenly, and keep the way there straight on the map.
+    const k = flight.from.k * (flight.to.k / flight.from.k) ** e;
+    const s = Math.abs(flight.to.k - flight.from.k) < 1e-6 ? e : (1 / flight.from.k - 1 / k) / (1 / flight.from.k - 1 / flight.to.k);
+    const mid = (v, axis, size) => (size / 2 - v[axis]) / v.k;
+    const [x, y] = [['x', innerWidth], ['y', innerHeight]].map(([a, size]) => {
+      const [p, q] = [mid(flight.from, a, size), mid(flight.to, a, size)];
+      return size / 2 - (p + (q - p) * s) * k;
+    });
+    view = { k, x, y };
+    slide();
+    if (flight.t === 1) {
+      flight = null;
+      redraw();
+    }
+  }
+  // Asked for first, so that one bad drawing cannot stop the map.
+  running = !still.matches || Boolean(flight);
+  if (running) requestAnimationFrame(frame);
+  muster.tick(dt);
+  drawLife();
+}
+function wake() {
+  if (running) return;
+  running = true;
+  before = performance.now();
+  requestAnimationFrame(frame);
+}
+
+function fly(to) {
+  if (still.matches) return move(to);
+  clearTimeout(later);
+  flight = { from: { ...view }, to: hold(to), t: 0 };
+  wake();
+}
+function visit(x, y, close) {
+  const k = fit() * close;
+  fly({ k, x: innerWidth / 2 - x * k, y: innerHeight / 2 - y * k });
+}
+
+// ---- Words ----
+
+const ago = (at) => {
+  const m = Math.max(0, (Date.now() - at) / 6e4);
+  if (m < 1.5) return 'just now';
+  if (m < 90) return `${Math.round(m)} minutes ago`;
+  if (m < 36 * 60) return `${Math.round(m / 60)} hours ago`;
+  return `${Math.round(m / 1440)} days ago`;
+};
+const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+const file = (path) => path.split('/').at(-1);
+
+function placeOf(path) {
+  const p = world.provinces[muster.find(path)[2]];
+  return p?.path ? nameOf(p, labels.kinds.get(p.id)).replace(/^The /, 'the ') : 'the Crown Lands';
+}
+
+function tell(e) {
+  const where = placeOf(e.path);
+  if (e.type === 'raised') return `A company of ${e.house} set out for ${where}`;
+  if (e.type === 'pressed') return `${e.house} pressed on in ${where}`;
+  if (e.type === 'scouting') return `Scouts of ${e.house} were seen in ${where}`;
+  if (e.type === 'landed') return `${e.house} planted a banner in ${where}`;
+  if (e.houses.length < 2) return `Civil war among ${e.houses[0] ?? 'wanderers'}, ${e.many} companies over ${file(e.path)}`;
+  return `${e.houses.slice(0, -1).join(', ')} and ${e.houses.at(-1)} clash over ${file(e.path)}`;
+}
+
+function write(events) {
+  for (const e of events) chronicle.unshift({ ...e, fresh: true });
+  chronicle.sort((a, b) => b.at - a.at);
+  chronicle.length = Math.min(chronicle.length, 40);
+  const box = $('news');
+  // The same thing said twice in a row is only worth saying once.
+  const rows = [];
+  for (const e of chronicle) {
+    const text = tell(e);
+    const same = rows.find((r) => r.text === text);
+    if (same) same.times++;
+    else if (rows.length < 5) rows.push({ e, text, times: 1 });
+  }
+  const title = document.createElement('h2');
+  title.textContent = 'The Chronicle';
+  box.replaceChildren(title, ...rows.map(({ e, text, times }) => {
+    const b = document.createElement('button');
+    b.textContent = `${text}${times > 1 ? ` (${times} times)` : ''} `;
+    const t = document.createElement('time');
+    t.textContent = ago(e.at);
+    b.append(t);
+    b.classList.toggle('new', Boolean(e.fresh));
+    e.fresh = false;
+    b.onclick = () => {
+      const [x, y] = muster.find(e.path);
+      visit(x, y, 3.4);
+    };
+    return b;
+  }));
+}
+
+function legend() {
+  const box = $('houses');
+  const title = document.createElement('h2');
+  title.textContent = 'Houses';
+  const rows = life.houses.filter((h) => h.companies || h.landed).slice(0, 8).map((h) => {
+    const b = document.createElement('button');
+    b.setAttribute('aria-pressed', String(muster.only === h.name));
+    const c = document.createElement('canvas');
+    Object.assign(c, { width: 48, height: 40 });
+    const ctx = c.getContext('2d');
+    ctx.scale(2, 2);
+    ctx.beginPath();
+    ctx.moveTo(1, 2);
+    ctx.lineTo(23, 2);
+    ctx.lineTo(18, 10);
+    ctx.lineTo(23, 18);
+    ctx.lineTo(1, 18);
+    ctx.closePath();
+    ctx.fillStyle = muster.color(h.name, pal());
+    ctx.fill();
+    ctx.strokeStyle = pal().ink;
+    ctx.stroke();
+    sigil(ctx, muster.sigil(h.name), 9, 10, 5, pal().card);
+    const much = document.createElement('em');
+    much.textContent = [h.companies && `${h.companies} afield`, h.landed && `${h.landed} landed`].filter(Boolean).join(', ');
+    b.append(c, h.name, much);
+    b.onclick = () => {
+      muster.only = muster.only === h.name ? null : h.name;
+      repaint();
+    };
+    return b;
+  });
+  box.classList.toggle('some', Boolean(muster.only));
+  // Work done elsewhere only shows once this clone has fetched it.
+  const old = !life.fetched || Date.now() - life.fetched > 30 * 6e4;
+  const word = make('p', life.fetched ? `Last word from afar ${ago(life.fetched)}` : 'No word from afar yet', old ? 'word old' : 'word');
+  word.title = 'When git fetch last ran in this clone. The map never fetches by itself.';
+  box.replaceChildren(title, ...rows, ...(life.afar ? [word] : []));
+}
+
+// The colors on the land have changed.
+function repaint() {
+  delete sheets['wash day'];
+  delete sheets['wash moon'];
+  legend();
+  redraw();
+  wake();
+}
+
+const make = (tag, text, kind) => {
+  const e = document.createElement(tag);
+  if (kind) e.className = kind;
+  e.textContent = text;
+  return e;
+};
+
+function describe(what) {
+  const out = [];
+  const item = (code, rest) => {
+    const li = document.createElement('li');
+    li.append(make('code', code), ` ${rest}`);
+    return li;
+  };
+  const list = (items, most = 7) => {
+    const ul = document.createElement('ul');
+    ul.append(...items.slice(0, most));
+    if (items.length > most) ul.append(make('li', `and ${items.length - most} more`, 'soft'));
+    out.push(ul);
+  };
+  if (what.type === 'army') {
+    const { house, list: all } = what.of;
+    if (all.length === 1) {
+      const [c] = all;
+      out.push(make('h3', `A company of ${house}`), make('p', c.id));
+      out.push(make('p', `${count(c.commits, 'commit')}, ${count(c.touched, 'file')}, +${c.added.toLocaleString('en')} −${c.deleted.toLocaleString('en')}, ${ago(c.at)}`, 'soft'));
+      if (c.clashes) out.push(make('p', `The road to ${life.trunk.name} is cut: ${count(c.clashes, 'file')} in conflict`, 'blood'));
+      list((c.clashes ? c.clash : c.files).map((f) => item(f, '')), 5);
+    } else {
+      out.push(make('h3', `An army of ${house}`), make('p', `${count(all.length, 'company', 'companies')}, the last to move ${ago(Math.max(...all.map((c) => c.at)))}`, 'soft'));
+      const cut = all.filter((c) => c.clashes).length;
+      if (cut) out.push(make('p', `${cut} of them cannot merge into ${life.trunk.name} as they stand`, 'blood'));
+      list(all.map((c) => item(c.id, `${c.clashes ? '✕ ' : ''}${ago(c.at)}`)));
+    }
+  } else if (what.type === 'scout') {
+    out.push(make('h3', `Scouts of ${what.of.house}`), make('p', 'Edited, but not committed yet', 'soft'));
+    for (const s of what.of.list.slice(0, 3)) {
+      out.push(make('p', `${s.branch ?? s.id}: ${count(s.touched, 'file')}, ${ago(s.at)}`));
+      list(s.files.map((f) => item(f, '')), 4);
+    }
+  } else if (what.type === 'battle') {
+    const { list: all, sides } = what.of;
+    const { houses } = muster.sides({ sides: [...sides] });
+    out.push(make('h3', houses.length > 1 ? `${houses.join(' against ')}` : `Civil war among ${houses[0]}`));
+    out.push(make('p', `${count(sides.size, 'branch', 'branches')}, each in conflict with at least one other`, 'soft'));
+    list([...new Set(all.flatMap((b) => b.paths))].map((p) => item(p, '')), 4);
+    list([...sides].map((s) => make('li', s)), 9);
+  } else if (what.type === 'flag') {
+    out.push(make('h3', `Banner of ${what.of.house}`));
+    list(what.of.list.map((d) => {
+      const li = make('li', `${d.subject} `);
+      li.append(make('span', ago(d.at), 'soft'));
+      return li;
+    }), 5);
+  } else if (what.type === 'capital') {
+    out.push(make('h3', `${plain(life?.trunk.name ?? '')}, the capital`), make('p', `The trunk. It last changed ${ago(life?.trunk.at ?? Date.now())}.`, 'soft'));
+  } else if (what.type === 'town') {
+    out.push(make('h3', `The town of ${plain(what.of.name)}`), make('p', `${what.of.path}/`), make('p', count(what.of.count, 'file'), 'soft'));
+  } else if (what.type === 'file') {
+    const [path, x] = [what.path, what.of];
+    out.push(make('h3', file(path)), make('p', path));
+    const seen = life?.heat.find((h) => h[0] === path);
+    const size = x?.kb ? `${x.kb < 10 ? x.kb : Math.round(x.kb)} KB. ` : '';
+    out.push(make('p', `${size}${seen ? `${seen[2]} was here lately.` : 'All quiet here.'}`, 'soft'));
+  }
+  return out;
+}
+
+// ---- The pointer ----
+
+let near = null; // file spots by square, to find the nearest quickly
+function index() {
+  near = new Map();
+  for (const [path, [x, y]] of Object.entries(world.spots)) {
+    const key = `${Math.floor(x / 25)} ${Math.floor(y / 25)}`;
+    if (!near.has(key)) near.set(key, []);
+    near.get(key).push([path, x, y]);
+  }
+  world.sizes = new Map(world.features.map((f) => [f.path, f]));
+}
+
+function under(px, py) {
+  if (!world || !life) return null;
+  const found = muster.hit(px, py, scale());
+  if (found) return found;
+  const [x, y] = [(px - view.x) / view.k, (py - view.y) / view.k];
+  const reach = 13 / view.k;
+  if (Math.abs(x - world.capital.x) < 22 && y < world.capital.y + 8 && y > world.capital.y - 40) return { type: 'capital', of: world.capital };
+  const peak = world.features.findLast((f) => f.type === 'peak' && Math.abs(f.x - x) < f.w * 0.36 && y < f.y && y > f.y - f.h * 0.8);
+  if (peak) return { type: 'file', path: peak.path, of: peak };
+  const town = world.towns.find((t) => Math.hypot(t.x - x, t.y - y) < Math.max(9, 11 / view.k));
+  if (town) return { type: 'town', of: town };
+  let best = null;
+  for (let i = -1; i <= 1; i++) {
+    for (let j = -1; j <= 1; j++) {
+      for (const [path, a, b] of near.get(`${Math.floor(x / 25) + i} ${Math.floor(y / 25) + j}`) ?? []) {
+        const far = Math.hypot(a - x, b - y);
+        if (far < Math.max(6, reach) && (!best || far < best.far)) best = { far, path };
+      }
+    }
+  }
+  return best && { type: 'file', path: best.path, of: world.sizes.get(best.path) };
+}
+
+function point(e) {
+  over = under(e.clientX, e.clientY);
+  lifeCanvas.classList.toggle('on', over !== null && over.type !== 'file');
+  const card = $('card');
+  card.hidden = !over;
+  if (over) {
+    card.replaceChildren(...describe(over));
+    const [w, h] = [card.offsetWidth, card.offsetHeight];
+    const [x, y] = [e.clientX + 20, e.clientY + 18];
+    card.style.left = `${x + w > innerWidth - 12 ? Math.max(12, e.clientX - w - 18) : x}px`;
+    card.style.top = `${y + h > innerHeight - 12 ? Math.max(12, innerHeight - h - 12) : y}px`;
+  }
+  if (still.matches) drawLife();
+}
+
+const held = new Map();
+let pinch = null;
+lifeCanvas.addEventListener('pointerdown', (e) => {
+  lifeCanvas.setPointerCapture(e.pointerId);
+  held.set(e.pointerId, [e.clientX, e.clientY]);
+  pointer = { x: e.clientX, y: e.clientY, moved: false };
+  pinch = null;
+  flight = null;
+});
+lifeCanvas.addEventListener('pointermove', (e) => {
+  if (!held.has(e.pointerId)) return point(e);
+  const [ox, oy] = held.get(e.pointerId);
+  held.set(e.pointerId, [e.clientX, e.clientY]);
+  if (Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) > 4) pointer.moved = true;
+  if (held.size === 2) {
+    const [[ax, ay], [bx, by]] = [...held.values()];
+    const [far, cx, cy] = [Math.hypot(ax - bx, ay - by), (ax + bx) / 2, (ay + by) / 2];
+    if (pinch) closer(cx, cy, far / pinch);
+    pinch = far;
+  } else if (pointer.moved) {
+    lifeCanvas.classList.add('held');
+    $('card').hidden = true;
+    over = null;
+    move({ k: view.k, x: view.x + e.clientX - ox, y: view.y + e.clientY - oy });
+  }
+});
+const drop = (e) => {
+  held.delete(e.pointerId);
+  pinch = null;
+  lifeCanvas.classList.remove('held');
+};
+lifeCanvas.addEventListener('pointercancel', drop);
+lifeCanvas.addEventListener('pointerup', (e) => {
+  drop(e);
+  if (pointer.moved) return;
+  const what = under(e.clientX, e.clientY);
+  if (!what || what.type === 'file') return;
+  const [x, y] = [(e.clientX - view.x) / view.k, (e.clientY - view.y) / view.k];
+  const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : [x, y];
+  $('card').hidden = true;
+  visit(...at, clamp(zoom() * 2.2, 2.6, 10));
+});
+lifeCanvas.addEventListener('pointerleave', () => {
+  over = null;
+  $('card').hidden = true;
+});
+function closer(x, y, much) {
+  const k = clamp(view.k * much, fit() * 0.9, fit() * CLOSEST);
+  move({ k, x: x - ((x - view.x) * k) / view.k, y: y - ((y - view.y) * k) / view.k });
+}
+lifeCanvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  flight = null;
+  $('card').hidden = true;
+  closer(e.clientX, e.clientY, Math.exp(-clamp(e.deltaY, -60, 60) * (e.ctrlKey ? 0.012 : 0.0045)));
+}, { passive: false });
+
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const does = {
+    f: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {})),
+    m: () => remember(!moon, names),
+    n: () => remember(moon, !names),
+    0: () => fly(whole()),
+    Escape: () => fly(whole()),
+    '+': () => closer(innerWidth / 2, innerHeight / 2, 1.5),
+    '=': () => closer(innerWidth / 2, innerHeight / 2, 1.5),
+    '-': () => closer(innerWidth / 2, innerHeight / 2, 1 / 1.5),
+  }[e.key];
+  does?.();
+});
+
+// The address remembers how you like it: http://localhost:4322/#moon+bare
+function remember(dark, named) {
+  const words = [dark && 'moon', !named && 'bare'].filter(Boolean).join('+');
+  history.replaceState(null, '', words ? `#${words}` : location.pathname);
+  choose();
+}
+function choose() {
+  const words = location.hash.slice(1).split('+');
+  [moon, names] = [words.includes('moon'), !words.includes('bare')];
+  document.documentElement.classList.toggle('moon', moon);
+  document.body.classList.toggle('bare', !names);
+  if (life && world) legend();
+  redraw();
+  drawLife();
+}
+addEventListener('hashchange', choose);
+
+let size = 0;
+addEventListener('resize', () => {
+  // Stay on the same part of the map, or on all of it.
+  const all = !size || Math.abs(view.k / size - 1) < 0.02;
+  view = all ? whole() : hold(view);
+  size = fit();
+  redraw();
+  drawLife();
+});
 
 let idle;
 function stir() {
   document.body.classList.remove('idle');
   clearTimeout(idle);
-  idle = setTimeout(() => document.body.classList.add('idle'), 2500);
-}
-function toggleFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else document.documentElement.requestFullscreen().catch(() => {});
+  idle = setTimeout(() => document.body.classList.add('idle'), 3000);
 }
 addEventListener('mousemove', stir);
-addEventListener('dblclick', toggleFullscreen);
-addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'f') toggleFullscreen();
-  if (e.key === 'v') nextView();
-  if (e.key === 'o') go(nameOf(view), !oled);
-});
-addEventListener('resize', draw);
-addEventListener('hashchange', choose);
-// With reduced motion a black print still moves along, a step each minute.
-setInterval(() => oled && still.matches && draw(), 60000);
+
+// ---- News from the repo ----
+
+const seen = { land: '', life: '' };
+async function ask(what) {
+  const res = await fetch(`/api/${what}?seen=${encodeURIComponent(seen[what])}`, { cache: 'no-store' });
+  if (res.status === 503 && $('wait')) {
+    const { trouble } = await res.json();
+    if (trouble) $('wait').textContent = `The surveyors turned back. ${trouble}`;
+  }
+  if (res.status !== 200) return null;
+  const news = await res.json();
+  seen[what] = news.mark;
+  return news;
+}
+
+let surveyed = null;
+worker.onmessage = ({ data }) => {
+  if (data.roads) {
+    roads = data.roads;
+    return redraw();
+  }
+  const first = !world;
+  world = Object.assign(data.world, { files: surveyed.files, trunk: life?.trunk.name });
+  muster.chart(world);
+  labels = letter(new OffscreenCanvas(8, 8).getContext('2d'), world);
+  index();
+  sheets = Object.fromEntries(Object.entries(sheets).filter(([k]) => k.startsWith('paper')));
+  if (first) {
+    view = whole();
+    size = fit();
+    $('wait').remove();
+    if (life) arrive(life);
+    if (!still.matches) for (const c of [landCanvas, lifeCanvas]) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1600, easing: 'ease' });
+  } else if (life) worker.postMessage({ roads: life.roads });
+  redraw();
+};
+worker.onerror = (e) => console.error(`The land could not be shaped: ${e.message}`);
+
+function arrive(next) {
+  const first = !muster.life;
+  const old = life?.roads;
+  life = next;
+  if (!world) return;
+  world.trunk = life.trunk.name;
+  const news = muster.apply(life, still.matches);
+  if (first) {
+    // What has been going on, for whoever just walked in.
+    const past = life.companies.map((c) => ({ type: 'pressed', house: c.house, at: c.at, path: c.files[0] }));
+    past.push(...life.deeds.map((d) => ({ type: 'landed', house: d.house, at: d.at, path: d.path })));
+    past.push(...life.scouts.map((s) => ({ type: 'scouting', house: s.house, at: s.at, path: s.files[0] })));
+    for (const b of life.battles.slice(0, 2)) {
+      const last = Math.max(...b.sides.map((id) => muster.companies.get(id)?.at ?? 0));
+      past.push({ type: 'battle', ...muster.sides(b), at: last, path: b.paths[0] });
+    }
+    chronicle.push(...past);
+  }
+  write(news);
+  if (first || JSON.stringify(old) !== JSON.stringify(life.roads)) worker.postMessage({ roads: life.roads });
+  repaint();
+  drawLife();
+}
+
+async function poll() {
+  try {
+    const [nextLand, nextLife] = await Promise.all([ask('land'), ask('life')]);
+    if (nextLand) {
+      surveyed = nextLand;
+      document.title = nextLand.name;
+      worker.postMessage({ land: nextLand });
+    }
+    if (nextLife) arrive(nextLife);
+    else if (life && world) {
+      write([]);
+      legend();
+    }
+  } catch {
+    // The server is away: keep showing what is there and try again.
+  }
+  setTimeout(poll, world && life ? POLL : 700);
+}
 
 stir();
 choose();
+await Promise.all(['Fell', 'Fell Italic', 'Fell Caps', 'Uncial'].map((f) => document.fonts.load(`20px "${f}"`))).catch(() => {});
 poll();
+wake();
+
+// For looking around from the console.
+window.map = { muster, visit, get view() { return view; }, get world() { return world; }, HOUR };

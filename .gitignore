@@ -1,4 +1,8 @@
 node_modules/
+.atlas/
+realm.json
+.DS_Store
+
+# Left behind by the version on main
 .state/
 config.json
-.DS_Store

@@ -1,9 +1,10 @@
 {
-  "repo": "owner/name",
+  "repo": "/path/to/repo",
   "trunk": null,
-  "colorBy": "auto",
-  "staleDays": 14,
-  "maxLines": 3,
+  "title": null,
+  "days": 2,
+  "most": 60,
+  "fade": 36,
   "ignore": ["main", "master", "develop", "dev", "staging", "production", "gh-pages"],
-  "port": 4321
+  "port": 4322
 }

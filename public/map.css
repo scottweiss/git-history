@@ -1,0 +1,49 @@
+@font-face { font-family: 'Fell'; src: url('/fonts/fell.ttf'); }
+@font-face { font-family: 'Fell Italic'; src: url('/fonts/fell-italic.ttf'); }
+@font-face { font-family: 'Fell Caps'; src: url('/fonts/fell-caps.ttf'); }
+@font-face { font-family: 'Uncial'; src: url('/fonts/uncial.ttf'); }
+
+:root { --sheet: #e6d5b0; --card: #f4e8cb; --ink: #3a2a1c; --soft: #6d5439; --red: #8c2f1e; --blood: #b3231a; }
+:root.moon { --sheet: #05070a; --card: #0e151d; --ink: #c3d2e0; --soft: #8598aa; --red: #d8a878; --blood: #ff5a47; }
+
+html, body { margin: 0; height: 100%; background: var(--sheet); overflow: hidden; color: var(--ink); font: 16px/1.3 'Fell', Georgia, serif; }
+canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#life { width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+#life.held { cursor: grabbing; }
+#life.on { cursor: pointer; }
+body.idle #life { cursor: none; }
+#wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font: 30px 'Fell Italic'; color: var(--soft); pointer-events: none; }
+
+#houses, #news {
+  position: absolute; bottom: 34px; padding: 8px 13px; background: color-mix(in srgb, var(--card) 88%, transparent);
+  border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; box-shadow: 0 2px 14px rgb(40 20 0 / 0.22);
+}
+#houses:empty, #news:empty { display: none; }
+#houses { left: 38px; }
+#news { right: 38px; width: 284px; }
+h2 { margin: 0 0 5px; font: 15px 'Uncial'; color: var(--red); }
+#houses button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 1px 4px 1px 0; border: 0; background: none; color: inherit; font: 17px/1.25 'Fell'; text-align: left; cursor: pointer; }
+#houses button:hover, #houses button:focus-visible { color: var(--red); outline: none; text-decoration: underline; text-underline-offset: 3px; }
+#houses button[aria-pressed='true'] { color: var(--red); }
+#houses.some button[aria-pressed='false'] { opacity: 0.45; }
+#houses canvas { position: static; width: 24px; height: 20px; flex: none; }
+#houses em { margin-left: auto; padding-left: 16px; font: 15px 'Fell Italic'; color: var(--soft); white-space: nowrap; }
+#houses .word { margin: 5px 0 0; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); font: 14.5px 'Fell Italic'; color: var(--soft); }
+#houses .word.old { color: var(--blood); }
+#news button { display: block; width: 100%; padding: 2px 0; border: 0; background: none; color: inherit; font: 15.5px/1.18 'Fell Italic'; text-align: left; cursor: pointer; }
+#news button:hover, #news button:focus-visible { color: var(--red); outline: none; }
+#news button.new { animation: arrive 1.4s ease; }
+#news time { color: var(--soft); font-size: 14px; }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+
+#card { position: absolute; max-width: 400px; padding: 9px 13px 10px; background: var(--card); border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; box-shadow: 0 4px 18px rgb(40 20 0 / 0.32); pointer-events: none; }
+#card h3 { margin: 0; font: 18px 'Fell Caps'; color: var(--red); }
+#card p { margin: 2px 0 0; overflow-wrap: anywhere; }
+#card p.soft { color: var(--soft); font-family: 'Fell Italic'; }
+#card p.blood { color: var(--blood); }
+#card ul { margin: 5px 0 0; padding: 0; list-style: none; }
+#card li { padding: 1px 0; overflow-wrap: anywhere; line-height: 1.2; }
+#card code { font: 12.5px ui-monospace, Menlo, monospace; }
+body.bare #houses, body.bare #news { display: none; }
+@media (max-width: 900px) { #news { display: none; } }
+@media (prefers-reduced-motion: reduce) { #news button.new { animation: none; } }
