@@ -1,7 +1,7 @@
 // Makes the shape of the land from the survey: coasts, borders, mountain
 // ranges, rivers and roads, and the spot of every file. No drawing here.
 
-import { dice, noise } from './noise.js';
+import { dice, hash, noise } from './noise.js';
 
 export const WIDE = 2000;
 export const HIGH = 1250;
@@ -33,6 +33,8 @@ export function build(land) {
   const { spots, features, towns } = people(provinces, areas, peaks, wet, grid, world.capital);
   Object.assign(world, { spots, towns, features: [...features, ...peaks].sort((a, b) => a.y - b.y) });
   world.areas = areas.map(({ x, y, angle, long, wide, size, spine }) => ({ x, y, angle, long, wide, size, spine }));
+  world.cliffs = cliffs(world.coast);
+  world.hamlets = hamlets(provinces, spots, towns, world.features);
   world.realms = realms(provinces, grid);
   world.seas = seas(grid);
   world.travel = travel(peaks, grid);
@@ -455,6 +457,7 @@ function rain(name, provinces, areas, peaks, grid) {
 }
 
 const SHOWN = { rock: 0.5, wood: 0.92, field: 0.62, moor: 0.55, waste: 0.32 };
+const folderOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const FEATURES = { rock: 'hill', wood: 'tree', field: 'field', moor: 'tuft', waste: 'dune' };
 
 // Gives each file a spot in its province, near the others in its folder, and
@@ -504,13 +507,27 @@ function people(provinces, areas, peaks, wet, grid, capital) {
       for (let n = Math.ceil(from * many - 0.5); n < Math.min(many, to * many - 0.5); n++) {
         const [x, y] = free2[Math.max(0, n)];
         if (roll() > SHOWN[kind]) continue;
-        features.push({ type: FEATURES[kind], x, y, w: gap, kb, path, province: p.id, seed: Math.floor(roll() * 1e9) });
+        // Each folder in a forest has its own kind of tree.
+        const breed = kind === 'wood' ? hash(folderOf(path)) % 5 : 0;
+        features.push({ type: FEATURES[kind], x, y, w: gap, kb, path, breed, province: p.id, seed: Math.floor(roll() * 1e9) });
       }
     });
     towns.push(...settle(p, spots, own));
+    // The heaviest generated files are pyramids, and the longest texts have a mill.
+    const tall = (kind, least, most) => rest.filter((f) => f[1] === kind && f[2] > least).sort((a, b) => b[2] - a[2]).slice(0, most);
+    for (const [type, list] of [['pyramid', tall('waste', 60, Math.min(5, 1 + area.size / 9000))], ['mill', tall('field', 14, Math.min(6, 1 + area.size / 7000))]]) {
+      const kept = [];
+      for (const [path, , kb] of list) {
+        const [x, y] = spots[path];
+        if (kept.some(([a, b]) => Math.hypot(a - x, b - y) < 34) || own.some((k) => Math.abs(k.x - x) < k.w * 0.6 && y < k.y + 9 && y > k.y - k.h)) continue;
+        kept.push([x, y]);
+        features.push({ type, x, y: y + 4, w: type === 'mill' ? 13 : Math.min(30, 10 + 2.4 * Math.log2(kb)), kb, path, province: p.id, seed: hash(path) });
+      }
+    }
   });
   // Nothing grows in the middle of a town.
-  const clear = features.filter((f) => !towns.some((t) => Math.hypot(t.x - f.x, (t.y - f.y) * 1.25) < 10 + 2.6 * t.size));
+  const large = features.filter((f) => f.type === 'pyramid' || f.type === 'mill');
+  const clear = features.filter((f) => large.includes(f) || (!large.some((o) => Math.abs(o.x - f.x) < o.w * 0.75 && f.y < o.y + 5 && f.y > o.y - o.w * 0.9) && !towns.some((t) => Math.hypot(t.x - f.x, (t.y - f.y) * 1.25) < 10 + 2.6 * t.size)));
   return { spots, features: clear, towns };
 }
 
@@ -539,6 +556,50 @@ function settle(p, spots, own) {
     if (!ok.length) continue;
     const at = ok.reduce((a, b) => (Math.hypot(b[0] - x, b[1] - y) < Math.hypot(a[0] - x, a[1] - y) ? b : a));
     out.push({ name, path: p.path ? `${p.path}/${name}` : name, x: at[0], y: at[1], count: list.length, size: Math.min(4, 1 + Math.log10(list.length) * 1.3), province: p.id });
+  }
+  return out;
+}
+
+// Folders deeper down, too small for a town.
+function hamlets(provinces, spots, towns, features) {
+  const large = features.filter((f) => f.type === 'peak' || f.type === 'pyramid' || f.type === 'mill');
+  const done = [];
+  const taken = new Set(towns.map((t) => t.path));
+  const met = new Map();
+  for (const p of provinces) {
+    for (const [path] of p.files) {
+      const home = folderOf(path);
+      if (!home || home === p.path || taken.has(home)) continue;
+      if (!met.has(home)) met.set(home, []);
+      met.get(home).push(spots[path]);
+    }
+  }
+  return [...met].filter(([, list]) => list.length > 1).map(([path, list]) => {
+    // On open ground if one of its files lies there.
+    const open = list.find(([x, y]) => !large.some((f) => Math.abs(f.x - x) < f.w * 0.5 + 3 && y < f.y + 4 && y > f.y - (f.h ?? f.w)) &&
+      !towns.some((t) => Math.hypot(t.x - x, (t.y - y) * 1.7) < 6 + 4 * t.size) && !done.some(([a, b]) => Math.hypot(a - x, b - y) < 9));
+    const [x, y] = open ?? list[list.length >> 1];
+    done.push([x, y]);
+    return { path, name: path.slice(path.lastIndexOf('/') + 1), x, y, count: list.length };
+  });
+}
+
+// Short strokes under the shores that face us, as if the land stood above the sea.
+function cliffs(coast) {
+  const out = [];
+  for (const line of coast) {
+    const roll = dice(line.length);
+    let gone = 0;
+    for (let i = 2; i < line.length; i += 2) {
+      const [ax, ay, bx, by] = [line[i - 2], line[i - 1], line[i], line[i + 1]];
+      const long = Math.hypot(bx - ax, by - ay);
+      gone += long;
+      if (gone < 2.6 || !long) continue;
+      gone = 0;
+      // Land lies on the left of a coast, so one that runs west to east has sea below.
+      const facing = (bx - ax) / long;
+      if (facing > 0.25) out.push([bx, by, (3.4 + 3.6 * roll()) * facing, facing]);
+    }
   }
   return out;
 }
@@ -625,7 +686,26 @@ export function pave(world, list) {
       part.push(line[i], line[i + 1]);
     }
     parts.push({ sea, line: part });
-    out.push({ from: a, to: b, worn, parts: parts.filter((p) => p.line.length > 4) });
+    out.push({ from: a, to: b, worn, line, parts: parts.filter((p) => p.line.length > 4), bridges: crossings(line, world.rivers) });
+  }
+  return out;
+}
+
+// Where a road crosses a river, and which way it goes there.
+function crossings(road, rivers) {
+  const out = [];
+  for (let i = 2; i < road.length; i += 2) {
+    const [ax, ay, bx, by] = [road[i - 2], road[i - 1], road[i], road[i + 1]];
+    for (const { line } of rivers) {
+      for (let j = 2; j < line.length; j += 2) {
+        const [cx, cy, dx, dy] = [line[j - 2], line[j - 1], line[j], line[j + 1]];
+        const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+        if (!d) continue;
+        const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d;
+        const u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+        if (t >= 0 && t < 1 && u >= 0 && u < 1) out.push([ax + (bx - ax) * t, ay + (by - ay) * t, Math.atan2(by - ay, bx - ax)]);
+      }
+    }
   }
   return out;
 }

@@ -14,6 +14,8 @@ const SEAS = [
   'The Untracked Sea', 'Gulf of Detached Heads', 'The Ignored Deep', 'Stash Sound', 'Bay of Dangling Commits', 'Reflog Reach', 'The Orphan Straits',
 ];
 
+const RIVERS = ['River Rebase', 'The Cherrypick', 'Bisect Beck', 'The Long Diff', 'Squash Water', 'The Blame', 'Merrymerge', 'The Hotfix Burn'];
+
 // `delivery_runtime` becomes Delivery Runtime.
 export const plain = (name) =>
   name.replace(/^[._]+/, '').split(/[-_\s]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || name;
@@ -137,5 +139,21 @@ export function letter(ctx, world) {
     const y = beast.y + Math.min(46, beast.room * 0.5) * 0.62;
     if (!cost(box(beast.x, y, wide(text, `${size}px Fell Italic`), size))) out.push({ type: 'sea', text, x: beast.x, y, size });
   }
+  // The longest rivers have names too, written along the water.
+  const flows = world.rivers.map((r) => {
+    let long = 0;
+    for (let i = 2; i < r.line.length; i += 2) long += Math.hypot(r.line[i] - r.line[i - 2], r.line[i + 1] - r.line[i - 1]);
+    return { ...r, long };
+  }).sort((a, b) => b.long - a.long);
+  flows.slice(0, 8).forEach((r, i) => {
+    const text = RIVERS[(from + i) % RIVERS.length];
+    if (r.long > 78) out.push({ type: 'river', text, line: r.line[0] <= r.line.at(-2) ? r.line : turned(r.line), long: r.long, size: 9.5 });
+  });
   return { list: out, taken, kinds };
 }
+
+const turned = (line) => {
+  const out = [];
+  for (let i = line.length - 2; i >= 0; i -= 2) out.push(line[i], line[i + 1]);
+  return out;
+};

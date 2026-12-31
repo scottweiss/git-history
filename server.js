@@ -2,8 +2,10 @@ import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, extname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { open } from './src/git.js';
 import { watch } from './src/life.js';
+import { mirror } from './src/mirror.js';
 import { hash, survey } from './src/survey.js';
 
 const here = (path) => new URL(path, import.meta.url);
@@ -12,6 +14,7 @@ const DEFAULTS = {
   repo: null,
   trunk: null,
   title: null,
+  fetch: 60,
   days: 2,
   most: 60,
   fade: 36,
@@ -24,6 +27,9 @@ function quit(message) {
   process.exit(1);
 }
 
+const GITHUB = /^[\w-]+\/[\w.-]+$/;
+const isFolder = (path) => Boolean(statSync(path, { throwIfNoEntry: false })?.isDirectory());
+
 function settings() {
   let saved = {};
   try {
@@ -32,23 +38,58 @@ function settings() {
     if (error.code !== 'ENOENT') quit(`realm.json could not be read: ${error.message}`);
   }
   const config = { ...DEFAULTS, ...saved };
-  const full = (path) => path && resolve(path.replace(/^~(?=\/|$)/, process.env.HOME ?? '~'));
+  // A folder, or the name of a repo on GitHub.
+  const full = (path) => {
+    const folder = path && resolve(path.replace(/^~(?=\/|$)/, process.env.HOME ?? '~'));
+    return !path || isFolder(folder) || !GITHUB.test(path) ? folder : path;
+  };
   config.repo = full(process.argv[2] ?? config.repo);
   config.port = Number(process.env.PORT) || config.port;
-  if (!config.repo) quit('Which repo? Try:\n  npm start -- /path/to/repo');
+  if (!config.repo) quit('Which repo? Try:\n  npm start -- /path/to/repo\n  npm start -- owner/name');
   // The saved trunk and title are for the saved repo, not for another one.
   if (config.repo !== full(saved.repo)) Object.assign(config, { trunk: null, title: null });
-  if (!statSync(config.repo, { throwIfNoEntry: false })?.isDirectory()) {
-    quit(`There is no folder ${config.repo}. The map is drawn from a repo on this computer.`);
-  }
+  if (!GITHUB.test(config.repo) && !isFolder(config.repo)) quit(`"${config.repo}" is neither a folder nor an owner/name on GitHub.`);
   return config;
 }
 
 const config = settings();
-const repo = await open(config.repo).catch((error) => quit(`${config.repo}: ${error.message}`));
+const own = fileURLToPath(here(`.atlas/${hash(config.repo).toString(16)}.git`));
+const { repo, afar } = await reach().catch((error) => quit(`${config.repo}: ${error.message}`));
+
+// Opens the repo, with a mirror beside it that keeps up with the remote. A repo
+// that is only on GitHub is read from the mirror itself.
+async function reach() {
+  if (GITHUB.test(config.repo)) {
+    const copy = mirror(own, `https://github.com/${config.repo}.git`);
+    console.log(`Fetching ${config.repo}. The first time can take a while.`);
+    await copy.fetch();
+    config.trunk ??= await copy.head();
+    return { repo: await open(own), afar: copy };
+  }
+  const plain = await open(config.repo);
+  const url = config.fetch > 0 ? await plain.git('remote', 'get-url', 'origin').catch(() => null) : null;
+  if (!url) return { repo: plain, afar: null };
+  const beside = mirror(own, url.trim(), plain.objects);
+  plain.close();
+  return { repo: await open(config.repo, beside.objects), afar: beside };
+}
+
+// Asks the remote for news, less often while it does not answer.
+let silent = 0;
+async function listen() {
+  try {
+    await afar.fetch();
+    if (silent) console.log('The remote answers again.');
+    silent = 0;
+  } catch (error) {
+    if (!silent++) console.error(`Could not fetch: ${error.message}`);
+  }
+  setTimeout(listen, Math.max(15, config.fetch) * 1000 * Math.min(10, 2 ** silent));
+}
+
 // Uncommitted work belongs to whoever this clone commits as.
 config.author = (await repo.git('config', 'user.name').catch(() => '')).trim();
-const look = watch(repo, config);
+const look = watch(repo, config, afar);
 
 // Where everything is on the map is remembered, so the land stays put.
 const atlas = here(`.atlas/${hash(config.repo).toString(16)}.json`);
@@ -70,7 +111,8 @@ async function chart(trunk) {
     const [, type, , bytes] = about.split(/\s+/);
     return type === 'blob' ? [{ path, bytes: Number(bytes) || 0 }] : [];
   });
-  const mark = hash(files.map((f) => f.path).join('\0')).toString(16);
+  // The land is drawn again for new files, and for those that grew by half.
+  const mark = hash(files.map((f) => `${f.path} ${Math.round(Math.log2(1 + f.bytes) * 1.7)}`).join('\0')).toString(16);
   if (land?.mark === mark) return;
   const name = config.title ?? basename(config.repo);
   const { provinces, memory: next } = survey(files, memory, name);
@@ -124,6 +166,8 @@ const server = createServer(async (req, res) => {
   const host = (req.headers.host ?? '').replace(/:\d+$/, '');
   const { pathname, searchParams } = new URL(req.url, 'http://localhost');
   const send = (status, type, body) => res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' }).end(body);
+  // When the remote was last heard from changes even if nothing else does.
+  res.setHeader('x-heard', JSON.stringify([life?.fetched ?? null, afar?.trouble ? 1 : 0]));
   const news = (what) => {
     if (!what?.mark) return send(503, 'application/json', JSON.stringify({ trouble }));
     if (searchParams.get('seen') === what.mark) return res.writeHead(204).end();
@@ -146,6 +190,7 @@ server.on('error', (error) => quit(error.code === 'EADDRINUSE' ? `Port ${config.
 server.listen(config.port, '127.0.0.1', () => {
   console.log(`Surveying ${config.repo}\nOpen http://localhost:${config.port}`);
   refresh();
+  if (afar && config.fetch > 0) listen();
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

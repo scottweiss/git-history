@@ -4,7 +4,7 @@
 
 import { dice, hash } from './noise.js';
 import { stroke } from './ink.js';
-import { along, clamp, finder, path } from './world.js';
+import { along, clamp, finder, node, path } from './world.js';
 
 const HOUR = 36e5;
 const MARCH = 9; // seconds from the capital to wherever they are going
@@ -23,6 +23,8 @@ export class Muster {
   life = null;
   world = null;
   houses = new Map(); // name -> its place in the palette
+  roads = [];
+  fires = []; // the peaks that change the most
   only = null; // the one house to show, if any
 
   chart(world) {
@@ -200,6 +202,13 @@ export class Muster {
     ctx.lineCap = 'round';
 
     if (zoom > 1.7) for (const t of this.life.tense) this.tension(ctx, t, at, pal, scale);
+    this.traffic(ctx, at, pal, scale, clock, view);
+    for (const f of this.fires) {
+      const [x, y] = at(f.x, f.y - f.h);
+      const s = clamp((f.w * view.k) / 40, 0.6, 5);
+      glow(ctx, x, y, 24 * s, pal, 0.8 + 0.2 * Math.sin(clock * 3 + f.x));
+      plume(ctx, x, y, s, clock + f.x, pal);
+    }
     for (const f of this.flags) pennant(ctx, f, this.color(f.house, pal), pal, scale, clock);
 
     // The road home, for the army under the pointer.
@@ -233,8 +242,51 @@ export class Muster {
       }
       ctx.globalAlpha = 1;
     }
-    const all = [...this.scouts.map((c) => [c.y, () => scout(ctx, c, this.color(c.house, pal), pal, scale, clock, now)]), ...this.armies.map((a) => [a.y, () => this.army(ctx, a, pal, scale, clock, now)]), ...this.battles.map((b) => [b.y, () => fight(ctx, b, pal, scale, clock)])];
+    const all = [...this.scouts.map((c) => [c.y, () => scout(ctx, c, this.color(c.house, pal), pal, scale, clock, now)]), ...this.armies.map((a) => [a.y, () => this.army(ctx, a, pal, scale, clock, now, zoom)]), ...this.battles.map((b) => [b.y, () => fight(ctx, b, pal, scale, clock)])];
     for (const [y, show] of all.sort((a, b) => a[0] - b[0])) if (y > -20 && y < view.height + 90) show();
+    this.dragon(ctx, pal, scale, clock);
+  }
+
+  // The largest battle, if it is large enough, has drawn a dragon.
+  get prey() {
+    const most = this.battles.reduce((a, b) => (b.sides.size > (a?.sides.size ?? 4) ? b : a), null);
+    return most;
+  }
+
+  dragon(ctx, pal, scale, clock) {
+    const { prey } = this;
+    if (!prey) return;
+    const s = scale * (1.05 + 0.03 * Math.min(12, prey.sides.size));
+    const at = (c) => {
+      const a = c * 0.42;
+      return [prey.x + Math.cos(a) * 82 * s + Math.sin(a * 2.3) * 12 * s, prey.y - 26 * s + Math.sin(a) * 44 * s];
+    };
+    const [x, y] = at(clock);
+    const [nx, ny] = at(clock + 0.05);
+    const turn = Math.atan2(ny - y, nx - x);
+    const beat = Math.sin(clock * 3.4);
+    // Its shadow on the land tells how high it is.
+    ctx.save();
+    ctx.globalAlpha = 0.17;
+    wyrm(ctx, x + 14 * s, y + 52 * s, turn, s * 0.8, beat, clock, '#000', null);
+    ctx.restore();
+    // Now and then it breathes on the battle.
+    const breath = (clock % 8.5) / 1.7;
+    if (breath < 1) {
+      const [hx, hy] = [x + Math.cos(turn) * 21 * s, y + Math.sin(turn) * 21 * s];
+      const [dx, dy] = [prey.x - hx, prey.y - hy];
+      for (let i = 0; i < 22; i++) {
+        const t = ((i / 22 + breath * 2.2) % 1) * Math.min(1, breath * 3);
+        const wide = 15 * s * t;
+        ctx.globalAlpha = (1 - t) * 0.75 * Math.sin(Math.PI * breath);
+        ctx.fillStyle = ['#ffd76a', '#ee8420', '#c8391b'][i % 3];
+        ctx.beginPath();
+        ctx.arc(hx + dx * t + Math.sin(i * 7.7) * wide * 0.6, hy + dy * t + Math.cos(i * 5.1) * wide * 0.6, 1.5 * s + wide * 0.4, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    wyrm(ctx, x, y, turn, s, beat, clock, pal.dragon, pal);
   }
 
   // Two camps on the same files that would still merge cleanly.
@@ -290,7 +342,26 @@ export class Muster {
     }
   }
 
-  army(ctx, a, pal, scale, clock, now) {
+  // Carts on the busiest roads and ships on the ferries, going back and forth.
+  traffic(ctx, at, pal, scale, clock, view) {
+    this.roads.forEach((r, i) => {
+      if (r.worn < 0.42) return;
+      r.long ??= r.line.reduce((n, v, k) => (k % 2 || !k ? n : n + Math.hypot(v - r.line[k - 2], r.line[k + 1] - r.line[k - 1])), 0);
+      for (let n = 0; n < (r.worn > 0.8 ? 2 : 1); n++) {
+        const go = (clock * 7) / r.long + i * 0.37 + n;
+        const there = Math.floor(go) % 2 === 0;
+        const t = there ? go % 1 : 1 - (go % 1);
+        const [mx, my] = along(r.line, t);
+        const [nx] = along(r.line, clamp(t + (there ? 0.01 : -0.01), 0, 1));
+        const [x, y] = at(mx, my);
+        if (x < -20 || y < -20 || x > innerWidth + 20 || y > view.height + 20) continue;
+        const wet = this.world.high[node(mx, my)] <= 0;
+        (wet ? boat : cart)(ctx, x, y, scale, nx < mx ? -1 : 1, clock + i, pal);
+      }
+    });
+  }
+
+  army(ctx, a, pal, scale, clock, now, zoom) {
     const n = a.list.length;
     const s = scale * Math.min(1.7, 1 + 0.14 * Math.log2(n));
     const newest = Math.max(...a.list.map((c) => c.at));
@@ -352,6 +423,11 @@ export class Muster {
         ctx.fillStyle = color;
         ctx.fill();
       }
+    }
+    // Close up, one soldier for every commit, as far as there is room.
+    if (!a.marching && zoom > 1.5) {
+      const troops = Math.min(9, a.list.reduce((m, c) => m + c.commits, 0));
+      for (let i = 0; i < troops; i++) soldier(ctx, -15 + i * 4.3 + (i % 2) * 0.8, 9 + (i % 3) * 1.6, color, pal, beat + i);
     }
     if (age < 1) fire(ctx, 9.5, 4, 4.6 * (1 - 0.35 * age), beat, pal);
 
@@ -484,6 +560,205 @@ function fire(ctx, x, y, r, clock, pal) {
     ctx.fillStyle = color;
     ctx.fill();
   }
+}
+
+// Seen from above, with its head to the right before it is turned.
+function wyrm(ctx, x, y, turn, s, beat, clock, color, pal) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(turn);
+  ctx.scale(s, s);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = pal?.ink ?? color;
+  ctx.lineWidth = 0.7;
+  const spread = 0.74 + 0.26 * beat;
+  for (const side of [-1, 1]) {
+    const w = (v) => side * v * spread;
+    ctx.beginPath();
+    ctx.moveTo(8, side * 1.6);
+    ctx.quadraticCurveTo(11, w(12), 5, w(19));
+    ctx.lineTo(-3, w(31)); // the tip
+    ctx.quadraticCurveTo(-4, w(23), -8, w(23.5));
+    ctx.quadraticCurveTo(-7, w(16), -11.5, w(15));
+    ctx.quadraticCurveTo(-8, w(9), -10, w(6));
+    ctx.quadraticCurveTo(-6, w(4), -5, side * 1.5);
+    ctx.closePath();
+    ctx.fill();
+    if (!pal) continue;
+    ctx.stroke();
+    // The bones of the wing.
+    ctx.beginPath();
+    for (const [bx, by] of [[-3, 31], [-8, 23.5], [-11.5, 15]]) {
+      ctx.moveTo(6, side * 2);
+      ctx.quadraticCurveTo(6, w(by * 0.6), bx, w(by));
+    }
+    ctx.globalAlpha = 0.6;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // The body, from the snout to the tip of the tail, which trails behind.
+  const line = [];
+  const n = 18;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    line.push(21 - 58 * t, Math.sin(clock * 2.6 - t * 5.5) * 5.5 * t * t + Math.sin(clock * 1.3) * 1.2 * (1 - t) ** 2);
+  }
+  const body = [[], []];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const fat = 0.5 + 4.1 * Math.exp(-(((t - 0.36) / 0.2) ** 2)) + 1.5 * Math.exp(-(((t - 0.06) / 0.06) ** 2)) + 1.1 * (1 - t);
+    body[0].push([line[2 * i], line[2 * i + 1] - fat]);
+    body[1].unshift([line[2 * i], line[2 * i + 1] + fat]);
+  }
+  ctx.beginPath();
+  [...body[0], ...body[1]].forEach(([a, b], i) => ctx[i ? 'lineTo' : 'moveTo'](a, b));
+  ctx.closePath();
+  ctx.fill();
+  if (pal) {
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 3; i < n - 1; i++) {
+      ctx.moveTo(line[2 * i] + 1.2, line[2 * i + 1]);
+      ctx.lineTo(line[2 * i] - 1.4, line[2 * i + 1]);
+    }
+    // Horns.
+    for (const side of [-1, 1]) {
+      ctx.moveTo(line[2] - 1, line[3] + side * 2);
+      ctx.lineTo(line[2] - 6, line[3] + side * 4.6);
+    }
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffd76a';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(line[2] + 0.4, line[3] + side * 1.4, 0.65, 0, TAU);
+      ctx.fill();
+    }
+  }
+  // The spade at the end of the tail.
+  const [tx, ty] = line.slice(-2);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(tx + 2, ty);
+  ctx.lineTo(tx - 2, ty - 3);
+  ctx.lineTo(tx - 7, ty);
+  ctx.lineTo(tx - 2, ty + 3);
+  ctx.closePath();
+  ctx.fill();
+  if (pal) ctx.stroke();
+  ctx.restore();
+}
+
+function soldier(ctx, x, y, color, pal, beat) {
+  const sway = Math.sin(beat * 1.7) * 0.25;
+  ctx.lineWidth = 0.55;
+  ctx.strokeStyle = pal.ink;
+  ctx.beginPath();
+  ctx.moveTo(x + 1.9, y + 0.4);
+  ctx.lineTo(x + 1.9 + sway, y - 8.4);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x - 1.5, y);
+  ctx.quadraticCurveTo(x - 1.6, y - 4.3, x, y - 4.6);
+  ctx.quadraticCurveTo(x + 1.6, y - 4.3, x + 1.5, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = pal.card;
+  ctx.beginPath();
+  ctx.arc(x + sway * 0.4, y - 5.6, 1.15, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function cart(ctx, x, y, scale, way, clock, pal) {
+  ctx.save();
+  ctx.translate(x, y - Math.abs(Math.sin(clock * 5)) * 0.5 * scale);
+  ctx.scale(way * scale * 0.95, scale * 0.95);
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.8;
+  ctx.fillStyle = pal.card;
+  ctx.beginPath();
+  ctx.moveTo(-6, -1.4);
+  ctx.quadraticCurveTo(-5.8, -7, -2, -7);
+  ctx.quadraticCurveTo(1.8, -7, 1.8, -1.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = pal.soft;
+  ctx.beginPath(); // the horse
+  ctx.ellipse(6, -2.4, 2.5, 1.3, 0, 0, TAU);
+  ctx.moveTo(8, -3);
+  ctx.lineTo(9.8, -5.4);
+  ctx.lineTo(10.6, -4.4);
+  ctx.lineTo(8.6, -2);
+  ctx.fill();
+  ctx.beginPath();
+  const gait = Math.sin(clock * 9);
+  for (const [a, k] of [[4.4, 1], [7.6, -1]]) {
+    ctx.moveTo(a, -1.6);
+    ctx.lineTo(a + gait * k, 1.2);
+  }
+  ctx.moveTo(1.8, -2);
+  ctx.lineTo(4, -2.6);
+  for (const a of [-4.4, 0.2]) {
+    ctx.moveTo(a + 1.6, 0);
+    ctx.arc(a, 0, 1.6, 0, TAU);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function boat(ctx, x, y, scale, way, clock, pal) {
+  ctx.save();
+  ctx.translate(x, y + Math.sin(clock * 1.6) * 0.7 * scale);
+  ctx.rotate(Math.sin(clock * 1.2) * 0.05);
+  ctx.scale(way * scale * 0.95, scale * 0.95);
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.8;
+  ctx.fillStyle = pal.card;
+  ctx.beginPath();
+  ctx.moveTo(0.4, -2);
+  ctx.lineTo(0.4, -12);
+  ctx.quadraticCurveTo(7, -8, 6, -3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-0.6, -10.5);
+  ctx.quadraticCurveTo(-3.6, -6, -4.8, -3);
+  ctx.lineTo(-0.6, -3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = pal.soft;
+  ctx.beginPath();
+  ctx.moveTo(-6.4, -1.8);
+  ctx.lineTo(7.4, -1.8);
+  ctx.quadraticCurveTo(5.4, 1.8, 0, 1.8);
+  ctx.quadraticCurveTo(-5, 1.8, -6.4, -1.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Smoke from a mountain that never gets a rest.
+function plume(ctx, x, y, s, clock, pal) {
+  for (let i = 0; i < 14; i++) {
+    const t = (Math.abs(clock) * 0.06 + i / 14) % 1;
+    const [a, b, r] = [x + (26 * t * t + Math.sin(clock * 0.8 + i * 2) * 3 * t) * s, y - 40 * t * s, (3 + 10 * t) * s];
+    const puff = ctx.createRadialGradient(a, b, 0, a, b, r);
+    puff.addColorStop(0, pal.soft);
+    puff.addColorStop(1, 'transparent');
+    ctx.globalAlpha = 0.55 * Math.sin(Math.PI * Math.min(1, t * 1.05)) * (1 - t * 0.4);
+    ctx.fillStyle = puff;
+    ctx.beginPath();
+    ctx.arc(a, b, r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 function pennant(ctx, f, color, pal, scale, clock) {

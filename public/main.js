@@ -2,7 +2,7 @@ import { drawLand, parchment, shallows, wash } from './draw-land.js';
 import { PALETTES } from './ink.js';
 import { HOUR, Muster, clamp, sigil } from './muster.js';
 import { letter, name as nameOf, plain } from './names.js';
-import { HIGH, WIDE } from './world.js';
+import { HIGH, WIDE, node } from './world.js';
 
 const POLL = 4000;
 const SPARE = 0.16; // how far the land is drawn past the window, for dragging
@@ -67,11 +67,39 @@ function redraw() {
   sheets[`water ${look}`] ??= shallows(world, pal());
   if (life) sheets[`wash ${look}`] ??= wash(world, only(life.heat), muster.find, (house) => muster.color(house, pal()), pal());
   drawLand(ctx, world, { k: view.k, x: view.x + mx, y: view.y + my }, {
-    width: w, height: h, pal: pal(), fit: fit(), names, labels, roads, made: made(),
+    width: w, height: h, pal: pal(), fit: fit(), names, labels, roads, made: made(), fires: signs.fires, lit: signs.lit,
     paper: sheets[`paper ${look}`], water: sheets[`water ${look}`], paint: sheets[`wash ${look}`],
   });
   drawn = { ...view, mx, my };
   slide();
+}
+
+// What the recent work says about each place: which peaks burn, which towns have
+// their lamps lit, and how busy each province has been.
+let signs = { fires: new Set(), lit: new Set(), files: new Map(), lands: new Map() };
+function read() {
+  const files = new Map(life.heat.map((h) => [h[0], h]));
+  const lands = new Map();
+  const lit = new Set();
+  const day = Date.now() - 24 * HOUR;
+  const towns = new Map(world.towns.map((t) => [t.path, t]));
+  for (const [path, , , at, last, times, now] of life.heat) {
+    const id = muster.find(path)[2];
+    const land = lands.get(id) ?? { times: 0, now: 0, at: 0, last: null, houses: new Map() };
+    land.times += times;
+    land.now += now;
+    land.houses.set(last, (land.houses.get(last) ?? 0) + times + now);
+    if (at > land.at) [land.at, land.last] = [at, last];
+    lands.set(id, land);
+    if (at < day) continue;
+    for (let cut = path.lastIndexOf('/'); cut > 0; cut = path.lastIndexOf('/', cut - 1)) if (towns.has(path.slice(0, cut))) lit.add(path.slice(0, cut));
+  }
+  const burning = world.features
+    .filter((f) => f.type === 'peak' && (files.get(f.path)?.[5] ?? 0) >= 5)
+    .sort((a, b) => files.get(b.path)[5] - files.get(a.path)[5])
+    .slice(0, 4);
+  muster.fires = burning;
+  signs = { fires: new Set(burning.map((f) => f.path)), lit, files, lands };
 }
 
 const only = (heat) => (muster.only ? heat.filter((h) => h[2] === muster.only) : heat);
@@ -253,13 +281,15 @@ function legend() {
   box.classList.toggle('some', Boolean(muster.only));
   // Work done elsewhere only shows once this clone has fetched it.
   const old = !life.fetched || Date.now() - life.fetched > 30 * 6e4;
-  const word = make('p', life.fetched ? `Last word from afar ${ago(life.fetched)}` : 'No word from afar yet', old ? 'word old' : 'word');
-  word.title = 'When git fetch last ran in this clone. The map never fetches by itself.';
+  const said = life.fetched ? `Last word from afar ${ago(life.fetched)}` : 'No word from afar yet';
+  const word = make('p', life.silent ? `${said}. The messengers are not getting through.` : said, old ? 'word old' : 'word');
+  word.title = 'When the map last heard from the remote';
   box.replaceChildren(title, ...rows, ...(life.afar ? [word] : []));
 }
 
 // The colors on the land have changed.
 function repaint() {
+  read();
   delete sheets['wash day'];
   delete sheets['wash moon'];
   legend();
@@ -312,6 +342,7 @@ function describe(what) {
     const { houses } = muster.sides({ sides: [...sides] });
     out.push(make('h3', houses.length > 1 ? `${houses.join(' against ')}` : `Civil war among ${houses[0]}`));
     out.push(make('p', `${count(sides.size, 'branch', 'branches')}, each in conflict with at least one other`, 'soft'));
+    if (what.of === muster.prey) out.push(make('p', 'It has drawn a dragon.', 'blood'));
     list([...new Set(all.flatMap((b) => b.paths))].map((p) => item(p, '')), 4);
     list([...sides].map((s) => make('li', s)), 9);
   } else if (what.type === 'flag') {
@@ -328,9 +359,21 @@ function describe(what) {
   } else if (what.type === 'file') {
     const [path, x] = [what.path, what.of];
     out.push(make('h3', file(path)), make('p', path));
-    const seen = life?.heat.find((h) => h[0] === path);
+    const seen = signs.files.get(path);
     const size = x?.kb ? `${x.kb < 10 ? x.kb : Math.round(x.kb)} KB. ` : '';
-    out.push(make('p', `${size}${seen ? `${seen[2]} was here lately.` : 'All quiet here.'}`, 'soft'));
+    const often = seen?.[5] ? `Changed ${count(seen[5], 'time')} in two weeks` : 'Not on the trunk in two weeks';
+    out.push(make('p', `${size}${seen ? `${often}. ${seen[4]} was here last, ${ago(seen[3])}.` : 'All quiet here.'}`, 'soft'));
+    if (seen?.[6]) out.push(make('p', `${count(seen[6], 'branch is', 'branches are')} on it now.`));
+    if (signs.fires.has(path)) out.push(make('p', 'It burns: few files this big change as often.', 'blood'));
+  } else if (what.type === 'land') {
+    const p = what.of;
+    const seen = signs.lands.get(p.id);
+    out.push(make('h3', p.path ? nameOf(p, labels.kinds.get(p.id)) : 'The Crown Lands'), make('p', p.path ? `${p.path}/` : 'Files that belong to no larger folder'));
+    out.push(make('p', `${count(p.count, 'file')}. ${seen ? `${count(seen.times, 'change')} landed in two weeks, ${seen.last} was here last, ${ago(seen.at)}.` : 'All quiet here.'}`, 'soft'));
+    if (seen) {
+      const top = [...seen.houses].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([h, n]) => `${h} ${n}`);
+      out.push(make('p', `Work by house: ${top.join(', ')}`));
+    }
   }
   return out;
 }
@@ -364,16 +407,19 @@ function under(px, py) {
     for (let j = -1; j <= 1; j++) {
       for (const [path, a, b] of near.get(`${Math.floor(x / 25) + i} ${Math.floor(y / 25) + j}`) ?? []) {
         const far = Math.hypot(a - x, b - y);
-        if (far < Math.max(6, reach) && (!best || far < best.far)) best = { far, path };
+        if (far < Math.max(4.5, reach * 0.8) && (!best || far < best.far)) best = { far, path };
       }
     }
   }
-  return best && { type: 'file', path: best.path, of: world.sizes.get(best.path) };
+  if (best) return { type: 'file', path: best.path, of: world.sizes.get(best.path) };
+  if (x < 0 || y < 0 || x > WIDE || y > HIGH) return null;
+  const id = world.owner[node(x, y)];
+  return id >= 0 ? { type: 'land', of: world.provinces[id] } : null;
 }
 
 function point(e) {
   over = under(e.clientX, e.clientY);
-  lifeCanvas.classList.toggle('on', over !== null && over.type !== 'file');
+  lifeCanvas.classList.toggle('on', over !== null && over.type !== 'file' && over.type !== 'land');
   const card = $('card');
   card.hidden = !over;
   if (over) {
@@ -422,7 +468,7 @@ lifeCanvas.addEventListener('pointerup', (e) => {
   drop(e);
   if (pointer.moved) return;
   const what = under(e.clientX, e.clientY);
-  if (!what || what.type === 'file') return;
+  if (!what || what.type === 'file' || what.type === 'land') return;
   const [x, y] = [(e.clientX - view.x) / view.k, (e.clientY - view.y) / view.k];
   const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : [x, y];
   $('card').hidden = true;
@@ -498,6 +544,8 @@ addEventListener('mousemove', stir);
 const seen = { land: '', life: '' };
 async function ask(what) {
   const res = await fetch(`/api/${what}?seen=${encodeURIComponent(seen[what])}`, { cache: 'no-store' });
+  const [fetched, silent] = JSON.parse(res.headers.get('x-heard') ?? '[null, 0]');
+  if (life && fetched) Object.assign(life, { fetched, silent });
   if (res.status === 503 && $('wait')) {
     const { trouble } = await res.json();
     if (trouble) $('wait').textContent = `The surveyors turned back. ${trouble}`;
@@ -511,7 +559,7 @@ async function ask(what) {
 let surveyed = null;
 worker.onmessage = ({ data }) => {
   if (data.roads) {
-    roads = data.roads;
+    roads = muster.roads = data.roads;
     return redraw();
   }
   const first = !world;
@@ -526,7 +574,10 @@ worker.onmessage = ({ data }) => {
     $('wait').remove();
     if (life) arrive(life);
     if (!still.matches) for (const c of [landCanvas, lifeCanvas]) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1600, easing: 'ease' });
-  } else if (life) worker.postMessage({ roads: life.roads });
+  } else if (life) {
+    read();
+    worker.postMessage({ roads: life.roads });
+  }
   redraw();
 };
 worker.onerror = (e) => console.error(`The land could not be shaped: ${e.message}`);

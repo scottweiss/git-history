@@ -98,7 +98,53 @@ export function shallows(world, pal) {
   });
 }
 
-export function drawLand(ctx, world, view, { width, height, pal, paper, water, paint, labels, roads, names, fit, made }) {
+const TALL = new Set(['peak', 'pyramid', 'mill', 'ruin']);
+
+// The open sea: the lines of the winds from the rose, and small waves.
+function open(ctx, world, labels, pal, pen, shown) {
+  const rose = labels.list.find((l) => l.type === 'compass');
+  ctx.strokeStyle = pal.soft;
+  if (rose) {
+    ctx.globalAlpha = 0.16;
+    ctx.lineWidth = 0.6 * pen;
+    ctx.beginPath();
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * 2 * Math.PI;
+      ctx.moveTo(rose.x + Math.cos(a) * rose.size * 1.25, rose.y + Math.sin(a) * rose.size * 1.25);
+      ctx.lineTo(rose.x + Math.cos(a) * WIDE * 1.3, rose.y + Math.sin(a) * WIDE * 1.3);
+    }
+    ctx.save();
+    ctx.clip(box(29, 29, WIDE - 58, HIGH - 58));
+    ctx.stroke();
+    ctx.restore();
+  }
+  const roll = noise('waves');
+  ctx.globalAlpha = 0.42;
+  ctx.lineWidth = 0.6 * pen;
+  ctx.beginPath();
+  for (let y = 50, j = 0; y < HIGH - 40; y += 27, j++) {
+    for (let x = 50 + (j % 2) * 24; x < WIDE - 40; x += 48) {
+      const [a, b] = [x + 17 * roll(x / 9, y / 9), y + 11 * roll(x / 9 + 50, y / 9)];
+      if (!shown({ x: a, y: b }) || (a < 470 && b < 205)) continue; // none behind the title
+      const n = Math.round(b / CELL) * COLS + Math.round(a / CELL);
+      if (!(world.offshore[n] > 36) || roll(x / 60, y / 60 + 7) < -0.12) continue;
+      ctx.moveTo(a - 6, b);
+      ctx.quadraticCurveTo(a - 3.6, b - 3.2, a - 1.2, b);
+      ctx.quadraticCurveTo(a + 1.2, b - 3.2, a + 3.6, b);
+      ctx.moveTo(a - 1, b + 3);
+      ctx.quadraticCurveTo(a + 1.2, b + 0.4, a + 3.4, b + 3);
+    }
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+const box = (x, y, w, h) => {
+  const p = new Path2D();
+  p.rect(x, y, w, h);
+  return p;
+};
+
+export function drawLand(ctx, world, view, { width, height, pal, paper, water, paint, labels, roads, names, fit, made, fires, lit }) {
   const zoom = view.k / fit;
   const pen = zoom ** -0.42;
   ctx.fillStyle = pal.sheet;
@@ -113,6 +159,7 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, water, p
 
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(water, -CELL / 2, -CELL / 2, COLS * CELL, ROWS * CELL);
+  open(ctx, world, labels, pal, pen, shown);
   ctx.strokeStyle = pal.ink;
   world.waves.forEach((lines, i) => {
     ctx.globalAlpha = [0.5, 0.34, 0.22, 0.13][i];
@@ -131,6 +178,16 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, water, p
     for (let i = 2; i < l.length; i += 2) coast.lineTo(l[i], l[i + 1]);
     coast.closePath();
   }
+  // Rock faces below the shores that look our way.
+  ctx.lineWidth = 0.5 * pen;
+  ctx.globalAlpha = 0.75;
+  ctx.beginPath();
+  for (const [x, y, long, facing] of world.cliffs) {
+    ctx.moveTo(x, y - 0.5);
+    ctx.lineTo(x + (1 - facing) * 1.4, y + long);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
   ctx.fillStyle = pal.land;
   ctx.fill(coast, 'evenodd');
   // The rim of the land, colored by hand as old maps are.
@@ -191,16 +248,21 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, water, p
   }
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
+  for (const r of roads) for (const [x, y, turn] of r.bridges) ink.bridge(ctx, x, y, turn, pal, pen);
 
+  const near = zoom > 2.4 ? world.hamlets.filter(shown) : [];
+  const drawn = new Set();
   const clear = names ? labels.list.filter((l) => l.rows).map((l) => [l.x - l.w / 2 - 3, l.y - l.h / 2 - 1, l.x + l.w / 2 + 3, l.y + l.h / 2 + 7]) : [];
-  const pines = new Map(world.provinces.map((p) => [p.id, (p.path.length + p.id) % 5 < 2]));
   for (const f of world.features) {
     if (!shown(f)) continue;
-    if (f.type !== 'peak' && clear.some((b) => f.x > b[0] && f.x < b[2] && f.y > b[1] && f.y < b[3])) continue;
-    if (f.type === 'tree') f.pine = pines.get(f.province);
-    ink[f.type](ctx, f, pal, pen);
+    if (!TALL.has(f.type) && near.some((h) => Math.abs(h.x - f.x) < 5.5 && f.y > h.y - 4 && f.y < h.y + 7)) continue;
+    if (!TALL.has(f.type) && clear.some((b) => f.x > b[0] && f.x < b[2] && f.y > b[1] && f.y < b[3])) continue;
+    drawn.add(f.path);
+    if (f.type === 'peak') f.fire = fires.has(f.path);
+    ink[f.type](ctx, f, pal, pen, zoom);
   }
-  for (const t of world.towns) if (shown(t)) ink.town(ctx, t, pal, pen);
+  if (zoom > 2.4) for (const h of near) ink.hamlet(ctx, h, pal, pen);
+  for (const t of world.towns) if (shown(t)) ink.town(ctx, { ...t, lit: lit.has(t.path) }, pal, pen);
 
   if (paint) {
     ctx.save();
@@ -216,8 +278,9 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, water, p
     if (l.type === 'serpent') ink.serpent(ctx, l.x, l.y, l.size, pal);
     if (l.type === 'ship') ink.ship(ctx, l.x, l.y, l.size, pal);
   }
-  if (names) letters(ctx, world, labels, pal, zoom, shown);
+  if (names) letters(ctx, world, labels, pal, zoom, shown, drawn);
   frame(ctx, pal);
+  trimmings(ctx, pal);
   if (names) title(ctx, world, pal, made);
   ctx.restore();
 }
@@ -232,7 +295,7 @@ function halo(ctx, text, x, y, size, pal, color, much = 0.26) {
   ctx.fillText(text, x, y);
 }
 
-function letters(ctx, world, labels, pal, zoom, shown) {
+function letters(ctx, world, labels, pal, zoom, shown, drawn) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -282,15 +345,70 @@ function letters(ctx, world, labels, pal, zoom, shown) {
     }
     ctx.globalAlpha = 1;
   }
-  const size = 15 / zoom ** 0.92;
   halo2(ctx, world.trunk ?? '', world.capital, 11.5 * Math.max(0.6, zoom ** -0.3), pal);
-  if (zoom > 1.55) {
-    ctx.font = `${size}px Fell`;
-    for (const t of world.towns) if (shown(t)) halo(ctx, t.name, t.x, t.y + 5 + size * 0.75, size, pal, pal.ink);
+
+  // The closer you come the more is named, as long as there is room for it.
+  const size = 15 / zoom ** 0.92;
+  const taken = labels.list.filter((l) => l.rows).map((l) => [l.x - l.w / 2, l.y - l.h / 2, l.x + l.w / 2, l.y + l.h / 2]);
+  const say = (text, x, y, much, font, color) => {
+    ctx.font = `${much}px ${font}`;
+    const w = ctx.measureText(text).width / 2;
+    const b = [x - w - much * 0.25, y - much * 0.5, x + w + much * 0.25, y + much * 0.5];
+    if (taken.some((o) => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1])) return;
+    taken.push(b);
+    halo(ctx, text, x, y, much, pal, color, 0.3);
+  };
+  const last = (path) => path.slice(path.lastIndexOf('/') + 1);
+  if (zoom > 1.25) for (const l of labels.list) if (l.type === 'river') along(ctx, l, pal, zoom, taken);
+  if (zoom > 1.2) for (const t of [...world.towns].sort((a, b) => b.count - a.count)) if (shown(t)) say(t.name, t.x, t.y + 5 + t.size * 0.9 + size * 0.7, size, 'Fell', pal.ink);
+  if (zoom > 2.8) for (const h of world.hamlets) if (shown(h)) say(h.name, h.x, h.y + 2.4 + size * 0.6, size * 0.84, 'Fell', pal.soft);
+  if (zoom > 2.6) for (const f of world.features) if (TALL.has(f.type) && shown(f)) say(last(f.path), f.x, f.y + 2 + size * 0.65, size * 0.86, 'Fell Italic', pal.soft);
+  if (zoom > 6) {
+    const said = new Set();
+    for (const f of world.features) {
+      if (TALL.has(f.type) || !drawn.has(f.path) || said.has(f.path)) continue;
+      said.add(f.path);
+      say(last(f.path), f.x, f.y + 1.4 + size * 0.55, size * 0.76, 'Fell Italic', pal.soft);
+    }
   }
-  if (zoom > 3.6) {
-    ctx.font = `${size * 0.86}px Fell Italic`;
-    for (const f of world.features) if (f.type === 'peak' && shown(f)) halo(ctx, f.path.split('/').at(-1), f.x, f.y + size * 0.7, size, pal, pal.soft);
+}
+
+// Writes along a river, a little above the water.
+function along(ctx, { text, line, long, size }, pal, zoom, taken) {
+  size *= Math.max(0.6, zoom ** -0.35);
+  ctx.font = `${size}px Fell Italic`;
+  const space = size * 0.16;
+  const w = ctx.measureText(text).width + space * (text.length - 1);
+  if (w > long * 0.92) return;
+  const at = (far) => {
+    for (let i = 2; i < line.length; i += 2) {
+      const [dx, dy] = [line[i] - line[i - 2], line[i + 1] - line[i - 1]];
+      const step = Math.hypot(dx, dy);
+      if (far <= step && step) return [line[i - 2] + (dx * far) / step, line[i - 1] + (dy * far) / step];
+      far -= step;
+    }
+    return line.slice(-2);
+  };
+  // Somewhere along the river where nothing else is written.
+  const free = [0.5, 0.25, 0.75, 0.05, 0.95].map((t) => (long - w) * t).find((start) => {
+    for (let far = 0; far <= w; far += size * 0.7) {
+      const [x, y] = at(start + far);
+      if (taken.some((b) => x > b[0] - size && x < b[2] + size && y > b[1] - size * 0.4 && y < b[3] + size * 1.4)) return false;
+    }
+    return true;
+  });
+  if (free === undefined) return;
+  let far = free;
+  for (const c of text) {
+    const mine = ctx.measureText(c).width;
+    const [[ax, ay], [bx, by], [x, y]] = [at(Math.max(0, far - size)), at(far + mine + size), at(far + mine / 2)];
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(by - ay, bx - ax));
+    halo(ctx, c, 0, -size * 0.72, size, pal, pal.water, 0.2);
+    ctx.restore();
+    taken.push([x - size * 0.5, y - size * 1.4, x + size * 0.5, y]);
+    far += mine + space;
   }
 }
 
@@ -319,8 +437,54 @@ function frame(ctx, pal) {
   }
 }
 
+// A knot in each corner, and the degrees along the edges.
+function trimmings(ctx, pal) {
+  ctx.strokeStyle = pal.ink;
+  for (const [cx, cy, sx, sy] of [[29, 29, 1, 1], [WIDE - 29, 29, -1, 1], [29, HIGH - 29, 1, -1], [WIDE - 29, HIGH - 29, -1, -1]]) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(sx, sy);
+    for (const [r, w] of [[30, 1.3], [25.5, 0.6], [12, 0.6]]) {
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI / 2);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const [a, b] = [(i / 4) * (Math.PI / 2), ((i + 1) / 4) * (Math.PI / 2)];
+      const m = (a + b) / 2;
+      ctx.moveTo(Math.cos(a) * 12, Math.sin(a) * 12);
+      ctx.quadraticCurveTo(Math.cos(a) * 21, Math.sin(a) * 21, Math.cos(m) * 24.5, Math.sin(m) * 24.5);
+      ctx.quadraticCurveTo(Math.cos(b) * 21, Math.sin(b) * 21, Math.cos(b) * 12, Math.sin(b) * 12);
+    }
+    ctx.stroke();
+    ctx.fillStyle = pal.red;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 7, 0, Math.PI / 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = pal.soft;
+  ctx.font = '9.5px Fell';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 1; i < 20; i++) {
+    const x = 29 + (i * (WIDE - 58)) / 20;
+    ctx.fillText(`${Math.abs(i - 10) * 10}°`, x, 37);
+    ctx.fillText(`${Math.abs(i - 10) * 10}°`, x, HIGH - 36);
+  }
+  for (let i = 1; i < 12; i++) {
+    const y = 29 + (i * (HIGH - 58)) / 12;
+    ctx.fillText(`${80 - i * 5}°`, 41, y);
+    ctx.fillText(`${80 - i * 5}°`, WIDE - 41, y);
+  }
+}
+
 function title(ctx, world, pal, made) {
-  const [x, y] = [54, 52];
+  const [x, y] = [66, 60];
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = pal.soft;

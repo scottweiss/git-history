@@ -15,7 +15,7 @@ const lines = (text) => text.split('\n').filter(Boolean);
 
 // Watches what moves in a repo: who works where, what landed, and which
 // branches would conflict if they met.
-export function watch(repo, config) {
+export function watch(repo, config, afar = null) {
   const { git, merge } = repo;
   const known = new Map(); // answers about commits, which never change
   const once = async (key, ask) => {
@@ -26,11 +26,17 @@ export function watch(repo, config) {
 
   async function refs() {
     const format = ['refname', 'objectname', 'committerdate:unix', 'authorname', 'symref'].map((f) => `%(${f})`).join('%00');
-    const out = await git('for-each-ref', '--sort=-committerdate', `--format=${format}`, 'refs/heads', 'refs/remotes/origin');
+    // Our own mirror knows best what is on the remote, as long as it is fresh.
+    const ours = afar?.at && afar.at > (await heard()) - 10 * 6e4;
+    const out = [
+      await git('for-each-ref', `--format=${format}`, 'refs/heads', ...(ours ? [] : ['refs/remotes/origin'])),
+      ours ? await afar.refs(format) : '',
+    ].join('\n');
     return lines(out)
       .map((row) => row.split('\0'))
       .filter((r) => !r[4])
-      .map(([ref, oid, at, author]) => ({ name: ref.replace(/^refs\/(heads|remotes\/origin)\//, ''), afar: ref.startsWith('refs/remotes/'), oid, at: at * 1000, author }));
+      .map(([ref, oid, at, author]) => ({ name: ref.replace(/^refs\/(heads|remotes\/origin)\//, ''), afar: ref.startsWith('refs/remotes/'), oid, at: at * 1000, author }))
+      .sort((a, b) => b.at - a.at || b.afar - a.afar);
   }
 
   async function trunkOf(all) {
@@ -170,22 +176,22 @@ export function watch(repo, config) {
     patrol = { next, found: found.filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 40) };
   }
 
-  // When this clone last heard from elsewhere. Nothing here ever fetches.
+  // When the clone itself last fetched.
   let letters = null;
   async function heard() {
     letters ??= (await git('rev-parse', '--path-format=absolute', '--git-common-dir')).trim();
-    return stat(join(letters, 'FETCH_HEAD')).then((s) => Math.round(s.mtimeMs), () => null);
+    return stat(join(letters, 'FETCH_HEAD')).then((s) => Math.round(s.mtimeMs), () => 0);
   }
 
   return async function look(provinces) {
     const all = await refs();
     const tip = await trunkOf(all);
     const afoot = scouts();
-    const fetched = await heard();
+    const fetched = Math.max(await heard(), afar?.at ?? 0) || null;
     const mark = [
-      ...all.map((r) => r.oid), ...afoot.map((s) => `${s.id} ${s.at} ${s.touched}`), Math.floor((fetched ?? 0) / 6e4), Math.floor(Date.now() / (10 * 6e4)),
+      ...all.map((r) => r.oid), ...afoot.map((s) => `${s.id} ${s.at} ${s.touched}`), Math.floor(Date.now() / (10 * 6e4)),
     ].join();
-    if (before?.mark === mark && before.provinces === provinces) return before.life;
+    if (before?.mark === mark && before.provinces === provinces) return Object.assign(before.life, { fetched });
 
     const houseOf = houses(new Set(all.map((r) => r.name)));
     const deeds = await landed(tip, new Map(all.map((r) => [r.oid, r.name])), houseOf);
@@ -263,22 +269,25 @@ export function rank(found, deeds, now) {
 // How recently each file was worked on, and by which house the most.
 export function heat(found, deeds, now, half) {
   const met = new Map();
-  const add = (path, house, n) => {
-    const seen = met.get(path) ?? new Map();
-    seen.set(house, (seen.get(house) ?? 0) + n);
+  const add = (path, house, n, at, now) => {
+    const seen = met.get(path) ?? { houses: new Map(), at: 0, last: house, times: 0, now: 0 };
+    seen.houses.set(house, (seen.houses.get(house) ?? 0) + n);
+    if (at > seen.at) [seen.at, seen.last] = [at, house];
+    seen[now ? 'now' : 'times']++;
     met.set(path, seen);
   };
   // A change to hundreds of files says less about each one.
   const thin = (files) => Math.min(1, Math.sqrt(24 / files.length));
-  for (const d of deeds) for (const [path] of d.files) add(path, d.house, thin(d.files) * 0.5 ** ((now - d.at) / half));
-  for (const c of found) for (const [path] of c.files) add(path, c.house, 1.4 * thin(c.files) * 0.5 ** ((now - c.at) / half));
+  for (const d of deeds) for (const [path] of d.files) add(path, d.house, thin(d.files) * 0.5 ** ((now - d.at) / half), d.at, false);
+  for (const c of found) for (const [path] of c.files) add(path, c.house, 1.4 * thin(c.files) * 0.5 ** ((now - c.at) / half), c.at, true);
   return [...met]
     .map(([path, seen]) => {
-      const [house] = [...seen].sort((a, b) => b[1] - a[1])[0];
-      const all = [...seen.values()].reduce((a, b) => a + b, 0);
-      return [path, Math.round(100 * (1 - Math.exp(-all))) / 100, house];
+      const [house] = [...seen.houses].sort((a, b) => b[1] - a[1])[0];
+      const all = [...seen.houses.values()].reduce((a, b) => a + b, 0);
+      // path, how hot, whose, last touched when and by whom, changes landed, branches on it now
+      return [path, Math.round(100 * (1 - Math.exp(-all))) / 100, house, seen.at, seen.last, seen.times, seen.now];
     })
-    .filter((h) => h[1] >= 0.04)
+    .filter((h) => h[1] >= 0.04 || h[5] > 2)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5000);
 }

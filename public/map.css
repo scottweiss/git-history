@@ -45,5 +45,6 @@ h2 { margin: 0 0 5px; font: 15px 'Uncial'; color: var(--red); }
 #card li { padding: 1px 0; overflow-wrap: anywhere; line-height: 1.2; }
 #card code { font: 12.5px ui-monospace, Menlo, monospace; }
 body.bare #houses, body.bare #news { display: none; }
+@media (max-width: 1400px), (max-height: 800px) { #houses, #news { zoom: 0.78; } } /* leave the land in view */
 @media (max-width: 900px) { #news { display: none; } }
 @media (prefers-reduced-motion: reduce) { #news button.new { animation: none; } }

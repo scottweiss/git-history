@@ -4,6 +4,7 @@ A git repo as a hand-inked map, with the work on it as armies, camps and battles
 
 ```bash
 npm start -- /path/to/repo
+npm start -- owner/name      # straight from GitHub, without a clone
 ```
 
 Then open http://localhost:4322. It needs Node 22 or later and git 2.38 or later. There is nothing to install.
@@ -14,13 +15,16 @@ The land is the file tree of the trunk. It changes slowly, and nothing on it eve
 
 - **Realms and provinces:** folders, larger the more is in them. The folders at the top are realms, with red borders between them.
 - **Mountains:** the biggest code files. Each peak is one file, and the ranges stand where the bulk of the code is.
-- **Hills, forests, farmland, moors and deserts:** other code, tests, docs, settings, and generated files or data.
-- **Towns:** the larger folders inside a province.
+- **Hills, forests, farmland, moors and deserts:** other code, tests, docs, settings, and generated files or data. In a forest each folder has its own kind of tree.
+- **Pyramids and windmills:** the largest generated files and the longest texts.
+- **Towns:** the larger folders inside a province, with a wall around the largest. Smaller folders are hamlets, which show close up.
 - **The castle:** the trunk.
 - **Roads:** provinces that change together, worn deeper the more often they do. Dotted lines at sea are ferries.
 - **Ruins:** a province whose files are all gone.
 
-Rivers, ships and the sea serpent mean nothing. They just belong on a map.
+Come closer and more is named: first the towns, then the peaks, then every file there is room for.
+
+Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a map.
 
 ## What happens on it
 
@@ -28,8 +32,13 @@ Rivers, ships and the sea serpent mean nothing. They just belong on a map.
 - **Banner with tents:** a branch with work that has not landed, on the file it changes most. Branches of one house that are close together show as one army, with their number on the banner. Come closer and they part.
 - **Campfire:** a commit in the last hour.
 - **Figure with a lantern:** edited files that are not committed yet, in any working folder of the repo.
+- **Soldiers, close up:** the commits on those branches, up to nine.
+- **Burning mountain:** the big files that changed most often in the last two weeks, at most four.
+- **Lit windows:** a town where something changed in the last day.
+- **Carts and boats:** they travel the most worn roads and ferries.
 - **Color on the land:** where work was done lately, in the color of the house that did most of it. It fades back to bare ink.
 - **Crossed swords in a burst:** branches in conflict, with the number of them. Each would conflict with at least one of the others if they met. Nobody has to merge anything for this to show. Arrows come from the armies that take part.
+- **Dragon:** it circles the largest battle once five branches or more are in it.
 - **Plain crossed spears, close up:** branches on the same file that would still merge cleanly.
 - **Red cross:** the branch conflicts with the trunk.
 - **Small pennant:** something landed in the last 24 hours.
@@ -51,9 +60,9 @@ The address remembers the last two looks: http://localhost:4322/#moon+bare
 
 ## How fresh it is
 
-The map reads the clone on this computer every four seconds and never fetches. Commits made in any working folder of that clone show at once. Work from elsewhere shows after something runs `git fetch` there, and the houses panel says when that last was, in red after half an hour. Uncommitted work can take a minute or so to show, longer in a repo with many large working folders.
+The map asks the remote for news every minute and reads the clone on this computer every four seconds, so it keeps up by itself. The houses panel says when it last heard from the remote, in red after half an hour. Uncommitted work can take a minute or so to show, longer in a repo with many large working folders.
 
-Nothing is written to the repo. To find conflicts, merges are tried out with the results kept in a temporary folder. The only trace is that git may renew the date of objects it already has.
+Your clone is left alone. News from the remote goes into a small mirror of its own in `.atlas/`, which borrows the objects you already have and only downloads what is new. It uses the sign-in git already has and never asks for a password. To find conflicts, merges are tried out with the results kept in a temporary folder. The only trace in your clone is that git may renew the date of objects it already has.
 
 ## Settings
 
@@ -61,21 +70,23 @@ Copy `realm.example.json` to `realm.json` to change anything:
 
 | Setting | Meaning |
 | --- | --- |
-| `repo` | Used when none is given on the command line |
+| `repo` | A folder or an `owner/name` on GitHub, used when none is given on the command line |
 | `trunk` | The trunk branch of that repo. `null` uses the default branch |
 | `title` | The name on the map of that repo. `null` uses the folder's name |
+| `fetch` | Seconds between fetches, 15 or more. `0` never fetches |
 | `days` | Branches without a commit for this long are left out |
 | `most` | Most branches shown at once |
 | `fade` | Hours for the color of work to fade by half |
 | `ignore` | Long-lived branches that are not work |
 | `port` | Where the page is served, on this computer only. `PORT=4323 npm start -- /other/repo` shows a second map |
 
-Where everything is on the map is kept in `.atlas/`. Delete that folder to have the land surveyed again.
+Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete that folder to have the land surveyed again.
 
 ## Layout
 
 - `server.js` serves the page, the land and the news
 - `src/survey.js` turns the file tree into provinces and gives each file its place
+- `src/mirror.js` keeps up with the remote
 - `src/life.js` finds the branches, battles, heat and roads, and `src/houses.js` whose they are
 - `public/world.js` shapes the land in a worker, and `names.js` names it
 - `public/ink.js` is the pen, `draw-land.js` draws the sheet and `muster.js` what moves on it
