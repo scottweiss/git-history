@@ -131,7 +131,7 @@ function settle(circle, placed, gulfs, gap) {
   if (kin.length && !gap) attempt(kin, 0);
   if (!best) attempt(placed, gap);
   if (!best) attempt(placed, 0);
-  return { ...circle, x: best?.x ?? WIDE / 2, y: best?.y ?? HIGH / 2 };
+  return { ...circle, x: best?.x ?? WIDE / 2, y: best?.y ?? HIGH / 2, fits: Boolean(best) };
 }
 
 function chart(paths, files, seed) {
@@ -178,6 +178,8 @@ export function survey(files, saved = null, seed = '') {
     const file = { ...f, kind: ground(f.path), kb: f.bytes / 1024 };
     return { ...file, weight: footprint(file) };
   });
+  // A map made when hardly anything was there yet is drawn anew.
+  if (saved && 4 * files.filter((f) => f.path in saved.places).length < files.length) saved = null;
   const places = new Map(Object.entries(saved?.places ?? {}));
   let provinces = saved?.provinces;
   if (!provinces) provinces = chart(divide(files), files, seed);
@@ -221,8 +223,14 @@ function raise(provinces, files, places, seed) {
     const top = !path.includes('/');
     if (old || count < 3 || known.has(path) || (!top && weight < 0.012 * all)) continue;
     if (out.some((p) => p.path && path.startsWith(`${p.path}/`) && !known.has(p.path))) continue;
-    const r = Math.max(SMALLEST, Math.sqrt((area * weight) / all));
-    out.push(settle({ path, r }, out, [], top ? 14 + 16 * chance(seed, path) : 0));
+    // As large as there is room for. If there is none at all, its files stay
+    // with the land around them.
+    for (let r = Math.max(SMALLEST, Math.sqrt((area * weight) / all)); r >= SMALLEST; r = r > SMALLEST ? Math.max(SMALLEST, r * 0.88) : 0) {
+      const { fits, ...land } = settle({ path, r }, out, [], top ? 14 + 16 * chance(seed, path) : 0);
+      if (!fits) continue;
+      out.push(land);
+      break;
+    }
   }
   return out;
 }

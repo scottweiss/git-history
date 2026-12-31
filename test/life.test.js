@@ -137,6 +137,15 @@ test('prefixes used often are houses, but kinds of work and tickets are not', ()
   assert.equal(of(null, ''), 'Wanderers');
 });
 
+test('an agent that signed the work gets it, and one person is one house', () => {
+  const of = houses(['pip/a', 'pip/b', 'pip/c'], ['Ada Lovelace', 'adalovelace']);
+  assert.equal(of('fix/a', 'Ada Lovelace', 'Grace <g@example.com>\x03Claude Opus <c@example.com>'), 'Claude');
+  assert.equal(of('pip/a', 'Ada Lovelace', 'Claude <c@example.com>'), 'Pip');
+  assert.equal(of(null, 'copilot-swe-agent[bot]'), 'Copilot');
+  assert.equal(of(null, 'Ada Lovelace', 'Claudette <c@example.com>'), 'Ada');
+  assert.equal(of(null, 'adalovelace'), 'Ada');
+});
+
 test('branch names are read from merge subjects', () => {
   assert.equal(mergedBranch("Merge branch 'a/b' into main"), 'a/b');
   assert.equal(mergedBranch('Merge pull request #3 from org/pip/x'), 'pip/x');

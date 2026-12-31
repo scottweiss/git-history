@@ -4,15 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Runs git without ever stopping to ask for a password.
-export function run(args, more = {}, timeout = 60000) {
+export function run(args, more = {}, timeout = 60000, input = null) {
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', ...more };
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[name];
   return new Promise((resolve, reject) => {
-    execFile('git', args, { env, maxBuffer: 256e6, timeout }, (error, out, err) => {
+    const child = execFile('git', args, { env, maxBuffer: 256e6, timeout }, (error, out, err) => {
       if (error?.killed) reject(new Error(`git ${args.find((a) => /^[a-z]/.test(a)) ?? ''} took too long`));
       else if (error && typeof error.code !== 'number') reject(error);
       else resolve({ code: error?.code ?? 0, out, err });
     });
+    if (input === null) return;
+    child.stdin.on('error', () => {}); // git may be gone before it has read it all
+    child.stdin.end(input);
   });
 }
 
@@ -46,6 +49,12 @@ export async function open(path, also = null) {
       if (code > 1) return null; // no shared history, say
       const [tree, ...files] = out.split('\0').filter(Boolean);
       return { tree, files: code === 1 ? [...new Set(files)] : [] };
+    },
+    // How large objects are, a row for each. Those that are missing stay so.
+    async sizes(oids) {
+      const { code, out, err } = await run(['-C', path, 'cat-file', '--batch-check=%(objectname) %(objectsize)'], { ...known, GIT_NO_LAZY_FETCH: '1' }, 60000, oids.join('\n'));
+      if (code) throw new Error(complaint(err) || 'git failed');
+      return out;
     },
     // The same questions, asked in one of the repo's other working folders.
     async inside(folder, ...args) {

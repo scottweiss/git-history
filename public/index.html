@@ -9,10 +9,22 @@
 </head>
 <body>
 <canvas id="land"></canvas>
+<canvas id="past"></canvas>
 <canvas id="life" role="img" aria-label="A map of the repo, with the work on it as armies, camps and battles"></canvas>
 <p id="wait">Surveying the land…</p>
 <section id="houses" aria-label="Houses"></section>
 <section id="news" aria-label="Chronicle" aria-live="polite"></section>
+<section id="annals" aria-label="The annals">
+  <button id="play" aria-label="Play">▶</button>
+  <output id="date"></output>
+  <div id="years">
+    <canvas id="days"></canvas>
+    <i id="ahead"></i><i id="now"></i>
+    <input id="moment" type="range" min="0" max="2000" value="0" aria-label="A moment in the past">
+  </div>
+  <button id="pace" title="Speed">1×</button>
+  <button id="today">Today</button>
+</section>
 <aside id="card" hidden></aside>
 <script type="module" src="/main.js"></script>
 </body>

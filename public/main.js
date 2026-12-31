@@ -1,7 +1,8 @@
 import { drawLand, parchment, shallows, wash } from './draw-land.js';
 import { PALETTES } from './ink.js';
 import { HOUR, Muster, clamp, sigil } from './muster.js';
-import { letter, name as nameOf, plain } from './names.js';
+import { dated, letter, name as nameOf, plain } from './names.js';
+import { Replay } from './replay.js';
 import { HIGH, WIDE, node } from './world.js';
 
 const POLL = 4000;
@@ -53,6 +54,7 @@ let later;
 function redraw() {
   clearTimeout(later);
   if (!world || !labels) return;
+  if (replay.on) return replay.refresh();
   const dpr = Math.min(2, devicePixelRatio || 1);
   const [mx, my] = [Math.round(innerWidth * SPARE), Math.round(innerHeight * SPARE)];
   const [w, h] = [innerWidth + 2 * mx, innerHeight + 2 * my];
@@ -119,12 +121,8 @@ function move(v) {
 }
 
 function made() {
-  const day = new Date();
-  const n = day.getDate();
-  const nth = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th';
-  const month = day.toLocaleString('en', { month: 'long' });
   const lands = world.provinces.filter((p) => p.count).length;
-  return [`as it stood on the ${n}${nth} of ${month}, ${day.getFullYear()}`, `${world.files.toLocaleString('en')} places in ${lands} lands`];
+  return [`as it stood on the ${dated(Date.now())}`, `${world.files.toLocaleString('en')} places in ${lands} lands`];
 }
 
 // ---- What moves ----
@@ -137,13 +135,14 @@ function drawLife() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   if (!world || !life) return;
+  if (replay.shown) return replay.draw(ctx, { scale: scale(), clock: still.matches ? 0 : performance.now() / 1000 });
   muster.draw(ctx, { ...view, height: innerHeight }, { pal: pal(), scale: scale(), clock: still.matches ? 0 : performance.now() / 1000, over, zoom: zoom() });
 }
 
 let running = false;
 let before = 0;
 function frame(now) {
-  if (!flight && !muster.active && now - before < CALM) return requestAnimationFrame(frame);
+  if (!flight && !muster.active && !replay.playing && now - before < CALM) return requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - before) / 1000));
   before = now;
   if (flight) {
@@ -165,9 +164,10 @@ function frame(now) {
     }
   }
   // Asked for first, so that one bad drawing cannot stop the map.
-  running = !still.matches || Boolean(flight);
+  running = !still.matches || Boolean(flight) || replay.on;
   if (running) requestAnimationFrame(frame);
   muster.tick(dt);
+  replay.tick(dt);
   drawLife();
 }
 function wake() {
@@ -189,6 +189,13 @@ function visit(x, y, close) {
 }
 
 // ---- Words ----
+
+const make = (tag, text, kind) => {
+  const e = document.createElement(tag);
+  if (kind) e.className = kind;
+  e.textContent = text;
+  return e;
+};
 
 const ago = (at) => {
   const m = Math.max(0, (Date.now() - at) / 6e4);
@@ -217,6 +224,7 @@ function tell(e) {
 
 function write(events) {
   for (const e of events) chronicle.unshift({ ...e, fresh: true });
+  if (replay.shown) return;
   chronicle.sort((a, b) => b.at - a.at);
   chronicle.length = Math.min(chronicle.length, 40);
   const box = $('news');
@@ -228,29 +236,38 @@ function write(events) {
     if (same) same.times++;
     else if (rows.length < 5) rows.push({ e, text, times: 1 });
   }
-  const title = document.createElement('h2');
-  title.textContent = 'The Chronicle';
-  box.replaceChildren(title, ...rows.map(({ e, text, times }) => {
-    const b = document.createElement('button');
-    b.textContent = `${text}${times > 1 ? ` (${times} times)` : ''} `;
-    const t = document.createElement('time');
-    t.textContent = ago(e.at);
-    b.append(t);
-    b.classList.toggle('new', Boolean(e.fresh));
+  const again = make('button', 'See how it all came to be ▸', 'again');
+  again.title = 'Or press R';
+  again.onclick = begin;
+  box.replaceChildren(make('h2', 'The Chronicle'), ...rows.map(({ e, text, times }) => {
+    const fresh = Boolean(e.fresh);
     e.fresh = false;
-    b.onclick = () => {
+    return entry(`${text}${times > 1 ? ` (${times} times)` : ''}`, ago(e.at), fresh, () => {
       const [x, y] = muster.find(e.path);
       visit(x, y, 3.4);
-    };
-    return b;
-  }));
+    });
+  }), ...(replay.opening ? [] : [again]));
+}
+function entry(text, when, fresh, go) {
+  const b = make('button', `${text} `, fresh ? 'new' : '');
+  b.append(make('time', when));
+  b.onclick = go;
+  return b;
 }
 
 function legend() {
+  if (replay.shown) return;
+  // Work done elsewhere only shows once this clone has fetched it.
+  const old = !life.fetched || Date.now() - life.fetched > 30 * 6e4;
+  const said = life.fetched ? `Last word from afar ${ago(life.fetched)}` : 'No word from afar yet';
+  const word = make('p', life.silent ? `${said}. The messengers are not getting through.` : said, old ? 'word old' : 'word');
+  word.title = 'When the map last heard from the remote';
+  const rows = life.houses.filter((h) => h.companies || h.landed).slice(0, 8);
+  banners(rows.map((h) => ({ name: h.name, much: [h.companies && `${h.companies} afield`, h.landed && `${h.landed} landed`].filter(Boolean).join(', ') })), life.afar ? word : null);
+}
+function banners(list, last, color = (h) => muster.color(h, pal()), known = muster.houses) {
   const box = $('houses');
-  const title = document.createElement('h2');
-  title.textContent = 'Houses';
-  const rows = life.houses.filter((h) => h.companies || h.landed).slice(0, 8).map((h) => {
+  const rows = list.map((h) => {
     const b = document.createElement('button');
     b.setAttribute('aria-pressed', String(muster.only === h.name));
     const c = document.createElement('canvas');
@@ -264,14 +281,12 @@ function legend() {
     ctx.lineTo(23, 18);
     ctx.lineTo(1, 18);
     ctx.closePath();
-    ctx.fillStyle = muster.color(h.name, pal());
+    ctx.fillStyle = color(h.name);
     ctx.fill();
     ctx.strokeStyle = pal().ink;
     ctx.stroke();
-    sigil(ctx, muster.sigil(h.name), 9, 10, 5, pal().card);
-    const much = document.createElement('em');
-    much.textContent = [h.companies && `${h.companies} afield`, h.landed && `${h.landed} landed`].filter(Boolean).join(', ');
-    b.append(c, h.name, much);
+    sigil(ctx, muster.sigil(h.name, known), 9, 10, 5, pal().card);
+    b.append(c, h.name, make('em', h.much));
     b.onclick = () => {
       muster.only = muster.only === h.name ? null : h.name;
       repaint();
@@ -279,12 +294,40 @@ function legend() {
     return b;
   });
   box.classList.toggle('some', Boolean(muster.only));
-  // Work done elsewhere only shows once this clone has fetched it.
-  const old = !life.fetched || Date.now() - life.fetched > 30 * 6e4;
-  const said = life.fetched ? `Last word from afar ${ago(life.fetched)}` : 'No word from afar yet';
-  const word = make('p', life.silent ? `${said}. The messengers are not getting through.` : said, old ? 'word old' : 'word');
-  word.title = 'When the map last heard from the remote';
-  box.replaceChildren(title, ...rows, ...(life.afar ? [word] : []));
+  box.replaceChildren(make('h2', 'Houses'), ...rows, ...(last ? [last] : []));
+}
+
+// ---- The past ----
+
+const replay = new Replay($('past'), {
+  muster, fit,
+  view: () => view,
+  pal: (dark = moon) => PALETTES[dark ? 'moon' : 'day'],
+  moon: () => moon,
+  names: () => names,
+  still: () => still.matches,
+  capital: () => world.capital,
+  wake,
+  houses: (rows, word, color, known) => banners(rows, make('p', word, 'word'), color, known),
+  news: (rows) => $('news').replaceChildren(make('h2', 'The Annals'), ...rows.map((r) => entry(r.text, r.when, r.fresh, r.go))),
+  onclose(was) {
+    if (!was) return write([]);
+    // The present is made ready before the past fades away.
+    muster.only = null;
+    lifeCanvas.classList.add('away');
+    setTimeout(() => lifeCanvas.classList.remove('away'), 500);
+    $('card').hidden = true;
+    repaint();
+    write([]);
+  },
+});
+function begin() {
+  if (!world || !life || replay.on || replay.opening) return;
+  $('card').hidden = true;
+  over = null;
+  muster.only = null;
+  repaint();
+  replay.open(surveyed, labels, life.trunk.name).then(() => write([]));
 }
 
 // The colors on the land have changed.
@@ -296,13 +339,6 @@ function repaint() {
   redraw();
   wake();
 }
-
-const make = (tag, text, kind) => {
-  const e = document.createElement(tag);
-  if (kind) e.className = kind;
-  e.textContent = text;
-  return e;
-};
 
 function describe(what) {
   const out = [];
@@ -365,6 +401,10 @@ function describe(what) {
     out.push(make('p', `${size}${seen ? `${often}. ${seen[4]} was here last, ${ago(seen[3])}.` : 'All quiet here.'}`, 'soft'));
     if (seen?.[6]) out.push(make('p', `${count(seen[6], 'branch is', 'branches are')} on it now.`));
     if (signs.fires.has(path)) out.push(make('p', 'It burns: few files this big change as often.', 'blood'));
+  } else if (what.type === 'then') {
+    out.push(make('h3', what.name), make('p', what.path ? `${what.path}/` : 'Files that belong to no larger folder'));
+    const today = what.lost ? 0 : world.provinces[what.id].count;
+    out.push(make('p', `${count(what.count, 'file')} then, ${today ? `${today.toLocaleString('en')} today` : 'and none today'}`, 'soft'));
   } else if (what.type === 'land') {
     const p = what.of;
     const seen = signs.lands.get(p.id);
@@ -393,6 +433,7 @@ function index() {
 
 function under(px, py) {
   if (!world || !life) return null;
+  if (replay.shown) return replay.under((px - view.x) / view.k, (py - view.y) / view.k);
   const found = muster.hit(px, py, scale());
   if (found) return found;
   const [x, y] = [(px - view.x) / view.k, (py - view.y) / view.k];
@@ -419,7 +460,7 @@ function under(px, py) {
 
 function point(e) {
   over = under(e.clientX, e.clientY);
-  lifeCanvas.classList.toggle('on', over !== null && over.type !== 'file' && over.type !== 'land');
+  lifeCanvas.classList.toggle('on', over !== null && !['file', 'land', 'then'].includes(over.type));
   const card = $('card');
   card.hidden = !over;
   if (over) {
@@ -468,7 +509,7 @@ lifeCanvas.addEventListener('pointerup', (e) => {
   drop(e);
   if (pointer.moved) return;
   const what = under(e.clientX, e.clientY);
-  if (!what || what.type === 'file' || what.type === 'land') return;
+  if (!what || ['file', 'land', 'then'].includes(what.type)) return;
   const [x, y] = [(e.clientX - view.x) / view.k, (e.clientY - view.y) / view.k];
   const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : [x, y];
   $('card').hidden = true;
@@ -491,7 +532,16 @@ lifeCanvas.addEventListener('wheel', (e) => {
 
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (replay.shown) {
+    const then = { ' ': () => replay.toggle(), ArrowLeft: () => replay.step(-1), ArrowRight: () => replay.step(1), r: () => replay.close(), Escape: () => replay.close() }[e.key];
+    if (then) {
+      e.preventDefault();
+      document.activeElement?.blur();
+      return then();
+    }
+  }
   const does = {
+    r: begin,
     f: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {})),
     m: () => remember(!moon, names),
     n: () => remember(moon, !names),
@@ -516,6 +566,7 @@ function choose() {
   document.documentElement.classList.toggle('moon', moon);
   document.body.classList.toggle('bare', !names);
   if (life && world) legend();
+  if (replay.on) replay.dress();
   redraw();
   drawLife();
 }
@@ -632,4 +683,4 @@ poll();
 wake();
 
 // For looking around from the console.
-window.map = { muster, visit, get view() { return view; }, get world() { return world; }, HOUR };
+window.map = { muster, replay, visit, get view() { return view; }, get world() { return world; }, HOUR };

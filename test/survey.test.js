@@ -65,3 +65,23 @@ test('a file outside every known folder still finds a province', () => {
   assert.equal(find('elsewhere/x.js'), '');
   assert.equal(find('README.md'), '');
 });
+
+test('a new folder never covers land that is there, however full the sheet is', () => {
+  // The land around the capital is as large as a sheet full of files.
+  const old = [...files(60, 'app'), ...files(9, 'lib')];
+  const { memory } = survey(old, null, 'x');
+  memory.provinces[0].r = 400;
+  const more = ['one', 'two', 'three', 'four'].flatMap((name) => files(40, name, 60000));
+  const { provinces } = survey([...old, ...more], memory, 'x');
+  for (const [i, a] of provinces.entries()) {
+    if (memory.provinces.some((p) => p.path === a.path)) continue;
+    for (const b of provinces.slice(0, i)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 0.9 * (a.r + b.r), `${a.path} covers ${b.path || 'the capital'}`);
+  }
+  assert.equal(provinces.reduce((n, p) => n + p.files.length, 0), old.length + more.length);
+});
+
+test('a map made when the repo was nearly empty is drawn anew', () => {
+  const { memory } = survey([{ path: 'README.md', bytes: 900 }], null, 'x');
+  const all = [{ path: 'README.md', bytes: 900 }, ...files(12, 'public'), ...files(6, 'src'), ...files(6, 'test')];
+  assert.deepEqual(survey(all, memory, 'x').provinces, survey(all, null, 'x').provinces);
+});

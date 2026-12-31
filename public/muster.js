@@ -38,8 +38,8 @@ export class Muster {
     return i === undefined ? pal.plain : (pal.houses[i] ?? pal.plain);
   }
 
-  sigil(house) {
-    return SIGILS[(this.houses.get(house) ?? hash(house)) % SIGILS.length];
+  sigil(house, houses = this.houses) {
+    return SIGILS[(houses.get(house) ?? hash(house)) % SIGILS.length];
   }
 
   // Takes in the latest news and returns what is worth telling.
@@ -884,4 +884,4 @@ function fight(ctx, b, pal, scale, clock) {
   ctx.restore();
 }
 
-export { HOUR, clamp };
+export { HOUR, clamp, glow, plume };

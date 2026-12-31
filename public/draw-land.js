@@ -17,6 +17,17 @@ function sheet(wide, high, paint) {
   return canvas;
 }
 
+// Noise over the whole sheet, worked out once.
+const grains = new Map();
+function grain(seed, wide, high, layers = 1) {
+  const key = `${seed} ${wide}`;
+  if (!grains.has(key)) {
+    const n = noise(seed);
+    grains.set(key, Float32Array.from({ length: COLS * ROWS }, (_, i) => n((i % COLS) / wide, Math.floor(i / COLS) / high, layers)));
+  }
+  return grains.get(key);
+}
+
 // Stains and fibers, the same for every map.
 export function parchment(moon) {
   const [w, h] = [640, 400];
@@ -55,7 +66,7 @@ export function wash(world, heat, find, colorOf, pal) {
       }
     }
   }
-  const grain = noise('wash');
+  const [blots, specks] = [grain('wash', 11, 11, 3), grain('wash', 2.3, 2.3)];
   const list = [...fields].map(([c, f]) => [colors.get(c), f]);
   return sheet(COLS, ROWS, (data) => {
     for (let n = 0, i = 0; n < COLS * ROWS; n++, i += 4) {
@@ -73,13 +84,12 @@ export function wash(world, heat, find, colorOf, pal) {
         k += w;
       }
       if (all < 0.02) continue;
-      const [x, y] = [n % COLS, Math.floor(n / COLS)];
-      const wet = all * (1 + 0.45 * grain(x / 11, y / 11, 3));
+      const wet = all * (1 + 0.45 * blots[n]);
       // Pigment gathers at the edge of a wash as it dries.
       const body = Math.min(1, Math.max(0, (wet - 0.1) / 0.22));
       const rim = Math.exp(-(((wet - 0.3) / 0.16) ** 2)) * 0.2;
       const deep = 0.34 + 0.5 * (1 - Math.exp(-wet * 0.55));
-      const alpha = Math.min(1, body * deep + rim * body) * pal.wash * (1 + 0.16 * grain(x / 2.3, y / 2.3));
+      const alpha = Math.min(1, body * deep + rim * body) * pal.wash * (1 + 0.16 * specks[n]);
       data.set([r / k, g / k, b / k, 255 * Math.min(0.92, alpha)], i);
     }
   });
@@ -87,12 +97,11 @@ export function wash(world, heat, find, colorOf, pal) {
 
 // The shallows, darker toward the shore.
 export function shallows(world, pal) {
-  const grain = noise('sea');
+  const swell = grain('sea', 14, 7, 2);
   return sheet(COLS, ROWS, (data) => {
     for (let n = 0, i = 0; n < COLS * ROWS; n++, i += 4) {
       const d = world.offshore[n];
-      const [x, y] = [n % COLS, Math.floor(n / COLS)];
-      const a = 0.5 * Math.exp(-d / 26) + 0.13 * Math.exp(-d / 120) + 0.035 * grain(x / 14, y / 7, 2);
+      const a = 0.5 * Math.exp(-d / 26) + 0.13 * Math.exp(-d / 120) + 0.035 * swell[n];
       data.set([...pal.sea, 255 * Math.max(0, a)], i);
     }
   });
@@ -144,7 +153,7 @@ const box = (x, y, w, h) => {
   return p;
 };
 
-export function drawLand(ctx, world, view, { width, height, pal, paper, water, paint, labels, roads, names, fit, made, fires, lit }) {
+export function drawLand(ctx, world, view, { width, height, pal, paper, water, paint, labels, roads, names, fit, made, fires, lit, quick = false }) {
   const zoom = view.k / fit;
   const pen = zoom ** -0.42;
   ctx.fillStyle = pal.sheet;
@@ -157,7 +166,7 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, water, p
   const seen = { left: -view.x / view.k - 60, top: -view.y / view.k - 30, right: (width - view.x) / view.k + 60, low: (height - view.y) / view.k + 80 };
   const shown = (o) => o.x > seen.left && o.x < seen.right && o.y > seen.top && o.y < seen.low;
 
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingQuality = quick ? 'low' : 'high';
   ctx.drawImage(water, -CELL / 2, -CELL / 2, COLS * CELL, ROWS * CELL);
   open(ctx, world, labels, pal, pen, shown);
   ctx.strokeStyle = pal.ink;
@@ -496,7 +505,14 @@ function title(ctx, world, pal, made) {
   const w = Math.max(270, ctx.measureText(world.name).width);
   ctx.fillStyle = pal.ink;
   ink.stroke(ctx, [x, y + 88, x + w * 0.3, y + 86.5, x + w * 0.7, y + 89, x + w, y + 87], 2, { taper: 0.8, from: 0 });
+  dateline(ctx, pal, made);
+}
+
+// When the map was made and how much is on it, below the title.
+export function dateline(ctx, pal, made) {
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = pal.soft;
   ctx.font = '15px Fell Italic';
-  made.forEach((row, i) => ctx.fillText(row, x + 3, y + 107 + i * 18));
+  made.forEach((row, i) => ctx.fillText(row, 69, 167 + i * 18));
 }

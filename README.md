@@ -28,7 +28,7 @@ Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a 
 
 ## What happens on it
 
-- **House:** an agent or a person. A prefix used by three or more branches, as in `pip/faster-tests`, is a house, unless it says what kind of work it is, such as `fix/`. Otherwise it is the author.
+- **House:** an agent or a person. A prefix used by three or more branches, as in `pip/faster-tests`, is a house, unless it says what kind of work it is, such as `fix/`. Otherwise it is the agent named as co-author, such as Claude or Codex, or else the author.
 - **Banner with tents:** a branch with work that has not landed, on the file it changes most. Branches of one house that are close together show as one army, with their number on the banner. Come closer and they part.
 - **Campfire:** a commit in the last hour.
 - **Figure with a lantern:** edited files that are not committed yet, in any working folder of the repo.
@@ -45,6 +45,17 @@ Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a 
 
 New branches march out from the castle, and the chronicle tells what happened.
 
+## How it came to be
+
+Press `r`, or the last line of the chronicle, and the map goes back to the first commit. The land rises from the sea as files are added, mountains grow with their files, and lands sink when their files are removed. The show takes up to 80 seconds and spends more of them on busy days than on quiet ones.
+
+- **Flying banners:** work on its way from the castle to where it landed. A ring opens where it lands, wider the more files it touched.
+- **Islands you don't know:** top folders that are gone today, up to twelve of them.
+- **The bars at the bottom:** how much landed when, in the colors of the houses. Drag along them to go to any day.
+- **The annals:** what happened up to then. Click a line to go back to it.
+
+You can zoom, move, point at lands and pick a house as usual. Point at a land to compare it with today. Armies and battles are not shown, because git doesn't record which branches were open at the time or whether they were in conflict.
+
 ## Looking around
 
 Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one.
@@ -55,6 +66,8 @@ Scroll to zoom, drag to move, and point at anything to see what it really is. Cl
 | `m` | Moonlight, for a dark room |
 | `n` | Hide all names |
 | `f` | Full screen |
+| `r` | Replay how it came to be, or return to today |
+| `Space`, `←` `→` | In the replay: pause, and a month back or on |
 
 The address remembers the last two looks: http://localhost:4322/#moon+bare
 
@@ -88,7 +101,9 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `src/survey.js` turns the file tree into provinces and gives each file its place
 - `src/mirror.js` keeps up with the remote
 - `src/life.js` finds the branches, battles, heat and roads, and `src/houses.js` whose they are
+- `src/annals.js` reads everything that ever landed on the trunk
 - `public/world.js` shapes the land in a worker, and `names.js` names it
+- `public/past.js` works out the land of any day, `scribe.js` draws it in a worker and `replay.js` plays it
 - `public/ink.js` is the pen, `draw-land.js` draws the sheet and `muster.js` what moves on it
 - `npm test` runs the tests
 

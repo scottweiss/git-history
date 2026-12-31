@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { annals } from './src/annals.js';
 import { open } from './src/git.js';
 import { watch } from './src/life.js';
 import { mirror } from './src/mirror.js';
@@ -116,8 +117,8 @@ async function chart(trunk) {
   if (land?.mark === mark) return;
   const name = config.title ?? basename(config.repo);
   const { provinces, memory: next } = survey(files, memory, name);
-  // The same list as long as no province was added, so `look` can tell.
-  const same = memory && memory.provinces.length === next.provinces.length;
+  // The same list as long as the provinces are the same, so `look` can tell.
+  const same = memory && JSON.stringify(memory.provinces) === JSON.stringify(next.provinces);
   memory = { ...next, provinces: same ? memory.provinces : next.provinces };
   land = { mark, name, provinces, files: files.length };
   mkdirSync(here('.atlas/'), { recursive: true });
@@ -126,7 +127,7 @@ async function chart(trunk) {
 
 async function refresh() {
   try {
-    if (!life) await chart(await trunkRef());
+    if (!life) await chart(await look.trunk());
     const next = await look(memory.provinces);
     if (next !== life) {
       await chart(next.trunk.head);
@@ -143,16 +144,16 @@ async function refresh() {
   setTimeout(refresh, EVERY);
 }
 
-// Only needed for the first survey, before anything has been looked at.
-async function trunkRef() {
-  const tries = config.trunk
-    ? [`refs/remotes/origin/${config.trunk}`, `refs/heads/${config.trunk}`]
-    : ['refs/remotes/origin/HEAD', 'HEAD'];
-  for (const ref of tries) {
-    const found = await repo.git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`).catch(() => null);
-    if (found) return found.trim();
+// The whole history, read when someone asks for it and kept until it grows.
+let past = null;
+function history() {
+  const head = life.trunk.head;
+  if (past?.head !== head) {
+    const told = look.tips().then((tips) => annals(repo, head, tips)).then(JSON.stringify);
+    past = { head, told };
+    told.catch(() => (past = null));
   }
-  throw new Error(config.trunk ? `There is no branch "${config.trunk}" here` : 'There are no commits here yet');
+  return past.told;
 }
 
 const TYPES = {
@@ -177,6 +178,10 @@ const server = createServer(async (req, res) => {
   if (!['localhost', '127.0.0.1'].includes(host)) return send(403, 'text/plain', 'Forbidden');
   if (pathname === '/api/land') return news(land);
   if (pathname === '/api/life') return news(life);
+  if (pathname === '/api/annals') {
+    if (!life) return news(null);
+    return history().then((told) => send(200, 'application/json', told), (error) => send(500, 'application/json', JSON.stringify({ trouble: error.message })));
+  }
   const file = pathname === '/' ? 'index.html' : pathname.slice(1);
   if (!/^(fonts\/)?[\w-]+\.\w+$/.test(file) || !TYPES[extname(file)]) return send(404, 'text/plain', 'Not found');
   try {

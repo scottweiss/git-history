@@ -6,8 +6,8 @@ import { dice, hash, noise } from './noise.js';
 export const WIDE = 2000;
 export const HIGH = 1250;
 export const CELL = 5;
-const COLS = WIDE / CELL + 1;
-const ROWS = HIGH / CELL + 1;
+export const COLS = WIDE / CELL + 1;
+export const ROWS = HIGH / CELL + 1;
 
 export const realmOf = (path) => path.split('/')[0];
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
@@ -44,7 +44,7 @@ export function build(land) {
 
 const node = (x, y) => clamp(Math.round(y / CELL), 0, ROWS - 1) * COLS + clamp(Math.round(x / CELL), 0, COLS - 1);
 const place = (i) => [(i % COLS) * CELL, Math.floor(i / COLS) * CELL];
-const scaled = (line) => line.map((v) => v * CELL);
+export const scaled = (line) => line.map((v) => v * CELL);
 
 // Where there is land, how far everything is from the shore, and whose it is.
 function shape(name, provinces) {
@@ -80,7 +80,7 @@ function shape(name, provinces) {
   return { high, owner, offshore, inland };
 }
 
-function patches(high) {
+export function patches(high) {
   const seen = new Uint8Array(high.length);
   const out = [];
   for (let s = 0; s < high.length; s++) {
@@ -105,7 +105,7 @@ function patches(high) {
 }
 
 // How far each point is from the nearest one that passes, in map units.
-function distance(values, passes) {
+export function distance(values, passes) {
   const far = 1e9;
   const d = Float64Array.from(values, (v) => (passes(v) ? 0 : far));
   const sweep = (n, at, step) => {
@@ -196,14 +196,21 @@ export function soften(line, times) {
   return line;
 }
 
+// A number from 0 to 1 that belongs to a spot, so that a shore looks the same
+// for as long as it stays where it is.
+function speck(x, y) {
+  let h = Math.imul(Math.round(x * 8), 374761393) ^ Math.imul(Math.round(y * 8), 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
+}
+
 // Breaks a line into smaller, uneven steps, as a coast has.
-function crinkle(line, much, times) {
-  const roll = dice(Math.round(line[0] * 100) ^ (line.length << 8));
+export function crinkle(line, much, times) {
   for (let t = 0; t < times; t++) {
     const out = [line[0], line[1]];
     for (let i = 2; i < line.length; i += 2) {
       const [ax, ay, bx, by] = [line[i - 2], line[i - 1], line[i], line[i + 1]];
-      const k = (roll() - 0.5) * 2 * much * Math.min(1, Math.hypot(bx - ax, by - ay) / 4);
+      const k = (speck(ax + bx, ay + by) - 0.5) * 2 * much * Math.min(1, Math.hypot(bx - ax, by - ay) / 4);
       const long = Math.hypot(bx - ax, by - ay) || 1;
       out.push((ax + bx) / 2 - ((by - ay) / long) * k, (ay + by) / 2 + ((bx - ax) / long) * k, bx, by);
     }
@@ -585,20 +592,16 @@ function hamlets(provinces, spots, towns, features) {
 }
 
 // Short strokes under the shores that face us, as if the land stood above the sea.
-function cliffs(coast) {
+export function cliffs(coast) {
   const out = [];
   for (const line of coast) {
-    const roll = dice(line.length);
-    let gone = 0;
     for (let i = 2; i < line.length; i += 2) {
       const [ax, ay, bx, by] = [line[i - 2], line[i - 1], line[i], line[i + 1]];
       const long = Math.hypot(bx - ax, by - ay);
-      gone += long;
-      if (gone < 2.6 || !long) continue;
-      gone = 0;
+      if (Math.floor(ax / 2.5) === Math.floor(bx / 2.5)) continue;
       // Land lies on the left of a coast, so one that runs west to east has sea below.
       const facing = (bx - ax) / long;
-      if (facing > 0.25) out.push([bx, by, (3.4 + 3.6 * roll()) * facing, facing]);
+      if (facing > 0.25) out.push([bx, by, (3.4 + 3.6 * speck(bx, by)) * facing, facing]);
     }
   }
   return out;

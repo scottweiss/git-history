@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { each } from './git.js';
-import { houses, mergedBranch } from './houses.js';
+import { HELPERS, houses, mergedBranch } from './houses.js';
 import { finder } from './survey.js';
 
 const HOUR = 36e5;
@@ -40,6 +40,7 @@ export function watch(repo, config, afar = null) {
   }
 
   async function trunkOf(all) {
+    if (!all.length) throw new Error('There are no commits here yet');
     let name = config.trunk;
     if (!name) {
       const head = await git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD').catch(() => '');
@@ -60,15 +61,15 @@ export function watch(repo, config, afar = null) {
     once(`log ${tip.oid}`, async () => {
       const out = await git(
         'log', '--first-parent', '--diff-merges=first-parent', '--no-renames', '--no-ext-diff', '--no-textconv',
-        `--since=${LOOK_BACK}.days`, '--max-count=3000', '--numstat', `--format=%x01%H${F}%P${F}%ct${F}%an${F}%s`, tip.oid,
+        `--since=${LOOK_BACK}.days`, '--max-count=3000', '--numstat', `--format=%x01%H${F}%P${F}%ct${F}%an${F}%s${F}${HELPERS}`, tip.oid,
       );
       return out.split('\x01').filter(Boolean).map((part) => {
         const [head, ...rows] = part.split('\n');
-        const [oid, parents, at, author, subject] = head.split('\0');
+        const [oid, parents, at, author, subject, helpers] = head.split('\0');
         const second = parents.split(' ')[1];
         const branch = second ? (mergedBranch(subject) ?? tips.get(second) ?? null) : null;
         return {
-          id: oid.slice(0, 12), at: at * 1000, branch, subject, house: houseOf(branch, author),
+          id: oid.slice(0, 12), at: at * 1000, branch, subject, house: houseOf(branch, author, helpers),
           merge: Boolean(second) || /\(#\d+\)/.test(subject), files: numbers(rows),
         };
       });
@@ -183,7 +184,7 @@ export function watch(repo, config, afar = null) {
     return stat(join(letters, 'FETCH_HEAD')).then((s) => Math.round(s.mtimeMs), () => 0);
   }
 
-  return async function look(provinces) {
+  async function look(provinces) {
     const all = await refs();
     const tip = await trunkOf(all);
     const afoot = scouts();
@@ -193,7 +194,7 @@ export function watch(repo, config, afar = null) {
     ].join();
     if (before?.mark === mark && before.provinces === provinces) return Object.assign(before.life, { fetched });
 
-    const houseOf = houses(new Set(all.map((r) => r.name)));
+    const houseOf = houses(new Set(all.map((r) => r.name)), new Set(all.map((r) => r.author)));
     const deeds = await landed(tip, new Map(all.map((r) => [r.oid, r.name])), houseOf);
     const found = await companies(all, tip, houseOf);
     const wars = await battles(found);
@@ -229,7 +230,11 @@ export function watch(repo, config, afar = null) {
     if (known.size > 6000) for (const key of [...known.keys()].slice(0, 3000)) known.delete(key);
     before = { mark, provinces, life };
     return life;
-  };
+  }
+  return Object.assign(look, {
+    tips: async () => new Map((await refs()).map((r) => [r.oid, r.name])),
+    trunk: async () => (await trunkOf(await refs())).oid,
+  });
 }
 
 function numbers(rows) {

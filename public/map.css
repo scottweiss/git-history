@@ -12,6 +12,10 @@ canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #life.held { cursor: grabbing; }
 #life.on { cursor: pointer; }
 body.idle #life { cursor: none; }
+#past { width: 100vw; height: 100vh; opacity: 0; transition: opacity 0.9s ease; pointer-events: none; }
+#past.on { opacity: 1; }
+#life { transition: opacity 0.45s ease; }
+#life.away { opacity: 0; }
 #wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font: 30px 'Fell Italic'; color: var(--soft); pointer-events: none; }
 
 #houses, #news {
@@ -33,8 +37,30 @@ h2 { margin: 0 0 5px; font: 15px 'Uncial'; color: var(--red); }
 #news button { display: block; width: 100%; padding: 2px 0; border: 0; background: none; color: inherit; font: 15.5px/1.18 'Fell Italic'; text-align: left; cursor: pointer; }
 #news button:hover, #news button:focus-visible { color: var(--red); outline: none; }
 #news button.new { animation: arrive 1.4s ease; }
-#news time { color: var(--soft); font-size: 14px; }
+#news time { color: var(--soft); font-size: 14px; white-space: nowrap; }
 @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+
+#news .again { margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); font-family: 'Fell'; color: var(--red); }
+#news .again:hover, #news .again:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+
+#annals {
+  position: absolute; left: 306px; right: 366px; bottom: 34px; display: none; align-items: center; gap: 12px; padding: 7px 12px;
+  background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; box-shadow: 0 2px 14px rgb(40 20 0 / 0.22);
+}
+#annals.on, #annals.waiting { display: flex; }
+#annals.waiting > :not(#date) { display: none; }
+#date { min-width: 152px; font: 18px 'Fell Italic'; color: var(--red); white-space: nowrap; }
+#annals.waiting #date { flex: 1; text-align: center; white-space: normal; }
+#annals button { flex: none; min-width: 30px; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: none; color: inherit; font: 15px 'Fell'; cursor: pointer; }
+#annals button:hover, #annals button:focus-visible { color: var(--red); border-color: var(--red); outline: none; }
+#play { font-family: system-ui, sans-serif !important; font-size: 11px !important; line-height: 19px !important; }
+#years { position: relative; flex: 1; min-width: 60px; height: 52px; }
+#days { width: 100%; height: 100%; }
+#ahead { position: absolute; top: 0; right: 0; bottom: 14px; background: color-mix(in srgb, var(--card) 68%, transparent); pointer-events: none; }
+#now { position: absolute; top: -4px; bottom: 11px; width: 2px; margin-left: -1px; background: var(--red); pointer-events: none; }
+#now::before { content: ''; position: absolute; top: 0; left: 2px; border: 5px solid transparent; border-left: 10px solid var(--red); border-right: 0; }
+#moment { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+#years:has(#moment:focus-visible) { outline: 1px dashed var(--red); outline-offset: 3px; }
 
 #card { position: absolute; max-width: 400px; padding: 9px 13px 10px; background: var(--card); border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; box-shadow: 0 4px 18px rgb(40 20 0 / 0.32); pointer-events: none; }
 #card h3 { margin: 0; font: 18px 'Fell Caps'; color: var(--red); }
@@ -45,6 +71,7 @@ h2 { margin: 0 0 5px; font: 15px 'Uncial'; color: var(--red); }
 #card li { padding: 1px 0; overflow-wrap: anywhere; line-height: 1.2; }
 #card code { font: 12.5px ui-monospace, Menlo, monospace; }
 body.bare #houses, body.bare #news { display: none; }
-@media (max-width: 1400px), (max-height: 800px) { #houses, #news { zoom: 0.78; } } /* leave the land in view */
-@media (max-width: 900px) { #news { display: none; } }
+body.bare #annals, body.idle.bare #annals { left: 20%; right: 20%; }
+@media (max-width: 1400px), (max-height: 800px) { #houses, #news, #annals { zoom: 0.78; } } /* leave the land in view */
+@media (max-width: 900px) { #news, .past #houses { display: none; } #annals { left: 24px; right: 24px; } }
 @media (prefers-reduced-motion: reduce) { #news button.new { animation: none; } }

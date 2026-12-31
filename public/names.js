@@ -20,6 +20,14 @@ const RIVERS = ['River Rebase', 'The Cherrypick', 'Bisect Beck', 'The Long Diff'
 export const plain = (name) =>
   name.replace(/^[._]+/, '').split(/[-_\s]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || name;
 
+// A date as a map would have it: 30th of December, 2026.
+export function dated(at) {
+  const day = new Date(at);
+  const n = day.getDate();
+  const nth = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th';
+  return `${n}${nth} of ${day.toLocaleString('en', { month: 'long' })}, ${day.getFullYear()}`;
+}
+
 // What most of a province is made of.
 export function lay(features) {
   const met = new Map();
