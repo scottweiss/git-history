@@ -1,0 +1,9 @@
+{
+  "repo": "owner/name",
+  "trunk": null,
+  "colorBy": "auto",
+  "staleDays": 14,
+  "maxLines": 3,
+  "ignore": ["main", "master", "develop", "dev", "staging", "production", "gh-pages"],
+  "port": 4321
+}

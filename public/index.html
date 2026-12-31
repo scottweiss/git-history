@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-git-viz</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #F3EEE3; overflow: hidden; }
+  html.oled, html.oled body { background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  canvas[hidden] { display: none; }
+  body.idle { cursor: none; }
+</style>
+</head>
+<body>
+<canvas id="print" role="img" aria-label="A vertical trunk with branches curving out of it, and circles where they merged back"></canvas>
+<canvas id="glass" role="img" hidden></canvas>
+<script type="module" src="/main.js"></script>
+</body>
+</html>
