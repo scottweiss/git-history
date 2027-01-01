@@ -245,6 +245,63 @@ test('one knows where the smoke of a mountain is', () => {
   assert.deepEqual(draw(40, 1, 0, 0), [[], []]);
 });
 
+// A muster with work of all ages on the land, and something that has just landed.
+const HOUR = 36e5;
+const busy = (more = {}) => {
+  const paths = Object.keys(world.spots).filter((_, i) => i % 9 === 0);
+  const ages = (i) => Date.now() - ((i % 40) + 0.5) * HOUR;
+  const heat = paths.map((path, i) => [path, 1, i % 2 ? 'Ada' : 'Bob', ages(i), i % 2 ? 'Ada' : 'Bob', 1, 0]);
+  const deeds = paths.slice(0, 9).map((path, i) => ({ id: `d${i}`, house: i % 2 ? 'Ada' : 'Bob', at: Date.now() - i * 2 * HOUR, branch: null, subject: 'Done', touched: 1, path }));
+  return [muster([], [], { heat, deeds, ...more }), heat, deeds];
+};
+
+test('people are at work where files were changed in the last day, on dry land', () => {
+  const [m, heat] = busy();
+  const ages = new Map(heat.map((h) => [h[0], h[3]]));
+  assert.ok(m.workers.length > 20 && new Set(m.workers.map((w) => w.kind)).size > 3, 'few are at work');
+  for (const w of m.workers) {
+    assert.ok(ages.get(w.path) > Date.now() - 24 * HOUR, `${w.path} has been left alone for long`);
+    assert.ok(!wet(w.mx + w.side * (w.half + 8), w.my), `whoever works on ${w.path} stands in the water`);
+  }
+  m.show('Ada');
+  assert.ok(m.workers.length > 5 && m.workers.every((w) => w.house === 'Ada') && m.riders.every((r) => r.house === 'Ada'));
+});
+
+test('as one comes closer there are more at work, and never two on one spot', () => {
+  const [m] = busy();
+  let before = new Set();
+  for (const zoom of [1, 2, 2.5, 4, 7, 12, 25, 40]) {
+    arranged(m, zoom);
+    const now = m.workers.filter((w) => w.wanted);
+    if (zoom < 2.4) assert.equal(now.length, 0);
+    for (const a of now) for (const b of now) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 28, `${a.path} and ${b.path} at ${zoom}x`);
+    const paths = new Set(now.map((w) => w.path));
+    for (const path of before) assert.ok(paths.has(path), `nobody works on ${path} any more at ${zoom}x`);
+    before = paths;
+  }
+  assert.ok(before.size > 20);
+  // Moving the map changes nothing about it.
+  const shown = () => m.workers.filter((w) => w.wanted).length;
+  m.arrange({ k: FIT * 5, x: 0, y: 0, width: 1200, height: 750 }, 1);
+  const many = shown();
+  m.arrange({ k: FIT * 5, x: -900, y: -700, width: 1200, height: 750 }, 1);
+  assert.equal(shown(), many);
+});
+
+test('a rider sets out when something lands, and nobody rides for old news', () => {
+  const [m, , deeds] = busy();
+  const ids = m.riders.map((r) => r.id);
+  assert.ok(ids.length > 2 && ids.length <= 5, `${ids.length} riders`);
+  for (const r of m.riders) assert.ok(r.at > Date.now() - 12 * HOUR);
+  const under = m.riders[0];
+  m.rode = 1234;
+  const fresh = { ...deeds[0], id: 'new', at: Date.now(), path: shore[3] };
+  m.apply({ ...m.life, deeds: [fresh, ...deeds] });
+  const rider = m.riders.find((r) => r.id === 'new');
+  assert.ok(rider && rider.since === 1234, 'the new one starts from where it landed');
+  assert.equal(m.riders.find((r) => r.id === under.id), under);
+});
+
 test('all that moves can be drawn from near and far, at any moment', () => {
   const [width, height] = [360, 240];
   Object.assign(globalThis, { innerWidth: width, innerHeight: height });
@@ -260,13 +317,14 @@ test('all that moves can be drawn from near and far, at any moment', () => {
     scouts: [{ id: 'Ada/x', branch: 'Ada/x', house: 'Ada', at, touched: 2, files: [around[9]] }, { id: 'Bob/y', branch: 'Bob/y', house: 'Bob', at, touched: 1, files: [around[9]] }],
     deeds: [0, 30].map((hours) => ({ id: `d${hours}`, house: 'Cleo', at: at - hours * 36e5, branch: 'Cleo/z', subject: 'Done', touched: 1, path: around[10] })),
     tense: [{ sides: [`Ada/${field}`, `Cleo/${around[1]}`], path: around[11], more: 0 }],
+    heat: around.filter((_, i) => i % 3 === 0).map((path, i) => [path, 1, 'Ada', at - i * 6e4, 'Ada', 1, 0]),
   });
   const lands = world.provinces.filter((p) => p.path).map((p) => p.path);
   m.roads = pave(world, lands.slice(1).map((p, i) => [lands[0], p, 1 - i * 0.05])).flatMap((r) => r.parts.map((part) => ({ worn: r.worn, line: part.line, parts: [part], ferries: part.sea ? [[0, Infinity]] : [] })));
   m.fires = world.features.filter((f) => f.type === 'peak').slice(0, 3);
   m.burst(...world.spots[field].slice(0, 2), 'Ada', 1);
   m.tick(0.3);
-  const spots = { 'the battle': world.spots[field], 'a fire': [m.fires[0].x, m.fires[0].y - m.fires[0].h], 'a road': m.roads[0].line.slice(0, 2), 'the whole map': [1000, 625] };
+  const spots = { 'the battle': world.spots[field], 'a fire': [m.fires[0].x, m.fires[0].y - m.fires[0].h], 'a road': m.roads[0].line.slice(0, 2), 'some work': [m.workers[0].mx, m.workers[0].my], 'the whole map': [1000, 625] };
   let most = 0;
   for (const look of ['day', 'moon']) for (const [zoom, scale] of [[1, 0.88], [2.5, 1.18], [5, 1.5], [14, 2.1], [40, 5.6]]) for (const clock of [0, 8.9, 61.37]) {
     for (const [name, [x, y]] of Object.entries(spots)) {
@@ -283,7 +341,41 @@ test('all that moves can be drawn from near and far, at any moment', () => {
       most = Math.max(most, pen.marks);
     }
   }
+  // Whoever can be seen can also be pointed at.
+  const k = FIT * 12;
+  const look = (w) => {
+    const view = { k, x: width / 2 - w.mx * k, y: height / 2 - w.my * k, width, height };
+    for (let i = 0; i < 6; i++, m.tick(0.1)) m.draw(new Canvas(width, height).getContext(), view, { pal: PALETTES.day, scale: 2, clock: 3, zoom: 12 });
+  };
+  const met = m.workers.slice(0, 12).map((w) => {
+    look(w);
+    return w.up && m.hit(w.x, w.y - 8, 2)?.type;
+  });
+  assert.ok(met.filter((type) => type === 'worker').length > 3, met.join());
   assert.ok(m.scouts.length === 2 && m.flags.length === 1 && m.armies.length > 2, 'somebody is missing');
   assert.deepEqual(m.battles.map((b) => m.sides(b)), [{ houses: ['Ada', 'Bob', 'Cleo'], many: 3 }]);
   assert.ok(most > 1000, `there are only ${most} marks`);
+});
+
+test('whoever is looked at for too long looks back, and goes on once one looks away', () => {
+  const [m] = busy();
+  const him = { x: 100, y: 100 };
+  let clock = 0;
+  const watch = (seconds, gaze) => {
+    const looks = new Set();
+    m.gaze = gaze;
+    for (let i = 0; i < seconds * 20; i++) looks.add(m.mood('him', him, 4, { scale: 1, clock: (clock += 0.05), still: false }).look);
+    return looks;
+  };
+  assert.deepEqual([...watch(60, [400, 400])], [undefined], 'nobody minds if one looks elsewhere');
+  assert.deepEqual([...watch(3, [102, 97])], [undefined], 'a short look is fine');
+  assert.equal(m.moods.get('him').lost, 0);
+  watch(1, [400, 400]);
+  assert.deepEqual([...watch(8, [102, 97])], [undefined, 'back', 'us']);
+  const { lost } = m.moods.get('him');
+  assert.ok(lost > 1, 'the work has stopped');
+  watch(3, [400, 400]);
+  const after = m.moods.get('him').lost;
+  assert.deepEqual([...watch(20, [400, 400])], [undefined]);
+  assert.equal(m.moods.get('him').lost, after, 'the work goes on');
 });

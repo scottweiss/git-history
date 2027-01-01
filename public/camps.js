@@ -1,641 +1,12 @@
-// What moves on the land: camps, banners, battles, carts and a dragon. They are
-// drawn in units of their own, `scale` pixels each. A person is 6.75 tall.
+// Camps, banners and battles, and the smoke of a mountain that never gets a rest.
 
+import { BLADES, CLOSE, HOT, SHIELD, asDrawn, asSign, bend, between, blend, face, fine, fire, form, gear, horse, inSight, light, man, pace, parts, path, put, round, shadow, shine, sight, soft, stick, unit, wheel, within } from './figures.js';
 import { along } from './grid.js';
 import { dice, hash } from './noise.js';
 import { TAU, clamp, mix } from './numbers.js';
-import { Eye, channels, lash, speck, spread, stroke, trace } from './pen.js';
+import { lash, speck, spread, stroke, trace } from './pen.js';
 
 const HOUR = 36e5;
-
-const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
-
-// Up to here everything is drawn as a small sign, in a few strokes. Any closer,
-// and there is more and more to see.
-const CLOSE = 1.4;
-
-// In a large window everything is drawn larger, and what is a sign elsewhere is still
-// one there. So a unit counts for less in it than in windows of the usual size.
-function unit(ctx) {
-  const m = ctx.getTransform();
-  return 0.88 / clamp(Math.min(ctx.canvas.width / m.a / 1500, ctx.canvas.height / m.d / 940), 0.88, 2);
-}
-
-// The eye for things that are drawn at `s`, when everything on the map is drawn at
-// `scale`: large ones do not show more than small ones. Their lines stay nearly as
-// thin as they are from afar. `near` goes from 0 to 1 as signs become drawings, and
-// `rests` tells for how long the map has neither grown nor shrunk.
-function sight(s, scale = s, clock = 0, one = 1) {
-  const eye = new Eye(s, s, { dim: s / scale });
-  const more = Math.max(1, (scale * one) / CLOSE);
-  eye.pen = (1 + 0.2 * Math.log(more)) / more;
-  eye.hair = 0.44 * eye.px; // any thicker, and it takes ten times as long
-  eye.one = one;
-  eye.near = eye.see(one, CLOSE, 2);
-  eye.rests = eye.near ? resting(scale, clock) : 0;
-  return eye;
-}
-
-// How many times in a row the page has been drawn at this scale. Some things are a few
-// whole seconds ahead of others. For those who want no motion there are only whole
-// seconds, and each drawing has to be right.
-const since = new Map();
-let [beat, times] = [0, 0];
-function resting(scale, clock) {
-  const now = clock % 1;
-  if (!now) return Infinity;
-  if (Math.abs(now - beat) > 1e-6) [beat, times, spent] = [now, times + 1, 0];
-  const key = scale.toFixed(3);
-  const last = since.get(key);
-  const from = last && times - last.at < 3 ? last.from : times;
-  if (since.size > 500) since.clear();
-  since.set(key, { from, at: times });
-  return times - from;
-}
-
-// The two halves of the way from a sign to a drawing. The drawing comes first, on
-// top of the sign, and then the sign goes, so that nothing jumps.
-function asSign(ctx, near, draw) {
-  if (near === 1) return;
-  ctx.globalAlpha = clamp(2 - 2 * near);
-  draw();
-  ctx.globalAlpha = 1;
-}
-
-// Not all drawings appear at the same moment: those with more `luck` come earlier.
-function asDrawn(ctx, near, draw, luck = 1) {
-  const late = 0.5 - 0.5 * luck;
-  const much = clamp((2 * near - late) / (1 - late));
-  if (!much) return;
-  ctx.globalAlpha = much;
-  draw();
-  ctx.globalAlpha = 1;
-}
-
-// Whether any part of a box is on the page.
-function inSight(ctx, [left, top, right, low]) {
-  const m = ctx.getTransform();
-  return m.a * right + m.e > 0 && m.a * left + m.e < ctx.canvas.width && m.d * low + m.f > 0 && m.d * top + m.f < ctx.canvas.height;
-}
-
-// Draws something in a box of its own, `size` pixels a unit, with its spot at [ox, oy].
-// With `way` at -1 it looks to the left.
-function picture(size, [left, top, right, low], way, draw) {
-  const [before, after] = way < 0 ? [right, -left] : [-left, right];
-  const [ox, oy] = [Math.ceil(before * size) + 1, Math.ceil(-top * size) + 1];
-  const canvas = new OffscreenCanvas(ox + Math.ceil(after * size) + 1, oy + Math.ceil(low * size) + 1);
-  // Such small ones are made quicker without the graphics card.
-  const pen = canvas.getContext('2d', { willReadFrequently: true });
-  pen.setTransform(way * size, 0, 0, size, ox, oy);
-  pen.lineJoin = pen.lineCap = 'round';
-  draw(pen);
-  return { canvas, ox, oy, size, room: canvas.width * canvas.height };
-}
-
-// Pictures of what stands still, or of one step of what moves.
-const kept = new Map();
-const ROOM = 8e6; // how many pixels they may take together
-let taken = 0;
-let spent = 0; // milliseconds that new ones took at this moment
-
-// Puts something down at whole pixels, where it is sharp. It is drawn once, in a box
-// around its spot, and that picture is kept. While the map grows or shrinks it is
-// stretched, until it is too far off or the map has come to rest, as it would take
-// far too long to draw everybody anew each time. Only a few become new at once, and
-// whoever is not there yet comes a moment later.
-function put(ctx, eye, name, x, y, box, draw, way = 1) {
-  const m = ctx.getTransform();
-  const size = m.a;
-  const [px, py] = [m.a * x + m.e, m.d * y + m.f];
-  const wide = Math.max(-box[0], box[2]) * size;
-  if (px + wide < 0 || px - wide > ctx.canvas.width || py + box[3] * size < 0 || py + box[1] * size > ctx.canvas.height) return;
-  const key = `${name} ${Math.round(eye.dim * 100)} ${way}`;
-  let p = kept.get(key);
-  const off = p ? size / p.size : 0;
-  // Sizes that should be the same can differ in their last digits.
-  const same = Math.abs(off - 1) < 0.001;
-  const worn = !same && (off < 0.5 || off > 1.6 || eye.rests > 2);
-  const fresh = (!p && spent < 8) || (worn && spent < 4) || (!same && eye.rests === Infinity);
-  if (fresh) {
-    const began = performance.now();
-    taken -= p?.room ?? 0;
-    p = picture(size, box, way, draw);
-    taken += p.room;
-    spent += performance.now() - began;
-  }
-  if (!p) return;
-  // The last one used is the last to go.
-  kept.delete(key);
-  kept.set(key, p);
-  for (const [first, { room }] of kept) {
-    if (taken < ROOM || first === key) break;
-    taken -= room;
-    kept.delete(first);
-  }
-  const fit = fresh || same ? 1 : off;
-  const [ax, ay] = fit === 1 ? [Math.round(px), Math.round(py)] : [px, py];
-  ctx.drawImage(p.canvas, (ax - p.ox * fit - m.e) / m.a, (ay - p.oy * fit - m.f) / m.d, (p.canvas.width * fit) / m.a, (p.canvas.height * fit) / m.d);
-}
-
-// A closed line that runs softly past its points. A point given twice is a corner.
-function soft(ctx, line) {
-  const n = line.length;
-  for (let i = 0; i <= n; i += 2) {
-    const [a, b, c, d] = [line[i % n], line[(i + 1) % n], line[(i + 2) % n], line[(i + 3) % n]];
-    if (i) ctx.quadraticCurveTo(a, b, (a + c) / 2, (b + d) / 2);
-    else ctx.moveTo((a + c) / 2, (b + d) / 2);
-  }
-  ctx.closePath();
-}
-
-// An open line that does the same between its ends.
-function bend(ctx, line, go = false) {
-  const n = line.length;
-  ctx[go ? 'lineTo' : 'moveTo'](line[0], line[1]);
-  for (let i = 2; i < n - 4; i += 2) ctx.quadraticCurveTo(line[i], line[i + 1], (line[i] + line[i + 2]) / 2, (line[i + 1] + line[i + 3]) / 2);
-  if (n > 4) ctx.quadraticCurveTo(line[n - 4], line[n - 3], line[n - 2], line[n - 1]);
-  else ctx.lineTo(line[2], line[3]);
-}
-
-const path = (draw, ...about) => {
-  const p = new Path2D();
-  draw(p, ...about);
-  return p;
-};
-
-// Fills a shape and goes around it with the pen, which leans on the lower right,
-// where no light falls.
-function form(ctx, p, color, pal, eye, width = 0.55) {
-  const w = width * eye.pen;
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = w;
-  ctx.save();
-  ctx.translate(w * 0.32, w * 0.32);
-  ctx.stroke(p);
-  ctx.restore();
-  ctx.fillStyle = color;
-  ctx.fill(p);
-  ctx.stroke(p);
-}
-
-// The same for what moves, in one go: shapes that touch get one outline around all
-// of them, as the line is drawn first and half of it is covered.
-function joined(ctx, p, color, pal, eye, width = 0.55) {
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 2.3 * width * eye.pen;
-  ctx.stroke(p);
-  ctx.fillStyle = color;
-  ctx.fill(p);
-}
-
-// Draws only within a shape.
-function within(ctx, p, draw) {
-  ctx.save();
-  ctx.clip(p);
-  draw(ctx);
-  ctx.restore();
-}
-
-// Thin lines, once there is something to see of them.
-function fine(ctx, seen, pal, eye, draw, width = 1) {
-  if (!seen) return;
-  ctx.globalAlpha = seen;
-  ctx.strokeStyle = ctx.fillStyle = pal.ink;
-  ctx.lineWidth = eye.hair * width;
-  ctx.beginPath();
-  draw(ctx);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-}
-
-// Something between two colors.
-function between(a, b, t) {
-  const [p, q] = [channels(a), channels(b)];
-  return `rgb(${p.map((v, i) => Math.round(mix(v, q[i], t)))})`;
-}
-const paint = (name, color, pal) => ({ cloth: color, pale: between(pal.soft, pal.card, 0.5) })[name] ?? pal[name] ?? name;
-
-// Small things are lists of parts: the paint, the shape, and the fine lines on
-// it. A part without paint is only lines.
-function parts(ctx, list, color, pal, eye, { size = 1, width = 0.45, from = 12 } = {}) {
-  const close = eye.see(size, from, from * 1.6);
-  for (const [tint, line, marks = []] of list) {
-    if (tint) form(ctx, path(typeof line === 'function' ? line : (p) => soft(p, line)), paint(tint, color, pal), pal, eye, width);
-    else {
-      ctx.strokeStyle = pal.ink;
-      ctx.lineWidth = width * eye.pen;
-      ctx.beginPath();
-      for (const l of line) bend(ctx, l);
-      ctx.stroke();
-    }
-    fine(ctx, close, pal, eye, () => {
-      for (const m of marks) bend(ctx, m);
-    });
-  }
-}
-const round = (x, y, w, h = w) => (p) => {
-  p.moveTo(x + w, y);
-  p.ellipse(x, y, w, h, 0, 0, TAU);
-};
-
-// The shadow at the foot of something, in level lines to the right.
-function shadow(ctx, x, y, wide, pal, eye, seen = 1) {
-  if (!seen) return;
-  ctx.fillStyle = pal.ink;
-  ctx.globalAlpha = 0.62 * seen;
-  ctx.beginPath();
-  const gap = Math.max(0.16, 1.7 * eye.px);
-  for (let i = 0; i < 7; i++) {
-    const v = spread(i) * wide * 0.17;
-    if (i * gap > wide * 0.2) break;
-    const [a, b] = [x + wide * (0.05 + 0.4 * speck(i, x + 3)) - wide * 0.2, x + wide * (0.75 + 0.5 * speck(x + 7, i)) - v * 1.5];
-    lash(ctx, a, y + v, b, y + v + 0.02, 0.55 * eye.px);
-  }
-  ctx.fill();
-  ctx.globalAlpha = 1;
-}
-
-// Where the knee or the elbow is, between two joints. `way` is the side it bends to.
-function joint([ax, ay], [bx, by], long, way) {
-  const [dx, dy] = [bx - ax, by - ay];
-  const far = Math.hypot(dx, dy) || 1;
-  const out = way * Math.sqrt(Math.max(0, long * long - (far * far) / 4));
-  return [(ax + bx) / 2 + (dy / far) * out, (ay + by) / 2 - (dx / far) * out];
-}
-
-// An arm or a leg through three joints, as wide as said at each of them.
-function limb(ctx, a, b, c, [p, q, r]) {
-  const off = ([ux, uy], [vx, vy], w) => {
-    const far = Math.hypot(vx - ux, vy - uy) || 1;
-    return [(-(vy - uy) / far) * w, ((vx - ux) / far) * w];
-  };
-  const [n, m, o] = [off(a, b, p), off(a, c, q), off(b, c, r)];
-  const past = (side) => [2 * (b[0] + side * m[0]) - (a[0] + side * n[0] + c[0] + side * o[0]) / 2, 2 * (b[1] + side * m[1]) - (a[1] + side * n[1] + c[1] + side * o[1]) / 2];
-  ctx.moveTo(a[0] + n[0], a[1] + n[1]);
-  ctx.quadraticCurveTo(...past(1), c[0] + o[0], c[1] + o[1]);
-  ctx.lineTo(c[0] - o[0], c[1] - o[1]);
-  ctx.quadraticCurveTo(...past(-1), a[0] - n[0], a[1] - n[1]);
-  ctx.quadraticCurveTo(a[0] + n[1] * 1.6, a[1] - n[0] * 1.6, a[0] + n[0], a[1] + n[1]);
-  ctx.closePath();
-}
-
-// A stick of some kind: one dark line, and up close the wood within it.
-function stick(ctx, line, width, pal, eye, wood = pal.soft) {
-  const w = Math.max(width, 0.55 * eye.pen);
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = w + 0.7 * eye.px * clamp(eye.k * eye.one - CLOSE);
-  ctx.beginPath();
-  trace(ctx, line);
-  ctx.stroke();
-  const inner = w - 1.1 * eye.px;
-  if (inner < 0.3 * eye.px) return;
-  ctx.strokeStyle = wood;
-  ctx.lineWidth = inner;
-  ctx.stroke();
-}
-
-const HEAD = [-0.44, -0.5, -0.1, -0.8, 0.36, -0.74, 0.5, -0.36, 0.53, -0.12, 0.76, 0.12, 0.55, 0.2, 0.55, 0.46, 0.34, 0.78, -0.04, 0.68, -0.36, 0.42, -0.56, 0.08];
-const BEARD = [0.6, 0.24, 0.58, 0.62, 0.36, 1.12, 0.06, 0.92, -0.28, 0.5, -0.36, 0.1, -0.1, 0.34, 0.24, 0.36];
-const HAIR = [0.42, -0.62, 0.3, -0.92, -0.2, -0.96, -0.64, -0.62, -0.72, 0.1, -0.5, 0.6, -0.26, 0.5, -0.28, -0.1, 0, -0.42];
-
-// What is on their heads, looking to the right: the color, the shape, and lines on it.
-const HATS = {
-  kettle: [
-    ['card', [-0.66, -0.3, -0.6, -0.9, 0, -1.3, 0.6, -0.9, 0.66, -0.3], [[-0.1, -1.2, -0.06, -0.8, -0.1, -0.5], [0.38, -1.02, 0.46, -0.72, 0.46, -0.5]]],
-    ['card', [-1.2, -0.24, -0.62, -0.56, 0, -0.62, 0.62, -0.56, 1.22, -0.2, 0.62, -0.18, 0, -0.1, -0.62, -0.16], []],
-  ],
-  nasal: [
-    ['card', [-0.68, -0.04, -0.68, -0.04, -0.66, -0.72, -0.12, -1.48, -0.12, -1.48, 0.5, -0.86, 0.66, -0.16, 0.66, -0.16], [[-0.1, -1.3, 0.12, -0.8, 0.2, -0.3], [-0.66, -0.26, 0, -0.34, 0.64, -0.36]]],
-    ['card', [0.4, -0.34, 0.4, -0.34, 0.6, -0.34, 0.74, 0.16, 0.56, 0.2], []],
-  ],
-  mail: [
-    ['card', [-0.62, -0.6, -0.86, 0.3, -1.06, 1.12, 0, 1.4, 1.0, 1.06, 0.62, 0.62, 0.2, 0.62, 0.02, 0.1, 0.1, -0.5], 'mail'],
-    ['card', [-0.74, 0.16, -0.74, 0.16, -0.74, -0.7, -0.16, -1.42, -0.16, -1.42, 0.5, -0.86, 0.6, -0.34, 0.6, -0.34, 0.14, -0.3, 0, 0.12, 0, 0.12], [[-0.16, -1.36, -0.3, -0.8, -0.34, 0.1], [-0.72, -0.02, -0.34, 0.06, 0, -0.02]]],
-  ],
-  hood: [
-    ['cloth', [0.46, -0.6, 0.3, -1.02, -0.3, -1.06, -0.96, -0.72, -1.5, -0.1, -1.34, 0.1, -0.86, -0.2, -0.86, 0.5, -1.02, 1.1, 0, 1.36, 0.9, 1.06, 0.5, 0.7, 0.1, 0.66, -0.04, 0.1, 0.1, -0.4], [[-0.42, -0.7, -0.56, 0, -0.5, 0.7], [-0.1, 0.74, -0.14, 1.0, -0.06, 1.24], [0.4, 0.8, 0.46, 1.0, 0.44, 1.14]]],
-  ],
-  helm: [
-    ['card', [-0.62, 0.82, -0.62, 0.82, -0.72, -0.56, -0.5, -1.0, -0.5, -1.0, 0.36, -1.04, 0.36, -1.04, 0.72, -0.56, 0.84, 0.5, 0.84, 0.5, 0.3, 1.0, -0.2, 0.96], [[-0.68, -0.4, 0.1, -0.44, 0.74, -0.42], [0.34, -1.0, 0.4, -0.2, 0.36, 0.9], [0.5, 0.2, 0.52, 0.24], [0.64, 0.16, 0.66, 0.2], [0.52, 0.5, 0.54, 0.54], [0.66, 0.44, 0.68, 0.48]]],
-    ['ink', [-0.06, -0.24, -0.06, -0.24, 0.78, -0.26, 0.78, -0.26, 0.78, -0.08, 0.78, -0.08, -0.04, -0.06, -0.04, -0.06], []],
-  ],
-  cap: [
-    ['cloth', [-0.7, -0.34, -0.84, -0.86, -0.3, -1.24, 0.4, -1.06, 0.66, -0.5, 0.2, -0.4], [[-0.6, -0.5, -0.1, -0.62, 0.5, -0.6]]],
-  ],
-  bare: [],
-};
-
-// The hats of the captains carry feathers.
-const PLUME = [-0.12, -1.3, -0.5, -1.9, -1.2, -2.2, -2.0, -1.9, -2.4, -1.2, -1.9, -1.4, -1.5, -1.3, -1.2, -1.1, -0.8, -1.3, -0.4, -1.1];
-
-// What ends the shafts they carry, above the hand that holds them: the shape and
-// the lines on it, from the top of the shaft.
-const BLADES = {
-  spear: [[0, -1.7, 0, -1.7, 0.34, -0.66, 0.12, 0.1, 0.12, 0.1, -0.12, 0.1, -0.12, 0.1, -0.34, -0.66], [[0, -1.4, 0, 0.1]]],
-  halberd: [[0, -2.0, 0, -2.0, 0.12, -1.0, 0.12, -1.0, 0.9, -1.3, 0.9, -1.3, 1.12, -0.6, 0.86, 0.1, 0.86, 0.1, 0.12, -0.2, 0.12, -0.2, 0.1, 0.4, 0.1, 0.4, -0.1, 0.4, -0.1, 0.4, -0.12, -0.3, -0.12, -0.3, -0.86, -0.3, -0.86, -0.3, -0.12, -0.8, -0.12, -0.8], [[0.76, -1.1, 0.92, -0.6, 0.74, -0.06], [0, -1.6, 0, 0.3]]],
-  bill: [[-0.1, 0.2, -0.1, 0.2, -0.16, -0.9, 0.06, -1.7, 0.7, -2.2, 0.7, -2.2, 0.56, -1.4, 0.5, -0.6, 0.12, 0.2, 0.12, 0.2], [[0.5, -1.8, 0.24, -1.1, 0.1, -0.1]]],
-  hammer: [[0, -1.2, 0, -1.2, 0.12, -0.5, 0.12, -0.5, 0.62, -0.6, 0.62, -0.6, 0.64, -0.06, 0.64, -0.06, 0.12, -0.12, 0.12, -0.12, 0.12, 0.3, 0.12, 0.3, -0.12, 0.3, -0.12, 0.3, -0.12, -0.12, -0.12, -0.12, -0.86, 0.12, -0.86, 0.12, -0.12, -0.5, -0.12, -0.5], [[0.42, -0.54, 0.42, -0.1]]],
-  fork: [[0, -1.9, 0, -1.9, 0.14, -0.6, 0.5, -0.7, 0.66, -1.4, 0.66, -1.4, 0.74, -0.4, 0.14, 0.1, 0.12, 0.3, 0.12, 0.3, -0.12, 0.3, -0.12, 0.3, -0.14, 0.1, -0.74, -0.4, -0.66, -1.4, -0.66, -1.4, -0.5, -0.7, -0.14, -0.6], []],
-};
-
-const SHIELD = [-0.86, -1.02, -0.86, -1.02, 0, -1.12, 0.86, -1.02, 0.86, -1.02, 0.9, 0.1, 0.5, 0.86, 0, 1.3, 0, 1.3, -0.5, 0.86, -0.9, 0.1];
-
-// Small rings, as mail is made of.
-function rings(ctx, x, y, wide, high, eye) {
-  const gap = Math.max(0.17, 1.5 * eye.px);
-  for (let j = 0; j * gap < high; j++) {
-    for (let i = 0; i * gap < wide; i++) {
-      const [a, b] = [x + (i + (j % 2) / 2) * gap, y + j * gap];
-      ctx.moveTo(a, b);
-      ctx.quadraticCurveTo(a + gap * 0.5, b + gap * 0.62, a + gap, b);
-    }
-  }
-}
-
-// A head that looks to the right, with whatever is on it.
-function face(ctx, { hat = 'kettle', beard, plume, cloth }, color, pal, eye) {
-  const [near, close] = [eye.see(1.5, 3, 5), eye.see(1.5, 5, 7.6)];
-  const tint = { card: pal.card, cloth: cloth ?? color, soft: pal.soft, ink: pal.ink };
-  if (plume) form(ctx, path(soft, PLUME), color, pal, eye, 0.4);
-  if (hat !== 'helm') {
-    form(ctx, path(soft, HEAD), pal.card, pal, eye, 0.45);
-    if (hat === 'bare') form(ctx, path(soft, HAIR), pal.soft, pal, eye, 0.4);
-    if (beard) form(ctx, path(soft, BEARD), beard === 'grey' ? pal.card : pal.soft, pal, eye, 0.36);
-    fine(ctx, near, pal, eye, () => {
-      for (const x of [0.14, 0.46]) {
-        ctx.moveTo(x, -0.14);
-        ctx.lineTo(x + 0.02, 0);
-      }
-    }, 1.9);
-    fine(ctx, close, pal, eye, () => {
-      // Brows, the nose, the mouth, and the shade under the cheek.
-      bend(ctx, [0, -0.28, 0.12, -0.34, 0.24, -0.28]);
-      bend(ctx, [0.4, -0.3, 0.44, -0.02, 0.62, 0.16, 0.44, 0.2]);
-      if (!beard) bend(ctx, [0.2, 0.42, 0.34, 0.46, 0.46, 0.4]);
-      for (let i = 0; i < 4; i++) bend(ctx, [-0.32 + i * 0.1, 0.1 + i * 0.1, -0.24 + i * 0.1, 0.24 + i * 0.09, -0.14 + i * 0.1, 0.32 + i * 0.08]);
-      if (beard) for (let i = 0; i < 5; i++) bend(ctx, [-0.12 + i * 0.13, 0.42 + (i % 2) * 0.06, 0 + i * 0.11, 0.66, 0.12 + i * 0.08, 0.86 - Math.abs(i - 2) * 0.05]);
-    });
-  }
-  for (const [paint, line, marks] of HATS[hat]) {
-    const p = path(soft, line);
-    form(ctx, p, tint[paint], pal, eye, 0.45);
-    if (paint === 'ink') continue;
-    fine(ctx, close, pal, eye, () => {
-      if (marks === 'mail') return;
-      for (const m of marks) bend(ctx, m);
-    });
-    if (!close) continue;
-    within(ctx, p, () => fine(ctx, close, pal, eye, () => {
-      if (marks === 'mail') return rings(ctx, -1.1, -0.5, 2.2, 2, eye);
-      // Shade on the back and below.
-      for (let i = 0; i < 9; i++) bend(ctx, [0.86 - i * 0.12, -1.3 + i * 0.03, 0.96 - i * 0.12, -0.7, 0.8 - i * 0.12, 0.2 - i * 0.04]);
-    }));
-  }
-}
-
-const upright = { hip: [0, -2.95], tilt: 0, nod: 0, feet: [[-0.62, 0.04], [0.6, -0.08]], hands: [[-0.86, -3.1], [1.9, -4.3]] };
-
-// Somebody who looks to the right. The pose says where the hips, feet and hands
-// are, and knees and elbows follow. The first hand and foot are the nearer ones.
-function man(ctx, who, pose, color, pal, eye) {
-  const { hip: [hx, hy], tilt, nod, feet, hands } = { ...upright, ...pose };
-  const [near, close] = [eye.see(6.75, 13, 21), eye.see(6.75, 20, 32)];
-  const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
-  // From the hips up, everything leans as the body does.
-  const up = (x, y) => [hx + x * c - y * s, hy + x * s + y * c];
-  const tops = [up(-0.72, -1.72), up(0.7, -1.76)];
-  const [coat, hose] = [who.coat ? pal[who.coat] : color, pal[who.hose ?? 'soft']];
-
-  const leg = (i) => {
-    const from = [hx + (i ? 0.34 : -0.34), hy - 0.1];
-    const knee = joint(from, feet[i], 1.56, 1);
-    form(ctx, path(limb, from, knee, [feet[i][0], feet[i][1] - 0.3], [0.44, 0.36, 0.24]), hose, pal, eye, 0.45);
-    // Boots come up to the calf.
-    const [x, y] = feet[i];
-    const [lx, ly] = [knee[0] - x, knee[1] - y];
-    const far = Math.hypot(lx, ly) || 1;
-    const [tx, ty] = [x + (lx / far) * 1.0, y + (ly / far) * 1.0];
-    form(ctx, path(soft, [tx - 0.3, ty, tx - 0.3, ty, x - 0.26, y - 0.4, x - 0.34, y, x - 0.34, y, x + 0.4, y + 0.06, x + 0.82, y, x + 0.72, y - 0.2, x + 0.28, y - 0.4, tx + 0.3, ty, tx + 0.3, ty]), i || !near ? pal.soft : between(pal.soft, pal.card, 0.45), pal, eye, 0.45);
-    fine(ctx, close, pal, eye, () => {
-      bend(ctx, [tx - 0.32, ty + 0.18, tx, ty + 0.26, tx + 0.32, ty + 0.18]);
-      for (let k = 0; k < 3; k++) bend(ctx, [x - 0.02 + k * 0.1, y - 0.62 + k * 0.12, x + 0.12 + k * 0.1, y - 0.5 + k * 0.12, x + 0.2 + k * 0.1, y - 0.5 + k * 0.12]);
-    });
-    return knee;
-  };
-  const arm = (i) => {
-    const elbow = joint(tops[i], hands[i], 0.98, who.elbow?.[i] ?? -1);
-    form(ctx, path(limb, tops[i], elbow, hands[i], [0.38, 0.3, 0.2]), who.sleeves ? pal[who.sleeves] : pal.card, pal, eye, 0.45);
-    if (close && !who.sleeves) within(ctx, path(limb, tops[i], elbow, hands[i], [0.38, 0.3, 0.2]), () => fine(ctx, close, pal, eye, () => rings(ctx, Math.min(tops[i][0], elbow[0], hands[i][0]) - 0.4, Math.min(tops[i][1], hands[i][1]) - 0.4, 3, 3, eye)));
-    const [x, y] = hands[i];
-    form(ctx, path((p) => p.ellipse(x, y, 0.25, 0.23, 0, 0, TAU)), pal.card, pal, eye, 0.4);
-  };
-
-  const far = leg(1);
-  who.hold?.(ctx, hands[1], pal, eye);
-  arm(1);
-  const knee = leg(0);
-
-  // The coat: its skirt goes where the knees go, and lies over them when he sits.
-  const sits = hy > -2.3;
-  const [low, high] = [Math.min(hx - 0.98, knee[0] - 0.42, far[0] - 0.42), Math.max(hx + 0.98, far[0] + 0.42, knee[0] + 0.42)];
-  const foot = hy + (sits ? 0.5 : 1.02);
-  const at = (t) => mix(low, high, t);
-  const hem = sits
-    ? [low, foot, low, foot, at(0.4), foot + 0.12, knee[0] + 0.1, knee[1] + 0.9, knee[0] + 0.5, knee[1] + 0.5, knee[0] + 0.36, knee[1] - 0.36]
-    : [low, foot, low, foot, at(0.25), foot + 0.18, at(0.5), foot + 0.02, at(0.75), foot + 0.2, high, foot, high, foot];
-  const line = [
-    ...up(-0.4, -2.06), ...up(-0.98, -1.86), ...up(-0.86, -1.1), ...up(-0.66, -0.42), ...hem,
-    ...up(0.68, -0.42), ...up(0.88, -1.1), ...up(0.96, -1.9), ...up(0.4, -2.08),
-  ];
-  const cloth = path(soft, line);
-  form(ctx, cloth, coat, pal, eye, 0.55);
-  const [bx, by] = up(0, -0.42);
-  if (near && !sits) within(ctx, cloth, () => {
-    // Folds fall from the belt, and the right side is in shade.
-    fine(ctx, near, pal, eye, () => {
-      for (const [t, k] of [[0.16, 0.5], [0.34, 0.8], [0.52, 0.6], [0.7, 0.9], [0.86, 0.75]]) bend(ctx, [bx + (t - 0.5) * 1.1, by + 0.16, mix(bx + (t - 0.5) * 1.2, at(t), 0.5), by + 0.8 * k, at(t) + 0.04, by + 0.3 + 1.2 * k]);
-    }, 1.2);
-    fine(ctx, close, pal, eye, () => {
-      for (let i = 0; i < 7; i++) {
-        const [px, py] = up(0.92 - i * 0.05, -1.7 + i * 0.2);
-        ctx.moveTo(px, py);
-        ctx.lineTo(px - 0.5 + i * 0.03, py + 0.2);
-      }
-      for (let i = 0; i < 6; i++) {
-        ctx.moveTo(high - 0.02 - i * 0.035, foot - 0.08 - i * 0.17);
-        ctx.lineTo(high - 0.42 - (i % 2) * 0.12, foot + 0.06 - i * 0.17);
-      }
-    });
-  });
-  // The belt, its buckle and its loose end.
-  if (near) {
-    const belt = [...up(-0.7, -0.4), ...up(0, -0.28), ...up(0.72, -0.4)];
-    ctx.globalAlpha = near;
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.3;
-    ctx.beginPath();
-    bend(ctx, belt);
-    ctx.moveTo(bx + 0.12, by + 0.1);
-    ctx.lineTo(bx + 0.2, by + 0.72);
-    ctx.stroke();
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(bx - 0.08, by - 0.06, 0.3, 0.26);
-    ctx.globalAlpha = 1;
-  }
-  who.front?.(ctx);
-  if (who.near !== false) {
-    arm(0);
-    who.carry?.(ctx, hands[0], pal, eye);
-  }
-  const [ox, oy] = up(0.02, -2.76);
-  ctx.save();
-  ctx.translate(ox, oy);
-  ctx.rotate(tilt * 0.5 + nod);
-  face(ctx, who, color, pal, eye);
-  ctx.restore();
-}
-
-// The outline of a horse that looks to the right, 5.9 tall at the withers. The
-// neck comes first, as it can be lowered.
-const CREST = [1.35, -5.8, 2.0, -6.7, 2.7, -7.75, 3.45, -8.5, 4.05, -8.3, 4.5, -7.6, 5.05, -6.75, 5.3, -6.35, 5.1, -5.9, 4.7, -5.95, 4.2, -6.5, 3.7, -6.75, 3.35, -6.3, 2.95, -5.3, 2.6, -4.6];
-const TRUNK = [2.5, -3.75, 1.9, -3.2, 1.0, -3.0, 0, -2.95, -1.2, -3.2, -2.1, -3.0, -2.9, -3.2, -3.45, -4.0, -3.45, -4.8, -2.9, -5.6, -2.1, -5.85, -1.0, -5.55, 0.2, -5.45];
-
-const turned = (line, x, y, angle) => {
-  const [c, s] = [Math.cos(angle), Math.sin(angle)];
-  const out = [];
-  for (let i = 0; i < line.length; i += 2) out.push(x + (line[i] - x) * c - (line[i + 1] - y) * s, y + (line[i] - x) * s + (line[i + 1] - y) * c);
-  return out;
-};
-
-// Where a foot is in a walk: down and carried back for the most part, then up
-// and forward.
-function pace(t, long, high) {
-  const u = ((t % 1) + 1) % 1;
-  if (u < 0.6) return [long * (1 - (2 * u) / 0.6), 0];
-  const v = (u - 0.6) / 0.4;
-  return [long * (2 * v * v * (3 - 2 * v) - 1), -high * Math.sin(Math.PI * v)];
-}
-
-// A leg of a horse: straight bones, and a knee that stands out.
-function shank(ctx, a, b, c, [p, q, r]) {
-  const side = (u, v, w) => {
-    const far = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1;
-    return [(-(v[1] - u[1]) / far) * w, ((v[0] - u[0]) / far) * w];
-  };
-  const [n, m, o] = [side(a, b, p), side(a, c, q), side(b, c, r)];
-  const above = blend(a, b, 0.72);
-  const below = blend(b, c, 0.3);
-  const thin = q * 0.86;
-  const run = [];
-  for (const k of [1, -1]) {
-    const half = [[a, n, 1], [above, side(a, b, thin), 1], [b, m, 1], [below, side(b, c, thin * 0.9), 1], [c, o, 1]].map(([[x, y], [dx, dy]]) => [x + k * dx, y + k * dy]);
-    run.push(...(k > 0 ? half : half.reverse()));
-  }
-  run.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](x, y));
-  ctx.closePath();
-}
-
-// `bow` lowers the head. `gait` is where it is in its step, or nothing when it stands.
-function horse(ctx, { coat = 'pale', bow = 0, gait = null, cloth = false }, color, pal, eye) {
-  const [near, close] = [eye.see(6, 12, 20), eye.see(6, 20, 32)];
-  const fur = paint(coat, color, pal);
-  const dark = coat === 'card' ? paint('pale', color, pal) : pal.soft;
-  const foot = (i, x, still) => {
-    if (gait === null) return [x + still, 0];
-    const [a, b] = pace(gait + [0, 0.5, 0.25, 0.75][i], 1.5, 1);
-    return [x + a, b];
-  };
-  const leg = (i, from, to, way, widths, far) => {
-    const knee = joint(from, [to[0], to[1] - 0.45], way > 0 ? 1.5 : 1.72, way);
-    const p = path(shank, from, knee, [to[0], to[1] - 0.4], widths);
-    ctx.fillStyle = far ? dark : fur;
-    ctx.fill(p);
-    // Its top runs on into the body.
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(-9, far ? -9 : from[1] + 0.5, 18, 18);
-    ctx.clip();
-    form(ctx, p, far ? dark : fur, pal, eye, 0.5);
-    ctx.restore();
-    const [x, y] = to;
-    form(ctx, path(soft, [x - 0.28, y, x - 0.28, y, x - 0.2, y - 0.5, x + 0.18, y - 0.52, x + 0.42, y, x + 0.42, y]), pal.ink, pal, eye, 0.4);
-    if (!far) fine(ctx, close, pal, eye, () => {
-      for (let k = 0; k < 5; k++) {
-        const [a, b] = [mix(knee[0], x, k / 6), mix(knee[1], y, k / 6)];
-        ctx.moveTo(a + 0.05, b);
-        ctx.lineTo(a + 0.22, b + 0.12);
-      }
-    });
-  };
-  leg(1, [1.95, -3.5], foot(1, 2.25, 0.1), 1, [0.5, 0.34, 0.2], true);
-  leg(3, [-2.3, -3.6], foot(3, -2.1, 0.1), -1, [0.8, 0.34, 0.22], true);
-
-  // The tail hangs behind.
-  const swing = gait === null ? 0 : Math.sin(gait * TAU) * 0.3;
-  const tail = path(soft, [-3.1, -5.3, -3.6, -5.2, -4.2, -4.2, -4.3 + swing, -2.6, -4.0 + swing, -1.4, -3.9 + swing, -1.4, -3.5 + swing, -2.6, -3.4, -3.8, -3.2, -4.6]);
-  form(ctx, tail, dark, pal, eye, 0.45);
-  fine(ctx, close, pal, eye, () => {
-    for (let i = 0; i < 4; i++) bend(ctx, [-3.3 - i * 0.1, -5.0 + i * 0.1, -3.7 - i * 0.12, -3.8, -3.62 - i * 0.14 + swing, -2 - i * 0.1]);
-  });
-
-  const neck = turned(CREST, 1.9, -4.9, bow);
-  const body = path(soft, [...neck, ...TRUNK]);
-  form(ctx, body, fur, pal, eye, 0.55);
-  if (near) within(ctx, body, () => {
-    fine(ctx, near, pal, eye, () => {
-      // Hatching under the belly, on the rump and along the throat.
-      for (let i = 0; i < 26; i++) {
-        const x = -3.3 + i * 0.22;
-        ctx.moveTo(x, -2.9);
-        ctx.lineTo(x + 0.34, -3.35 - 0.35 * speck(i, 3));
-      }
-      for (let i = 0; i < 8; i++) bend(ctx, [-3.5, -3.6 - i * 0.2, -3.2, -3.5 - i * 0.2, -2.9 + (i % 3) * 0.12, -3.6 - i * 0.18]);
-      bend(ctx, [1.3, -5.2, 1.75, -4.4, 1.5, -3.5]);
-      bend(ctx, [-1.6, -5.2, -1.9, -4.2, -1.6, -3.4]);
-    });
-  });
-  if (cloth) {
-    // A cloth in the color of the house under the saddle.
-    form(ctx, path(soft, [-1.3, -5.6, -1.3, -5.6, 1.0, -5.75, 1.0, -5.75, 1.15, -3.5, 1.15, -3.5, 0, -3.3, -1.4, -3.6, -1.4, -3.6]), color, pal, eye, 0.5);
-    fine(ctx, close, pal, eye, () => {
-      bend(ctx, [-1.25, -3.9, 0, -3.6, 1.05, -3.78]);
-      bend(ctx, [-0.8, -5.4, -0.9, -4.6, -0.8, -3.9]);
-      bend(ctx, [0.6, -5.5, 0.7, -4.6, 0.6, -3.9]);
-    });
-    form(ctx, path(soft, [-1.2, -5.9, -0.8, -6.1, -0.1, -5.7, 0.7, -6.35, 0.95, -6.1, 0.8, -5.2, 0.1, -4.8, -0.7, -5.1]), pal.soft, pal, eye, 0.5);
-    fine(ctx, near, pal, eye, () => {
-      ctx.moveTo(0.1, -4.9);
-      ctx.lineTo(0.2, -3.2);
-      ctx.rect(0, -3.2, 0.5, 0.45);
-    }, 1.4);
-  }
-  leg(0, [1.6, -3.7], foot(0, 1.6, -0.1), 1, [0.62, 0.36, 0.22], false);
-  leg(2, [-2.5, -3.8], foot(2, -2.7, -0.1), -1, [1.0, 0.36, 0.24], false);
-
-  // The mane, an ear, the eye and the nostril.
-  const at = (x, y) => turned([x, y], 1.9, -4.9, bow);
-  const [ex, ey] = at(3.75, -8.35);
-  form(ctx, path(soft, turned([3.4, -8.3, 3.4, -8.3, 3.75, -9.2, 3.75, -9.2, 4.0, -8.3, 4.0, -8.3], 1.9, -4.9, bow)), fur, pal, eye, 0.42);
-  form(ctx, path(soft, turned([3.9, -8.5, 3.2, -8.7, 2.3, -7.6, 1.5, -6.3, 1.3, -5.7, 1.8, -5.6, 2.4, -6.1, 2.9, -7.1, 3.5, -7.6], 1.9, -4.9, bow)), dark, pal, eye, 0.42);
-  fine(ctx, close, pal, eye, () => {
-    for (let i = 0; i < 6; i++) bend(ctx, turned([3.2 - i * 0.32, -8.2 + i * 0.45, 3.1 - i * 0.3, -7.6 + i * 0.42, 3.0 - i * 0.24, -7.2 + i * 0.32], 1.9, -4.9, bow));
-  });
-  fine(ctx, near, pal, eye, () => {
-    const [a, b] = at(4.25, -7.55);
-    ctx.moveTo(a + 0.12, b);
-    ctx.arc(a, b, 0.12, 0, TAU);
-    const [c, d] = at(5.0, -6.45);
-    ctx.moveTo(c, d);
-    ctx.lineTo(c + 0.1, d + 0.08);
-    bend(ctx, turned([4.95, -6.0, 4.7, -6.2, 4.55, -6.15], 1.9, -4.9, bow));
-    bend(ctx, turned([3.75, -6.8, 3.9, -7.2, 3.7, -7.7], 1.9, -4.9, bow));
-  }, 1.6);
-  // The bridle.
-  fine(ctx, near, pal, eye, () => {
-    for (const l of [[3.75, -8.3, 4.1, -7.2, 4.1, -6.6], [4.75, -7.2, 4.6, -6.6, 4.45, -6.25], [4.1, -7.0, 4.5, -6.9, 4.8, -7.0]]) bend(ctx, turned(l, 1.9, -4.9, bow));
-  }, 1.8);
-  return { mouth: at(4.75, -6.15), ear: [ex, ey] };
-}
 
 // A round tent, `r` wide to either side. Its cloth hangs from the pole to the
 // ground: `u` goes across it from -1 to 1, and `t` down it from 0 to 1.
@@ -789,247 +160,6 @@ function pennon(ctx, r, t, color, pal, eye) {
     p.closePath();
   }), color, pal, eye, 0.5);
   form(ctx, path(round(0, -r * 1.65, 0.36)), pal.card, pal, eye, 0.4);
-}
-
-const HOOPS = [[-0.98, -2.1, 0, -1.86, 0.98, -2.1], [-1.1, -1.7, 0, -1.44, 1.1, -1.7], [-1.08, -0.86, 0, -0.58, 1.08, -0.86], [-0.94, -0.46, 0, -0.2, 0.94, -0.46]];
-const STAVES = [[-0.5, -2.5, -0.62, -1.3, -0.46, 0.12], [-0.12, -2.45, -0.16, -1.2, -0.1, 0.18], [0.3, -2.45, 0.36, -1.2, 0.28, 0.16], [0.62, -2.55, 0.76, -1.3, 0.6, 0.08], [0.78, -2.55, 0.96, -1.3, 0.76, 0.04]];
-const GEAR = {
-  barrel: [
-    ['pale', [-0.8, -2.6, -0.8, -2.6, 0.8, -2.6, 0.8, -2.6, 1.32, -1.3, 0.84, 0, 0.84, 0, 0, 0.26, -0.84, 0, -0.84, 0, -1.32, -1.3], [...HOOPS, ...STAVES]],
-    ['card', round(0, -2.58, 0.84, 0.26), [[-0.4, -2.56, 0.5, -2.6]]],
-  ],
-  sacks: [
-    ['card', [-1.5, 0.1, -1.6, -0.9, -1.1, -1.6, -1.2, -2.0, -0.7, -2.0, -0.7, -1.6, -0.1, -0.9, -0.2, 0.1], [[-1.15, -1.6, -0.9, -1.5, -0.68, -1.6], [-1.0, -1.3, -1.2, -0.7], [-0.6, -1.3, -0.4, -0.6], [-0.7, -1.2, -0.7, -0.4]]],
-    ['pale', [-0.3, 0.2, -0.4, -0.7, 0.2, -1.4, 0.1, -1.8, 0.7, -1.7, 0.6, -1.3, 1.2, -0.6, 1.1, 0.2], [[0.15, -1.36, 0.4, -1.24, 0.62, -1.32], [0.4, -1.1, 0.3, -0.5], [0.7, -1.0, 0.9, -0.4], [0.6, -0.9, 0.7, -0.2]]],
-  ],
-  chest: [
-    ['pale', [-1.4, 0, -1.4, 0, -1.4, -1.2, -1.4, -1.2, 1.4, -1.2, 1.4, -1.2, 1.4, 0, 1.4, 0], [[-1.4, -0.6, 1.4, -0.6], [-0.9, -1.2, -0.9, 0], [0.9, -1.2, 0.9, 0], [1.1, -1.1, 1.1, -0.1], [1.25, -1.1, 1.25, -0.1]]],
-    ['pale', [-1.5, -1.2, -1.5, -1.2, -1.5, -1.8, -1.1, -2.1, 1.1, -2.1, 1.5, -1.8, 1.5, -1.2, 1.5, -1.2], [[-0.9, -2.0, -0.95, -1.2], [0.9, -2.0, 0.95, -1.2]]],
-    ['card', [-0.24, -1.4, -0.24, -1.4, 0.24, -1.4, 0.24, -1.4, 0.24, -0.9, 0, -0.7, -0.24, -0.9]],
-  ],
-  // Shields that lean together, the front one with the sign of the house.
-  shields: [
-    ['soft', [-2.1, 0.1, -2.1, 0.1, -1.0, -2.5, -0.4, -2.3, -0.6, -0.4, -0.6, -0.4]],
-    ['pale', [2.1, 0.2, 2.1, 0.2, 0.9, -2.6, 0.2, -2.3, 0.7, -0.2, 0.7, -0.2], [[0.6, -2.2, 1.3, -0.1], [0.9, -2.2, 1.7, 0]]],
-    ['cloth', [-1.1, -2.3, -1.1, -2.3, 0, -2.5, 1.1, -2.3, 1.1, -2.3, 1.1, -0.9, 0.5, 0.1, 0, 0.6, 0, 0.6, -0.5, 0.1, -1.1, -0.9], [[-0.95, -2.1, 0, -2.3, 0.95, -2.1, 0.94, -0.9, 0.4, 0, 0, 0.36, -0.4, 0, -0.94, -0.9, -0.95, -2.1]]],
-  ],
-  // Two posts with a bar, and arms that lean on it.
-  rack: [
-    ['pale', [-2.9, 0.3, -2.9, 0.3, -2.75, -3.9, -2.75, -3.9, -2.3, -3.9, -2.3, -3.9, -2.4, 0.3, -2.4, 0.3]],
-    ['pale', [2.9, 0.3, 2.9, 0.3, 2.75, -3.9, 2.75, -3.9, 2.3, -3.9, 2.3, -3.9, 2.4, 0.3, 2.4, 0.3]],
-    ['pale', [-3.2, -3.5, -3.2, -3.5, 3.2, -3.5, 3.2, -3.5, 3.2, -3.05, 3.2, -3.05, -3.2, -3.05, -3.2, -3.05], [[-2.9, -3.3, 2.8, -3.26]]],
-    ['', [[-1.8, 0.2, -1.5, -5.6], [-0.4, 0.3, -0.5, -6.2], [1.0, 0.3, 0.8, -5.4]]],
-    ['card', [-1.5, -7.1, -1.5, -7.1, -1.2, -6.1, -1.4, -5.5, -1.4, -5.5, -1.6, -5.5, -1.6, -5.5, -1.82, -6.1], [[-1.5, -6.9, -1.5, -5.6]]],
-    ['card', [-0.5, -7.6, -0.5, -7.6, -0.38, -6.8, -0.38, -6.8, 0.5, -7.1, 0.5, -7.1, 0.66, -6.4, 0.44, -5.8, 0.44, -5.8, -0.4, -6.1, -0.4, -6.1, -0.6, -6.1, -1.1, -6.3, -1.1, -6.3, -0.62, -6.7, -0.62, -6.7], [[0.34, -6.9, 0.5, -6.4, 0.34, -6.0]]],
-    ['card', [0.66, -5.4, 0.66, -5.4, 0.66, -6.5, 0.9, -7.2, 1.3, -7.5, 1.3, -7.5, 1.2, -6.5, 0.94, -5.4, 0.94, -5.4], [[1.16, -7.1, 0.9, -6.3, 0.82, -5.5]]],
-    ['card', [1.86, -3.6, 1.86, -3.6, 2.06, -3.6, 2.06, -3.6, 2.1, -0.4, 1.94, 0.1, 1.94, 0.1, 1.8, -0.4], [[1.95, -3.4, 1.95, -0.6]]],
-    ['soft', [1.4, -3.7, 1.4, -3.7, 2.5, -3.7, 2.5, -3.7, 2.5, -3.45, 2.5, -3.45, 1.4, -3.45, 1.4, -3.45]],
-    ['soft', [1.84, -3.7, 1.84, -3.7, 1.84, -4.4, 1.94, -4.7, 2.08, -4.4, 2.08, -3.7, 2.08, -3.7]],
-  ],
-  // A block to split wood on, an axe, and what has been split.
-  block: [
-    ['pale', [-0.9, 0.1, -0.9, 0.1, -0.8, -1.3, -0.8, -1.3, 0.8, -1.3, 0.8, -1.3, 0.94, 0.1, 0.94, 0.1, 0, 0.36], [[-0.4, -1.1, -0.44, 0.1], [0.1, -1.1, 0.12, 0.2], [0.46, -1.1, 0.54, 0.1], [0.62, -1.1, 0.72, 0]]],
-    ['card', round(0, -1.32, 0.82, 0.27), [[-0.3, -1.32, 0, -1.22, 0.3, -1.34]]],
-    ['', [[0.1, -1.6, 1.5, -3.6]]],
-    ['card', [-0.3, -1.3, -0.3, -1.3, -0.2, -2.0, 0.26, -2.2, 0.26, -2.2, 0.6, -1.8, 0.6, -1.8, 0.2, -1.5], [[-0.1, -1.4, 0.3, -1.9]]],
-    ['card', [1.3, 0.3, 1.3, 0.3, 1.5, -0.1, 2.9, 0, 2.9, 0, 2.8, 0.4, 2.8, 0.4], [[1.6, 0.1, 2.7, 0.2]]],
-    ['card', [1.6, -0.1, 1.6, -0.1, 1.7, -0.5, 3.0, -0.3, 3.0, -0.3, 2.9, 0.04, 2.9, 0.04], [[1.8, -0.3, 2.8, -0.14]]],
-  ],
-  drum: [
-    ['cloth', [-1.2, -1.7, -1.2, -1.7, 1.2, -1.7, 1.2, -1.7, 1.1, 0, 1.1, 0, 0, 0.3, -1.1, 0, -1.1, 0], [[-1.2, -1.5, -0.7, 0.1, -0.2, -1.3, 0.2, 0.2, 0.7, -1.3, 1.1, -0.1]]],
-    ['card', round(0, -1.72, 1.22, 0.36)],
-    ['', [[-0.2, -1.9, 0.9, -2.7], [0.3, -1.8, 1.5, -2.2]]],
-  ],
-  // A dog that keeps watch.
-  dog: [
-    ['pale', [-1.5, 0, -1.5, 0, -1.5, -0.9, -0.7, -2.0, 0, -2.5, 0.1, -3.1, 0.5, -3.4, 1.0, -3.2, 1.7, -2.7, 1.7, -2.4, 1.0, -2.3, 0.7, -1.8, 0.8, -0.8, 1.0, 0, 1.0, 0, 0.5, 0.06, 0.3, -0.6, 0, -0.1, 0, 0.06, -0.6, 0.08], [[-0.9, -0.1, -1.1, -0.9, -0.6, -1.3, -0.2, -0.7, -0.3, -0.1], [0.5, -2.2, 0.3, -1.4, 0.3, -0.7], [-0.6, -1.9, -0.9, -1.4], [-0.3, -2.1, -0.7, -1.5]]],
-    ['soft', [0.1, -3.2, -0.2, -2.6, 0.1, -2.1, 0.44, -2.6, 0.5, -3.2], []],
-    ['ink', round(1.62, -2.66, 0.13), []],
-    ['ink', round(0.92, -2.94, 0.08), []],
-  ],
-  // And one that does not.
-  sleeper: [
-    ['pale', [-2.0, 0.1, -2.2, -0.7, -1.4, -1.3, -0.2, -1.2, 0.6, -1.0, 1.0, -1.3, 1.5, -1.2, 2.1, -0.5, 2.0, 0, 1.2, 0.2, 0, 0.16], [[-1.4, 0.1, -1.6, -0.5, -1.0, -0.8, -0.6, -0.3], [-0.6, -1.1, -0.4, -0.7], [0, -1.1, 0.2, -0.6], [1.5, -0.55, 1.65, -0.48, 1.8, -0.55]]],
-    ['soft', [0.9, -1.3, 0.7, -0.7, 1.0, -0.3, 1.3, -0.7, 1.3, -1.2], []],
-    ['ink', round(2.02, -0.34, 0.12), []],
-  ],
-  boots: [
-    ['soft', [-0.7, 0, -0.7, 0, -0.66, -1.0, -0.66, -1.0, -0.26, -1.0, -0.26, -1.0, -0.22, -0.4, 0.2, -0.1, 0.1, 0.04, 0.1, 0.04], [[-0.66, -0.76, -0.26, -0.76]]],
-    ['soft', [0, 0.16, 0, 0.16, 0.04, -0.84, 0.04, -0.84, 0.44, -0.84, 0.44, -0.84, 0.48, -0.24, 0.9, 0.06, 0.8, 0.2, 0.8, 0.2], [[0.04, -0.6, 0.44, -0.6]]],
-  ],
-  bucket: [
-    ['pale', [-0.6, -1.0, -0.6, -1.0, 0.6, -1.0, 0.6, -1.0, 0.46, 0.06, 0.46, 0.06, 0, 0.18, -0.46, 0.06, -0.46, 0.06], [[-0.56, -0.7, 0, -0.56, 0.56, -0.7], [-0.2, -0.9, -0.16, 0.1], [0.24, -0.9, 0.2, 0.1]]],
-    ['river', round(0, -1.0, 0.6, 0.2)],
-    ['', [[-0.6, -1.0, -0.5, -1.7, 0, -1.9, 0.5, -1.7, 0.6, -1.0]]],
-  ],
-  // A lute, for the evenings.
-  lute: [
-    ['card', [-0.6, 0, -0.9, -0.7, -0.5, -1.4, 0, -1.8, 0.3, -1.3, 0.5, -0.6, 0.1, 0.06], [[-0.2, -0.76, -0.1, -0.66]]],
-    ['', [[-0.1, -1.6, 0.4, -3.2, 0.2, -3.6], [-0.4, -0.5, 0.3, -3.0]]],
-    ['ink', round(-0.16, -0.8, 0.2), []],
-  ],
-};
-function gear(ctx, name, color, pal, eye, options) {
-  parts(ctx, GEAR[name], color, pal, eye, { size: 3, ...options });
-}
-
-function light(ctx, x, y, r, pal, much) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, `rgba(${pal.glow}, ${0.62 * much})`);
-  g.addColorStop(0.45, `rgba(${pal.glow}, ${0.24 * much})`);
-  g.addColorStop(1, `rgba(${pal.glow}, 0)`);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, TAU);
-  ctx.fill();
-}
-
-// The same light up close. It does not grow as fast as what it shines on, and is
-// put down as a picture, which takes far less time.
-const lights = new Map();
-function shine(ctx, x, y, r, pal, much, eye) {
-  let canvas = lights.get(pal.glow);
-  if (!canvas) {
-    canvas = new OffscreenCanvas(256, 256);
-    light(canvas.getContext('2d'), 128, 128, 128, pal, 1);
-    lights.set(pal.glow, canvas);
-  }
-  const one = eye.k * eye.one;
-  const size = r * one;
-  const far = (size < 100 ? size : Math.min(260, 100 * (size / 100) ** 0.6)) / one;
-  ctx.globalAlpha = clamp(much);
-  ctx.drawImage(canvas, x - far, y - far, 2 * far, 2 * far);
-  ctx.globalAlpha = 1;
-}
-
-export function glow(ctx, x, y, r, pal, much) {
-  const eye = sight(1, 1, 0, unit(ctx));
-  if (r * eye.one < 60) light(ctx, x, y, r, pal, much);
-  else shine(ctx, x, y, r, pal, much, eye);
-}
-
-const HOT = ['#c8391b', '#ee8420', '#ffd76a'];
-
-// A flame that is `r` wide, or as much of it as `k` tells. Up close it has tongues,
-// and each licks up and falls back in its own time.
-const TONGUES = [[-0.7, 0.42], [-0.36, 0.72], [0.02, 1], [0.38, 0.66], [0.68, 0.36]];
-function flame(ctx, x, y, r, k, clock, much) {
-  const sway = Math.sin(clock * 9 + k * 5) * r * 0.2;
-  const tall = r * k * (1.9 + 0.35 * Math.sin(clock * 13 + k * 9));
-  ctx.beginPath();
-  ctx.moveTo(x - r * 0.62 * k, y);
-  if (!much) {
-    ctx.quadraticCurveTo(x - r * 0.7 * k, y - tall * 0.5, x + sway, y - tall);
-    ctx.quadraticCurveTo(x + r * 0.72 * k, y - tall * 0.42, x + r * 0.62 * k, y);
-  } else {
-    const wide = r * k * 0.86;
-    const tip = ([u, high], i) => {
-      const lick = high * (1 + 0.2 * Math.sin(clock * (6 + i * 1.3) + i * 2.4 + k * 6));
-      return [x + u * wide * 0.8 + sway * (0.3 + high) + Math.sin(clock * 4.3 + i * 1.9) * r * 0.09 * k, y - tall * lick, lick];
-    };
-    const dip = (i) => {
-      const [[u, p], [v, q]] = [TONGUES[i], TONGUES[i + 1]];
-      return [x + ((u + v) / 2) * wide + sway * 0.25, y - tall * Math.min(p, q) * (0.42 + 0.12 * Math.sin(clock * 5 + i * 3 + k))];
-    };
-    let from = [x - wide * 0.86, y - r * 0.1 * k];
-    ctx.quadraticCurveTo(x - wide, y, ...from);
-    TONGUES.forEach((t, i) => {
-      const [tx, ty] = tip(t, i);
-      const to = i < TONGUES.length - 1 ? dip(i) : [x + wide * 0.86, y - r * 0.1 * k];
-      // Out at the foot, in again above, and over to a point.
-      ctx.bezierCurveTo(from[0] - wide * 0.16, mix(from[1], ty, 0.42), tx + wide * 0.1, mix(from[1], ty, 0.62), tx, ty);
-      ctx.bezierCurveTo(tx + wide * 0.02, mix(to[1], ty, 0.5), to[0] + wide * 0.2, mix(to[1], ty, 0.36), ...to);
-      from = to;
-    });
-    ctx.quadraticCurveTo(x + wide * 0.8, y + r * 0.1 * k, x, y + r * 0.12 * k);
-    ctx.quadraticCurveTo(x - wide * 0.7, y + r * 0.1 * k, x - r * 0.62 * k, y);
-  }
-  ctx.closePath();
-}
-
-// Smoke that goes up in strands, wider and wider, and bends over in the wind.
-function smoke(ctx, x, y, r, clock, much, pal, eye) {
-  const high = 5.6 * r;
-  const go = clock * 1.9;
-  // A spot in it: `t` goes up, and `u` across from -1 to 1.
-  const at = (t, u) => [
-    x + 0.42 * high * t * t + u * r * (0.16 + 0.72 * t) + r * t * (0.62 * Math.sin(4.6 * t - go * 0.7) + 0.2 * Math.sin(10.5 * t - go * 1.5 + u * 1.3)),
-    y - r * 0.9 - high * t,
-  ];
-  const tint = ctx.createLinearGradient(0, y - r, 0, y - r - high);
-  const color = between(pal.land, pal.soft, 0.3);
-  for (const [t, a] of [[0, 0], [0.1, 0.7], [0.45, 0.36], [0.8, 0]]) tint.addColorStop(t, color.replace('rgb', 'rgba').replace(')', `, ${a})`));
-  ctx.globalAlpha = much;
-  ctx.fillStyle = tint;
-  ctx.beginPath();
-  for (let i = 0; i <= 12; i++) ctx.lineTo(...at(i / 12, -1.1));
-  for (let i = 12; i >= 0; i--) ctx.lineTo(...at(i / 12, 1.1));
-  ctx.fill();
-  fine(ctx, much, pal, eye, () => {
-    for (let i = 0; i < 13; i++) {
-      // Strands lie closer together on the side in shade.
-      const u = 1 - 2 * (i / 12) ** 1.3;
-      const [from, to] = [0.03 + 0.16 * speck(i, 6), 0.5 + 0.48 * speck(6, i)];
-      for (let j = 0; j <= 14; j++) ctx[j ? 'lineTo' : 'moveTo'](...at(mix(from, to, j / 14), u));
-    }
-    // Some of it leaves at the edges, curls up and is carried along.
-    for (let i = 0; i < 6; i++) {
-      const up = clock * 0.17 + i / 6;
-      const t = up - Math.floor(up);
-      const side = i % 2 ? 1 : -1;
-      const size = r * (0.16 + 0.42 * t) * Math.sin(Math.PI * Math.min(1, t * 1.2)) * (0.7 + 0.6 * speck(Math.floor(up), i));
-      if (t < 0.12 || t > 0.83 || size < 2 * eye.px) continue;
-      const [a, b] = at(t, side);
-      ctx.moveTo(...at(t - 0.1, side * 0.96));
-      ctx.lineTo(...at(t - 0.05, side));
-      for (let j = 0; j <= 13; j++) {
-        const turn = (side > 0 ? Math.PI : 0) + side * j * 0.58;
-        const k = size * (1 - j * 0.062);
-        ctx.lineTo(a + side * size + Math.cos(turn) * k, b + Math.sin(turn) * k);
-      }
-    }
-  });
-}
-
-function fire(ctx, x, y, r, clock, pal, eye) {
-  const much = eye.see(eye.one, CLOSE, 2.4);
-  // Smoke first, drifting off to the right.
-  ctx.fillStyle = pal.soft;
-  if (much < 1) for (let i = 0; i < 4; i++) {
-    const t = (Math.abs(clock) * 0.22 + i / 4) % 1;
-    ctx.globalAlpha = 0.26 * Math.sin(Math.PI * t) * (1 - much);
-    ctx.beginPath();
-    ctx.arc(x + 9 * t * t + Math.sin(clock + i * 2) * 1.6 * t, y - r - 26 * t, r * (0.35 + 0.9 * t), 0, TAU);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  if (much) smoke(ctx, x, y, r, clock, much, pal, eye);
-  [1, 0.68, 0.38].forEach((k, i) => {
-    flame(ctx, x, y, r, k, clock, much);
-    ctx.fillStyle = HOT[i];
-    if (much && i < 2) {
-      ctx.globalAlpha = much;
-      ctx.strokeStyle = i ? HOT[0] : pal.ink;
-      ctx.lineWidth = i ? eye.hair : 1.8 * eye.px;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    ctx.fill();
-  });
-  if (!much) return;
-  // Sparks fly up.
-  ctx.fillStyle = HOT[1];
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const go = clock * 0.55 + i * 0.41;
-    const t = go % 1;
-    const luck = speck(Math.floor(go), i);
-    const [a, b] = [x + (luck - 0.5) * r + Math.sin(clock * 3 + i * 2) * r * 0.25 * t, y - r * (0.9 + 2.4 * t)];
-    const w = r * 0.055 * much * (1 - t);
-    ctx.moveTo(a + w, b);
-    ctx.arc(a, b, w, 0, TAU);
-  }
-  ctx.fill();
 }
 
 // A ring of stones with logs in it. What is in front of the fire is drawn later.
@@ -1519,8 +649,16 @@ function weapon(ctx, name, x, lean, pal, eye) {
   ctx.restore();
 }
 
+// Two dots that look at us.
+function eyes(ctx, x, y, pal) {
+  ctx.fillStyle = pal.ink;
+  ctx.beginPath();
+  for (const s of [-1, 1]) ctx.ellipse(x + 0.42 * s, y, 0.2, 0.3, 0, 0, TAU);
+  ctx.fill();
+}
+
 // From afar a soldier is a bell with a head and a spear.
-function pawn(ctx, x, y, color, pal, sway) {
+function pawn(ctx, x, y, color, pal, sway, look) {
   ctx.lineWidth = 0.55;
   ctx.strokeStyle = pal.ink;
   ctx.beginPath();
@@ -1540,6 +678,7 @@ function pawn(ctx, x, y, color, pal, sway) {
   ctx.arc(x + sway * 0.4, y - 5.6, 1.15, 0, TAU);
   ctx.fill();
   ctx.stroke();
+  if (look === 'us') eyes(ctx, x + sway * 0.4, y - 5.7, pal);
 }
 
 // What a soldier has with him, in his two hands.
@@ -1549,11 +688,11 @@ const armed = (look, lean, mark, color, pal, eye) => ({
   carry: look.shield && ((ctx, hand) => shieldAt(ctx, hand, mark, color, pal, eye)),
 });
 
-function soldier(ctx, x, y, which, color, mark, pal, beat, eye) {
+function soldier(ctx, x, y, which, color, mark, pal, beat, eye, turned) {
   // He shifts his weight from one leg to the other, and stands a while on each.
   const lean = Math.round(clamp(1.7 * Math.sin(beat * 0.9), -1, 1) * 3) / 3;
-  const look = LOOKS[which % LOOKS.length];
-  put(ctx, eye, `soldier ${which % LOOKS.length} ${lean.toFixed(1)} ${color} ${mark} ${pal.ink}`, x, y, [-2.8, -10.9, 5, 1.4], (pen) => {
+  const look = { ...LOOKS[which % LOOKS.length], look: turned };
+  put(ctx, eye, `soldier ${which % LOOKS.length} ${turned} ${lean.toFixed(1)} ${color} ${mark} ${pal.ink}`, x, y, [-2.8, -10.9, 5, 1.4], (pen) => {
     shadow(pen, 0.6, 0.1, 3, pal, eye);
     man(pen, armed(look, lean, mark, color, pal, eye), {
       hip: [0.2 * lean, -2.95 + 0.04 * Math.abs(lean)], tilt: -0.045 * lean, nod: 0.05 * lean,
@@ -1715,7 +854,7 @@ function pitch(ctx, [x, y, r], seed, color, pal, beat, eye, tag) {
 }
 
 // The companies of one house that stand together: tents, soldiers and a banner.
-export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom }) {
+export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom, mood = { lost: 0 } }) {
   const n = a.list.length;
   const s = scale * Math.min(1.7, 1 + 0.14 * Math.log2(n));
   const eye = sight(s, scale, clock, unit(ctx));
@@ -1751,12 +890,15 @@ export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom }) {
   const tents = TENTS.slice(0, a.marching ? 0 : Math.min(4, 1 + Math.floor(Math.log2(n))));
   // Close up, one soldier for every commit, as far as there is room.
   const troops = Array.from({ length: a.marching || zoom <= 1.5 ? 0 : Math.min(9, a.list.reduce((m, c) => m + c.commits, 0)) }, (_, i) => [-15 + i * 4.3 + (i % 2) * 0.8, 9 + (i % 3) * 1.6]);
+  // If they are looked at for too long, all stand still and every other one looks back.
+  const look = (i) => (i % 2 ? undefined : mood.look);
+  const stir = (i) => beat - mood.lost + i;
   asSign(ctx, near, () => {
     ctx.lineWidth = eye.pen / Math.sqrt(s / scale);
     ctx.strokeStyle = pal.ink;
     if (a.marching) marchSign(ctx, color, clock);
     for (const [dx, dy, r] of tents) tentSign(ctx, dx, dy, r, color, pal);
-    troops.forEach(([dx, dy], i) => pawn(ctx, dx, dy, color, pal, Math.sin((beat + i) * 1.7) * 0.25));
+    troops.forEach(([dx, dy], i) => pawn(ctx, dx, dy, color, pal, Math.sin(stir(i) * 1.7) * 0.25, look(i)));
   });
   // The whole camp up close, from the back to the front.
   const all = [];
@@ -1767,7 +909,7 @@ export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom }) {
     if (age < 1) add(4.1, () => basket(ctx, 15.4, 0.4, clock, pal, eye));
   } else if (near) {
     tents.forEach((t, i) => add(t[1], () => pitch(ctx, t, seed + i, color, pal, beat, eye, tag)));
-    troops.forEach(([dx, dy], i) => add(dy, () => soldier(ctx, dx, dy, seed + i * 3, color, mark, pal, beat + i, eye)));
+    troops.forEach(([dx, dy], i) => add(dy, () => soldier(ctx, dx, dy, seed + i * 3, color, mark, pal, stir(i), eye, look(i))));
     around(ctx, add, { seed, tents: tents.length, warm: age < 1, color, mark, pal, beat, eye, tag });
     // A hearth that went out is only there while nothing stands on that spot.
     if (age < 1 || tents.length < 2) for (const front of [false, true]) add(front ? 4.1 : 3.9, () => put(ctx, eye, `hearth ${front} ${age < 1} ${pal.ink}`, 9.5, 4, [-5, -3, 5, 3], (pen) => hearth(pen, front, age >= 1, pal, eye)));
@@ -2082,13 +1224,13 @@ function targe(ctx, [x, y], bars, color, pal, eye) {
   ctx.restore();
 }
 
-function knight(ctx, x, y, which, way, t, color, pal, eye) {
+function knight(ctx, x, y, which, way, t, color, pal, eye, look) {
   const frame = Math.floor(t * 18);
-  put(ctx, eye, `knight ${which} ${frame} ${color} ${pal.ink}`, x, y, [-5.4, -12, 7.6, 1.2], (pen) => {
+  put(ctx, eye, `knight ${which} ${look} ${frame} ${color} ${pal.ink}`, x, y, [-5.4, -12, 7.6, 1.2], (pen) => {
     const [, hip, tilt, hand, point, guard] = blow(frame / 18);
     shadow(pen, 0.2, 0.1, 3.4, pal, eye);
     man(pen, {
-      ...KNIGHTS[which], elbow: [1, -1], hose: 'card', near: false,
+      ...KNIGHTS[which], look, elbow: [1, -1], hose: 'card', near: false,
       hold: (c, h) => sword(c, h, point, pal, eye),
       front: (c) => targe(c, guard, which % 2, color, pal, eye),
     }, { hip: [hip, -2.7], tilt, nod: -tilt * 0.4, feet: [[-1.5 + hip * 0.2, 0.05], [1.5 + Math.max(0, hip) * 0.7, -0.05]], hands: [guard, hand] }, color, pal, eye);
@@ -2251,6 +1393,21 @@ function crow(ctx, x, y, clock, pal, eye) {
 // Where they fight around the sign, and where things lie. The first are there in
 // every battle, the others in larger ones.
 const PAIRS = [[-19, 27], [20.5, 28.5], [-29.5, 12], [30.5, 13.5], [-11.5, 33], [12, 34]];
+// Where they go if that is in the water.
+const INLAND = [[-31, -2], [32, -3], [-28, -17], [29, -18], [-41, 5], [42, 4]];
+// Where a pair is in its fight. If they are watched, one pair forgets what it was doing.
+function bout(i, seed, clock, { lost, look }) {
+  const own = !i;
+  const t = clock - (own ? lost : 0);
+  return { go: t * (0.42 + 0.03 * i) + speck(seed, i + 20), drift: Math.sin(t * 0.5 + i * 2) * 0.8, look: own ? look : undefined };
+}
+// Who fights where, and how much of them there is. Nobody fights in the water.
+function paired(n, room) {
+  return PAIRS.slice(0, Math.max(2, Math.min(6, n))).flatMap((spot, i) => {
+    const up = room(...spot);
+    return [[i, ...spot, up], [i, ...INLAND[i], (1 - up) * room(...INLAND[i])]];
+  }).filter(([, , , up]) => up > 0);
+}
 const LYING = [['shield', -26, 21.5], ['arrows', 26, 20.6], ['sword', -34, 19.5], ['lance', 27, 32], ['helmet', -4.6, 36], ['arrows', -26, 31.5], ['sword', 4.6, 36.4], ['shield', 35.6, 20], ['helmet', 14.6, 23.4], ['arrows', -38, 9]];
 
 // Dust under their feet, which the wind takes along.
@@ -2273,12 +1430,12 @@ function dust(ctx, list, tint, pal, eye) {
 }
 
 // The fight itself. The people in it are as large as those in the camps.
-function melee(ctx, n, seed, colors, clock, pal, eye, scale) {
+function melee(ctx, n, seed, colors, clock, pal, eye, scale, room, mood) {
   const unit = scale / eye.k;
   const people = sight(scale, scale, clock, eye.one);
   const all = [];
   // Where something is on the field, in the units of its people.
-  const show = (x, y, draw) => all.push([y, () => asDrawn(ctx, eye.near, () => draw(x / unit, y / unit), speck(seed, x))]);
+  const show = (x, y, draw) => room(x, y) > 0.5 && all.push([y, () => asDrawn(ctx, eye.near, () => draw(x / unit, y / unit), speck(seed, x))]);
   // Every other house fights from the left.
   const house = (side, i) => colors[(2 * i + (side > 0)) % colors.length];
   const tint = between(pal.land, pal.soft, 0.18);
@@ -2289,13 +1446,12 @@ function melee(ctx, n, seed, colors, clock, pal, eye, scale) {
     if (what === 'sword' && speck(seed, i + 40) < 0.7) show(at, y + 0.1, (u, v) => crow(ctx, u - 0.7, v - 4.6, clock + i, pal, people));
     show(at, y, (u, v) => put(ctx, people, `lost ${what} ${color} ${pal.ink}`, u, v, [-5, -5.6, 6, 3], (pen) => LOST[what](pen, color, pal, people)));
   });
-  PAIRS.slice(0, Math.max(2, Math.min(6, n))).forEach(([x, y], i) => {
+  for (const [i, x, y] of paired(n, room)) {
     // Every pair has its own pace.
-    const go = clock * (0.42 + 0.03 * i) + speck(seed, i + 20);
+    const { go, drift, look } = bout(i, seed, clock, mood);
     const t = go - Math.floor(go);
-    const drift = Math.sin(clock * 0.5 + i * 2) * 0.8;
     show(x, y, (u, v) => {
-      for (const side of [-1, 1]) knight(ctx, u + side * 2.7 + drift, v + side * 0.12, side + 1 + ((seed + i) % 2), -side, side < 0 ? t : (t + 0.5) % 1, house(side, i), pal, people);
+      for (const side of [-1, 1]) knight(ctx, u + side * 2.7 + drift, v + side * 0.12, side + 1 + ((seed + i) % 2), -side, side < 0 ? t : (t + 0.5) % 1, house(side, i), pal, people, look);
     });
     for (const front of [false, true]) show(x, y + (front ? 0.5 : -1), (u, v) => dust(ctx, [0, 1, 2].map((j) => {
       const w = clock * 0.23 + speck(i, j + 3 * front) + j / 3;
@@ -2303,7 +1459,7 @@ function melee(ctx, n, seed, colors, clock, pal, eye, scale) {
       const far = front ? 0.62 : 1;
       return { x: u + drift + (j - 1) * 4.4 * far + 5 * t, y: v + (front ? 0.5 : -0.4) - 1.8 * t * far, r: (0.9 + 2.3 * t) * far, much: 0.62 * eye.near * Math.sin(Math.PI * t) };
     }), tint, pal, people));
-  });
+  }
   if (n > 2) for (const side of [-1, 1]) {
     show(side * 41, 15 + side, (u, v) => captain(ctx, u, v, -side, clock + side * 1.7, house(side, 0), pal, people));
     const go = clock * 0.3 + (side + 1) * 0.28;
@@ -2316,7 +1472,7 @@ function melee(ctx, n, seed, colors, clock, pal, eye, scale) {
   if (n > 2) for (const side of [-1, 1]) {
     const go = clock * 0.3 + (side + 1) * 0.28 - 0.5;
     const t = (go - Math.floor(go)) / 0.55;
-    if (t > 1) continue;
+    if (t > 1 || room(side * 37.4, 27) <= 0.5) continue;
     const [a, b, high] = [side * 35.6, side * (-24 - 10 * speck(Math.floor(go), side)), 190];
     const turn = Math.atan2(-high * (1 - 2 * t) + 8, b - a);
     const [x, y] = [mix(a, b, t) / unit, (22 - high * t * (1 - t) + 8 * t) / unit];
@@ -2325,10 +1481,63 @@ function melee(ctx, n, seed, colors, clock, pal, eye, scale) {
   ctx.restore();
 }
 
+// The same fight from afar, in a few strokes: two of them go for each other, one strikes
+// and the other lifts his shield.
+function brawl(ctx, n, seed, colors, clock, pal, more, room, mood) {
+  for (const [i, x, y, up] of paired(n, room).sort((a, b) => a[2] - b[2])) {
+    const { go, drift, look } = bout(i, seed, clock, mood);
+    for (const side of [-1, 1]) {
+      const [, hip, tilt, hand, point, guard] = blow((go + (side > 0 ? 0.5 : 0)) % 1);
+      ctx.save();
+      ctx.translate(x / more + (side * 2.7 + drift) * up, y / more);
+      ctx.scale(-side * up, up);
+      pawnAt(ctx, hip, tilt, hand, point, guard, colors[(2 * i + (side > 0)) % colors.length], pal, look);
+      ctx.restore();
+    }
+  }
+}
+function pawnAt(ctx, hip, tilt, [hx, hy], point, [gx, gy], color, pal, look) {
+  const lean = hip + tilt * 5;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  for (const foot of [-1.3, 1.3]) {
+    ctx.moveTo(hip + foot * 0.3, -2.2);
+    ctx.lineTo(foot + hip * 0.3, 0);
+  }
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(hip - 1.3, -1.6);
+  ctx.quadraticCurveTo(lean - 1.5, -4.6, lean, -4.9);
+  ctx.quadraticCurveTo(lean + 1.5, -4.6, hip + 1.3, -1.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = pal.card;
+  ctx.beginPath();
+  ctx.arc(lean + tilt, -5.8, 1.1, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  if (look === 'us') eyes(ctx, lean + tilt, -5.9, pal);
+  ctx.fillStyle = pal.card;
+  // His sword, and a shield before him.
+  ctx.beginPath();
+  ctx.moveTo(hx, hy);
+  ctx.lineTo(hx + 4.6 * Math.cos(point), hy + 4.6 * Math.sin(point));
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  ctx.ellipse(gx + 0.3, gy, 0.85, 1.35, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+}
+
 const STEEL = ['#f7ecd2', '#2c1d12', '#d9a441'];
 
 // One of the two swords over the burst, with its point up.
-function blade(ctx, near, eye) {
+function blade(ctx, eye) {
   const [steel, dark, gold] = STEEL;
   ctx.fillStyle = steel;
   ctx.strokeStyle = dark;
@@ -2341,32 +1550,23 @@ function blade(ctx, near, eye) {
   ctx.lineTo(1.8, 6);
   ctx.closePath();
   ctx.fill();
-  if (near) {
-    // One side of the blade lies in shade.
-    ctx.fillStyle = dark;
-    ctx.globalAlpha = 0.16 * near;
-    ctx.fillRect(0, -15.6, 1.8, 21.6);
-    ctx.globalAlpha = 1;
-  }
+  // One side of the blade lies in shade.
+  ctx.fillStyle = dark;
+  ctx.globalAlpha = 0.16;
+  ctx.fillRect(0, -15.6, 1.8, 21.6);
+  ctx.globalAlpha = 1;
   ctx.stroke();
   ctx.beginPath();
   ctx.rect(-5, 6, 10, 2.2);
   ctx.rect(-1.2, 8.2, 2.4, 5.4);
   ctx.fillStyle = gold;
-  if (near < 1) {
-    ctx.fill();
-    ctx.stroke();
-  }
-  if (!near) return;
   // Knobs on the guard, and one at the end that keeps the balance.
   const pal = { ink: dark };
   for (const [x, y, r] of [[-5.2, 7.1, 1.25], [5.2, 7.1, 1.25], [0, 14.4, 1.75]]) round(x, y, r)(ctx);
-  ctx.globalAlpha = near;
   ctx.lineWidth = 1.8 * eye.pen;
   ctx.stroke();
   ctx.fill();
-  ctx.globalAlpha = 1;
-  fine(ctx, near, pal, eye, () => {
+  fine(ctx, 1, pal, eye, () => {
     // The groove, and shade along the edge.
     trace(ctx, [-0.44, 5.8, -0.44, -10.6, 0, -11.6, 0.44, -10.6, 0.44, 5.8]);
     trace(ctx, [0, -11.6, 0, -17.6]);
@@ -2380,7 +1580,7 @@ function blade(ctx, near, eye) {
     for (let i = 0; i < 9; i++) trace(ctx, [-1.2, 9 + i * 0.5, 1.2, 8.7 + i * 0.5]);
     for (const side of [-1, 1]) for (const k of [3.4, 3.9, 4.4]) trace(ctx, [side * k, 6.1, side * k, 8.1]);
   });
-  fine(ctx, near, pal, eye, () => {
+  fine(ctx, 1, pal, eye, () => {
     for (const x of [-4, 4]) trace(ctx, [x, 6.1, x, 8.1]);
     round(0, 14.4, 0.9)(ctx);
     for (const x of [-5.2, 5.2]) for (const k of [0.3, 0.6, 0.9]) bend(ctx, [x + k, 6.4, x + k + 0.14, 7.1, x + k, 7.8]);
@@ -2400,7 +1600,7 @@ export const numbered = (b) => (b.aside ? [31, 5] : [0, 25]);
 // Swords over a burst, with fires around it that never go out. Up close one sees
 // who fights. They wear the colors of their `houses`, if those are known, and
 // when a house fights itself its other side wears plain cloth.
-export function fight(ctx, b, pal, scale, clock, houses = []) {
+export function fight(ctx, b, pal, scale, clock, houses = [], zoom = 1, dry = () => 1, mood = { lost: 0 }) {
   const n = b.sides.size;
   const [field, sign] = [scale * fierce(b), starry(b, scale)];
   const [wide, eye] = [field, sign].map((s) => sight(s, scale, 0, unit(ctx)));
@@ -2429,17 +1629,15 @@ export function fight(ctx, b, pal, scale, clock, houses = []) {
   burst();
   ctx.fillStyle = pal.blood;
   ctx.fill();
-  if (near) {
-    engrave(ctx, rays, near, pal, eye);
-    burst();
-  }
+  engrave(ctx, rays, pal, eye);
+  burst();
   ctx.strokeStyle = pal.ink;
   ctx.lineWidth = eye.pen;
   ctx.stroke();
   for (const side of [-1, 1]) {
     ctx.save();
     ctx.rotate(side * (0.76 + 0.07 * Math.sin(clock * 3.2 + b.mx)));
-    blade(ctx, near, eye);
+    blade(ctx, eye);
     ctx.restore();
   }
   // Sparks where the blades meet.
@@ -2450,9 +1648,8 @@ export function fight(ctx, b, pal, scale, clock, houses = []) {
     const [x, y, r] = [Math.cos(a) * 20 * t, Math.sin(a) * 20 * t - 5 + 9 * t * t, 1.3 * (1 - t) + 0.3];
     ctx.globalAlpha = 1 - t;
     ctx.beginPath();
-    if (near < 1) ctx.arc(x, y, r * (1 - near), 0, TAU);
-    if (near) for (let j = 0; j < 8; j++) {
-      const far = r * near * (j % 2 ? 0.26 : 1.5);
+    for (let j = 0; j < 8; j++) {
+      const far = r * (j % 2 ? 0.26 : 1.5);
       ctx[j ? 'lineTo' : 'moveTo'](x + Math.cos((j / 8) * TAU) * far, y + Math.sin((j / 8) * TAU) * far);
     }
     ctx.fill();
@@ -2460,7 +1657,18 @@ export function fight(ctx, b, pal, scale, clock, houses = []) {
   ctx.globalAlpha = 1;
   ctx.restore();
   const colors = houses.length > 1 ? houses : [houses[0] ?? pal.red, pal.soft];
-  if (near) melee(ctx, n, seed, colors, clock, pal, wide, scale);
+  // From afar there would be no room for them.
+  const seen = clamp((zoom - 1.4) / 0.6);
+  const room = (x, y) => dry(x * field, y * field);
+  if (seen) asSign(ctx, near, () => {
+    ctx.save();
+    // They are a little larger than life, or nobody would notice them.
+    const more = (mix(1.4, 1, Math.min(1, 3 * near)) * seen * scale) / field;
+    ctx.scale(more, more);
+    brawl(ctx, n, seed, colors, clock, pal, more, room, mood);
+    ctx.restore();
+  });
+  if (near) melee(ctx, n, seed, colors, clock, pal, wide, scale, room, mood);
   ctx.scale(sign / field, sign / field);
   ctx.font = '13px Uncial';
   ctx.textAlign = 'center';
@@ -2482,7 +1690,7 @@ export function fight(ctx, b, pal, scale, clock, houses = []) {
 }
 
 // Every ray of the burst has a side in the light and a side in shade.
-function engrave(ctx, rays, near, pal, eye) {
+function engrave(ctx, rays, pal, eye) {
   const n = rays.length;
   const sides = [];
   for (let i = 0; i < n; i += 2) for (const next of [rays[(i + 1) % n], rays[(i + n - 1) % n]]) {
@@ -2492,7 +1700,7 @@ function engrave(ctx, rays, near, pal, eye) {
   }
   for (const [tint, much, some] of [[pal.ink, 0.24, (d) => d > 0.15], [pal.card, 0.14, (d) => d < -0.5]]) {
     ctx.fillStyle = tint;
-    ctx.globalAlpha = much * near;
+    ctx.globalAlpha = much;
     ctx.beginPath();
     for (const { tip, low, dark } of sides) if (some(dark)) {
       ctx.moveTo(0, 0);
@@ -2502,7 +1710,7 @@ function engrave(ctx, rays, near, pal, eye) {
     }
     ctx.fill();
   }
-  fine(ctx, near, pal, eye, () => {
+  fine(ctx, 1, pal, eye, () => {
     for (const { tip: [x, y], low: [a, b], dark } of sides) {
       // Hatching from the edge towards the ridge of the ray.
       const many = dark > 0.15 ? 15 : dark > -0.5 ? 7 : 0;
@@ -2522,7 +1730,7 @@ function engrave(ctx, rays, near, pal, eye) {
   // A bright line runs around within the edge.
   ctx.strokeStyle = pal.card;
   ctx.lineWidth = eye.hair;
-  ctx.globalAlpha = 0.9 * near;
+  ctx.globalAlpha = 0.9;
   ctx.beginPath();
   rays.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](x * (i % 2 ? 0.94 : 0.9), y * (i % 2 ? 0.94 : 0.9)));
   ctx.closePath();
@@ -2669,782 +1877,6 @@ function spears(ctx, colors, pal, eye) {
   }, 1.3);
 }
 
-// A curved shape that gets thinner: a horn, a claw or a bone. It goes around the
-// same way as a circle, so that both can be parts of one shape.
-function tusk(ctx, [ax, ay], [cx, cy], [bx, by], wide, end = 0) {
-  const off = (x, y, w) => {
-    const k = w / (Math.sqrt(x * x + y * y) || 1);
-    return [-y * k, x * k];
-  };
-  const [p, q] = off(cx - ax, cy - ay, wide);
-  const [u, v] = off(bx - ax, by - ay, mix(wide, end, 0.45));
-  const [r, t] = off(bx - cx, by - cy, end);
-  ctx.moveTo(ax - p, ay - q);
-  ctx.quadraticCurveTo(cx - u, cy - v, bx - r, by - t);
-  ctx.lineTo(bx + r, by + t);
-  ctx.quadraticCurveTo(cx + u, cy + v, ax + p, ay + q);
-  // Its foot is round.
-  ctx.quadraticCurveTo(ax - q, ay + p, ax - p, ay - q);
-  ctx.closePath();
-}
-
-// The outline of a wing. `w` tells how far out something is, as it folds.
-function wing(ctx, side, w) {
-  ctx.moveTo(8, side * 1.6);
-  ctx.quadraticCurveTo(11, w(12), 5, w(19));
-  ctx.lineTo(-3, w(31)); // the tip
-  ctx.quadraticCurveTo(-4, w(23), -8, w(23.5));
-  ctx.quadraticCurveTo(-7, w(16), -11.5, w(15));
-  ctx.quadraticCurveTo(-8, w(9), -10, w(6));
-  ctx.quadraticCurveTo(-6, w(4), -5, side * 1.5);
-  ctx.closePath();
-}
-const TIPS = [[-3, 31], [-8, 23.5], [-11.5, 15]];
-
-// How far the edge of the skin is drawn in between two tips.
-const HOLLOW = [[-4, 23], [-7, 16], [-8, 9]];
-
-// The skin of a wing up close: folds, veins, and the bones that hold it.
-function skin(ctx, side, w, beat, dark, near, color, pal, eye) {
-  const ends = [...TIPS, [-10, 6]];
-  // The bones start at the shoulder. This one ends at [bx, by].
-  const bone = (bx, by, t) => {
-    const s = 1 - t;
-    return [6 * s * s + 12 * t * s + bx * t * t, 2 * s * s + 1.2 * by * t * s + by * t * t];
-  };
-  // A spot on the skin between two bones: `t` goes out along them, `u` across.
-  const at = (i, t, u) => {
-    const [[ax, ay], [bx, by], [cx, cy]] = [ends[i], ends[i + 1], HOLLOW[i]];
-    const [x, y] = bone(mix(ax, bx, u), mix(ay, by, u), t);
-    const pull = u * (1 - u) * t ** 3;
-    return [x + (2 * cx - ax - bx) * pull, w(y + (2 * cy - ay - by) * pull)];
-  };
-  // It is dark behind every bone, and more so when the wing folds.
-  const tone = (from, to) => {
-    ctx.beginPath();
-    for (let i = 0; i < 3; i++) {
-      for (let j = 0; j <= 8; j++) ctx[j ? 'lineTo' : 'moveTo'](...at(i, 0.1 + j * 0.112, from));
-      for (let j = 8; j >= 0; j--) ctx.lineTo(...at(i, 0.1 + j * 0.112, from + (to - from) * Math.sin(Math.PI * (0.12 + j * 0.1))));
-      ctx.closePath();
-    }
-    ctx.fill();
-  };
-  const fold = 0.42 - 0.16 * beat;
-  ctx.fillStyle = pal.ink;
-  ctx.globalAlpha = (0.12 + 0.14 * dark) * near;
-  tone(0, fold);
-  tone(0, fold * 0.5);
-  ctx.fillStyle = pal.card;
-  ctx.globalAlpha = (0.15 - 0.1 * dark) * near;
-  tone(1, 0.55);
-  // The skin before the arm.
-  const edge = (t) => [8 * (1 - t) ** 2 + 22 * t * (1 - t) + 5 * t * t, w(1.6 * (1 - t) ** 2 + 24 * t * (1 - t) + 19 * t * t)];
-  fine(ctx, near, pal, eye, () => {
-    for (let i = 0; i < 3; i++) {
-      // Creases hang between the bones like garlands.
-      for (const [t, u] of [[0.5, 0.5], [0.66, 0.62], [0.8, 1], [0.91, 1]]) for (let j = 0; j <= 6; j++) ctx[j ? 'lineTo' : 'moveTo'](...at(i, t, (j / 6) * u));
-      // Veins run back from the bone, and part.
-      for (let j = 0; j < 8; j++) {
-        const t = 0.34 + j * 0.08;
-        const reach = Math.min(0.99, t + 0.13 + 0.06 * speck(i, j));
-        const u = 0.34 + 0.2 * speck(j, i + 9);
-        ctx.moveTo(...at(i, t, 0));
-        ctx.quadraticCurveTo(...at(i, t + 0.05, u * 0.7), ...at(i, reach, u));
-        ctx.moveTo(...at(i, t + 0.06, u * 0.55));
-        ctx.lineTo(...at(i, t + 0.07, u + 0.18));
-      }
-      // Hatching in the shade behind the bone.
-      for (let j = 0; j < 22; j++) {
-        const t = 0.3 + j * 0.031;
-        ctx.moveTo(...at(i, t, 0));
-        ctx.lineTo(...at(i, t + 0.02, fold * (0.3 + 0.3 * speck(j, i))));
-      }
-    }
-    for (let j = 0; j < 20; j++) {
-      const t = 0.14 + j * 0.04;
-      const [a, b] = bone(...ends[0], t * 0.62);
-      ctx.moveTo(...edge(t));
-      ctx.lineTo(...blend(edge(t), [a, w(b)], 0.45 + 0.4 * speck(j, 3)));
-    }
-  });
-  // The bones, which all start at the shoulder.
-  const go = ([x, y]) => [x, w(y)];
-  joined(ctx, path((p) => {
-    for (const tip of TIPS) tusk(p, [6, side * 2], [6, w(tip[1] * 0.6)], go(tip), 0.95 * near, 0.2);
-    tusk(p, [5.6, w(18.2)], [3.2, w(22.8)], [-3, w(31)], 0.62 * near, 0.16);
-    tusk(p, [7.4, side * 1.2], [9.8, w(11.6)], [5, w(19)], 1.3 * near, 0.55);
-    round(4.9, w(19), 0.85 * near, 0.95 * near)(p);
-  }), color, pal, eye, 0.42);
-}
-
-// Claws: two at the bend of the wing and one at every tip.
-function claws(ctx, w, near) {
-  for (const [a, c, b, wide] of [[[5.1, 18.4], [7.4, 19.4], [8.2, 21.8], 0.5], [[4.4, 19.4], [6, 21.4], [5.8, 23.6], 0.5], ...TIPS.map(([x, y]) => [[x + 0.1, y - 0.2], [x - 0.6, y + 0.5], [x - 1.6, y + 0.9], 0.36])]) {
-    const [p, q, r] = [a, blend(a, c, near), blend(a, b, near)].map(([x, y]) => [x, w(y)]);
-    tusk(ctx, p, q, r, wide * near);
-  }
-}
-
-// Seen from above, with its head to the right before it is turned.
-export function wyrm(ctx, x, y, turn, s, beat, clock, color, pal) {
-  const eye = sight(s, s / 1.26, 0, unit(ctx));
-  const { near } = eye;
-  if (near && !inSight(ctx, [x - 48 * s, y - 48 * s, x + 48 * s, y + 48 * s])) return;
-  const open = 0.74 + 0.26 * beat;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(turn);
-  ctx.scale(s, s);
-  ctx.fillStyle = color;
-  ctx.strokeStyle = pal?.ink ?? color;
-  ctx.lineWidth = 0.7 * eye.pen;
-  // The body, from the snout to the tip of the tail, which trails behind.
-  const spine = (t) => [21 - 58 * t, Math.sin(clock * 2.6 - t * 5.5) * 5.5 * t * t + Math.sin(clock * 1.3) * 1.2 * (1 - t) ** 2];
-  const fat = (t) => {
-    const w = 0.5 + 4.1 * Math.exp(-(((t - 0.36) / 0.2) ** 2)) + 1.5 * Math.exp(-(((t - 0.06) / 0.06) ** 2)) + 1.1 * (1 - t);
-    return near && t < 0.3 ? mix(w, head(t), near) : w;
-  };
-  const steps = near ? BODY : Array.from({ length: 19 }, (_, i) => i / 18);
-  const body = (p) => {
-    for (const side of [-1, 1]) for (const t of side < 0 ? steps : steps.toReversed()) {
-      const [a, b] = spine(t);
-      p[side < 0 && !t ? 'moveTo' : 'lineTo'](a, b + side * fat(t));
-    }
-    p.closePath();
-  };
-  const [tx, ty] = spine(1);
-  const spade = (p) => {
-    p.moveTo(tx + 2, ty);
-    p.lineTo(tx - 2, ty - 3);
-    p.lineTo(tx - 7, ty);
-    p.lineTo(tx - 2, ty + 3);
-    p.closePath();
-  };
-  const wings = [-1, 1].map((side) => [side, (v) => side * v * open]);
-  if (!pal) {
-    // Only its shadow, which up close is one shape.
-    const much = ctx.globalAlpha;
-    const each = [...wings.map(([side, w]) => (p) => wing(p, side, w)), body, spade];
-    if (near < 1) for (const draw of each) {
-      ctx.globalAlpha = much * (1 - near);
-      ctx.fill(path(draw));
-    }
-    ctx.globalAlpha = much * near;
-    if (near) ctx.fill(path((p) => each.forEach((draw) => draw(p))), 'nonzero');
-    ctx.restore();
-    return;
-  }
-  // How much either side is turned from the light in the upper left.
-  const dusk = Math.cos(turn) - Math.sin(turn);
-  const dark = (side) => clamp(0.35 + 0.65 * side * dusk);
-  if (near) legs(ctx, spine, clock, near, color, pal, eye);
-  for (const [side, w] of wings) {
-    const p = path(wing, side, w);
-    ctx.fillStyle = color;
-    ctx.fill(p);
-    if (near) skin(ctx, side, w, beat, dark(side), near, color, pal, eye);
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.7 * eye.pen;
-    ctx.stroke(p);
-    if (near === 1) continue;
-    // The bones of the wing.
-    ctx.beginPath();
-    for (const [bx, by] of TIPS) {
-      ctx.moveTo(6, side * 2);
-      ctx.quadraticCurveTo(6, w(by * 0.6), bx, w(by));
-    }
-    ctx.globalAlpha = 0.6 * (1 - near);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  const trunk = path(body);
-  ctx.fillStyle = color;
-  ctx.fill(trunk);
-  if (near) scales(ctx, spine, fat, dark, near, pal, eye);
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 0.7 * eye.pen;
-  ctx.stroke(trunk);
-  if (near < 1) {
-    ctx.globalAlpha = 1 - near;
-    ctx.beginPath();
-    for (let i = 3; i < 17; i++) {
-      const [a, b] = spine(i / 18);
-      ctx.moveTo(a + 1.2, b);
-      ctx.lineTo(a - 1.4, b);
-    }
-    // Horns.
-    const [hx, hy] = spine(1 / 18);
-    for (const side of [-1, 1]) {
-      ctx.moveTo(hx - 1, hy + side * 2);
-      ctx.lineTo(hx - 6, hy + side * 4.6);
-    }
-    ctx.lineWidth = eye.pen;
-    ctx.stroke();
-    ctx.fillStyle = HOT[2];
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(hx + 0.4, hy + side * 1.4, 0.65, 0, TAU);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-  // The spade at the end of the tail.
-  const tail = path(spade);
-  ctx.fillStyle = color;
-  ctx.fill(tail);
-  ctx.lineWidth = mix(1, 0.7, near) * eye.pen;
-  ctx.stroke(tail);
-  if (near) {
-    fine(ctx, near, pal, eye, () => {
-      trace(ctx, [tx + 2, ty, tx - 6.4, ty]);
-      for (const side of [-1, 1]) for (let i = 0; i < 5; i++) trace(ctx, [tx + 0.8 - i * 1.1, ty, tx - 1 - i * 1.05, ty + side * (1.9 - Math.max(0, i - 1) * 0.42)]);
-    });
-    spikes(ctx, spine, near, color, pal, eye);
-    // Everything of horn is drawn at once.
-    const [hx, hy] = spine(1 / 18);
-    ctx.globalAlpha = near;
-    joined(ctx, path((p) => {
-      for (const [, w] of wings) claws(p, w, near);
-      toes(p, spine, clock, near);
-      horns(p, hx, hy);
-    }), pal.card, pal, eye, 0.36);
-    skull(ctx, hx, hy, clock, near, color, pal, eye);
-  }
-  ctx.restore();
-}
-
-// Where the body is measured up close, more often at the head.
-const BODY = [0, 0.004, 0.012, 0.024, 0.04, 0.054, 0.066, 0.08, 0.096, 0.112, ...Array.from({ length: 34 }, (_, i) => 0.13 + (i * 0.87) / 33)];
-
-// How wide it is there: a snout, a brow and a neck.
-const HEAD_WIDE = [[0, 0.5], [0.004, 1.1], [0.012, 1.5], [0.024, 1.7], [0.04, 1.55], [0.054, 1.75], [0.066, 2.4], [0.08, 2.95], [0.096, 3.1], [0.112, 2.75], [0.13, 2.45], [0.17, 2.4], [0.24, 3.7], [0.3, 4.93]];
-function head(t) {
-  const i = HEAD_WIDE.findIndex(([at]) => at > t);
-  const [[a, v], [b, w]] = [HEAD_WIDE[i - 1], HEAD_WIDE[i]];
-  return mix(v, w, (t - a) / (b - a));
-}
-
-// Its hind legs trail behind the wings as it flies.
-function hind(spine, clock, near, side) {
-  const [x, y] = spine(0.46);
-  const kick = Math.sin(clock * 2 + side) * 0.3;
-  return (a, b) => [mix(x, a, near), y + side * (b * near + kick)];
-}
-function legs(ctx, spine, clock, near, color, pal, eye) {
-  const [x, y] = spine(0.46);
-  const both = [-1, 1].map((side) => [side, hind(spine, clock, near, side)]);
-  joined(ctx, path((p) => {
-    for (const [side, go] of both) {
-      const [fx, fy] = go(-14.4, 5);
-      tusk(p, [x, y + side], go(-10.2, 5.4), [fx - 0.4, fy], 1.7, 0.8);
-      round(fx, fy, 0.95 * near, 1.05 * near)(p);
-    }
-  }), color, pal, eye, 0.42);
-  fine(ctx, near, pal, eye, () => {
-    for (const [, go] of both) {
-      const [fx, fy] = go(-14.4, 5);
-      for (let i = 1; i < 6; i++) trace(ctx, [fx + i * 0.7 + 0.2, fy - 0.6, fx + i * 0.7 - 0.2, fy, fx + i * 0.7 + 0.2, fy + 0.6]);
-    }
-  });
-}
-function toes(ctx, spine, clock, near) {
-  for (const side of [-1, 1]) {
-    const [fx, fy] = hind(spine, clock, near, side)(-15.1, 5);
-    for (const k of [-0.78, 0, 0.78]) tusk(ctx, [fx + 0.3 * Math.abs(k), fy + k], [fx - 1, fy + k * 1.6], [fx - 2, fy + k * 1.9], 0.3 * near);
-  }
-}
-
-// Scales lie over each other like tiles, and are only drawn where it is dark.
-function scales(ctx, spine, fat, dark, near, pal, eye) {
-  for (const side of [-1, 1]) {
-    // One flank lies in shade, and light falls on the other.
-    const much = dark(side) - 0.4;
-    ctx.fillStyle = much > 0 ? pal.ink : pal.card;
-    ctx.globalAlpha = Math.abs(much) * 0.4 * near;
-    ctx.beginPath();
-    for (const k of [0.5, 1]) for (let i = 0; i <= 24; i++) {
-      const t = k < 1 ? i / 24 : 1 - i / 24;
-      const [x, y] = spine(t);
-      ctx.lineTo(x, y + side * fat(t) * k);
-    }
-    ctx.fill();
-  }
-  fine(ctx, near, pal, eye, () => {
-    for (let i = 0; i < 50; i++) {
-      const t = 0.115 + i * 0.0168;
-      const [x, y] = spine(t);
-      const wide = Math.min(fat(t), fat(t + 0.02));
-      const many = Math.max(1, Math.round(wide / 1.05));
-      const w = wide / many;
-      for (const side of [-1, 1]) for (let j = 0; j < many; j++) {
-        const v = (j + (i % 2) / 2) * w;
-        if (v + w > wide || (v / wide < 0.9 - 0.95 * dark(side) && speck(i, j * side) > 0.16)) continue;
-        ctx.moveTo(x + 0.3, y + side * v);
-        ctx.quadraticCurveTo(x - 1.1, y + side * (v + w * 0.5), x + 0.3, y + side * (v + w));
-      }
-    }
-  });
-}
-
-// Plates along the back, larger over the shoulders.
-function spikes(ctx, spine, near, color, pal, eye) {
-  const all = Array.from({ length: 25 }, (_, i) => {
-    const t = 0.15 + i * 0.032;
-    const [x, y] = spine(t);
-    return [x, y, mix(y, spine(t + 0.03)[1], 0.9), (0.55 + 0.75 * Math.exp(-(((t - 0.32) / 0.2) ** 2))) * mix(0.4, 1, near)];
-  });
-  ctx.globalAlpha = near;
-  joined(ctx, path((p) => {
-    for (const [x, y, b, k] of all) {
-      p.moveTo(x + 0.7 * k, y);
-      p.quadraticCurveTo(x - 0.2 * k, y - 0.95 * k, x - 1.9 * k, b);
-      p.quadraticCurveTo(x - 0.2 * k, y + 0.95 * k, x + 0.7 * k, y);
-    }
-  }), between(color, pal.card, 0.45), pal, eye, 0.36);
-  ctx.globalAlpha = 1;
-  // Each lies over the next.
-  fine(ctx, near, pal, eye, () => {
-    for (const [x, y, b, k] of all) {
-      ctx.moveTo(x + 0.4, y);
-      ctx.lineTo(x - 1.9 * k, b);
-      ctx.moveTo(x - 0.5 * k, y - 0.6 * k);
-      ctx.quadraticCurveTo(x - 1.1 * k, y - 0.4 * k, x - 1.9 * k, b);
-      ctx.quadraticCurveTo(x - 1.1 * k, y + 0.4 * k, x - 0.5 * k, y + 0.6 * k);
-    }
-  });
-}
-
-// Spikes behind the jaw, and the great horns.
-const HORNS = [[[-2.3, 3], [-3.2, 4.6], [-4.7, 5.7], 0.5], [[-3.6, 2.9], [-4.9, 3.9], [-6.6, 4.4], 0.42], [[-1.2, 1.7], [-4.6, 1.5], [-8.2, 3.5], 0.9]];
-function horns(ctx, x, y) {
-  for (const side of [-1, 1]) for (const [a, c, b, w] of HORNS) tusk(ctx, ...[a, c, b].map(([u, v]) => [x + u, y + side * v]), w);
-}
-
-// The head up close: brows, nostrils, and eyes that blink now and then.
-function skull(ctx, x, y, clock, near, color, pal, eye) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.globalAlpha = near;
-  const sides = (draw) => path((p) => {
-    for (const side of [-1, 1]) draw(p, side);
-  });
-  const shut = (clock * 0.23) % 1 > 0.97;
-  joined(ctx, sides((p, side) => soft(p, [-1.8, side * 1.2, -0.6, side * 2.5, 1.2, side * 2.3, 2.1, side * 1.1, 0.8, side * 0.7])), color, pal, eye, 0.4);
-  if (!shut) {
-    joined(ctx, sides((p, side) => soft(p, [-0.3, side * 1.7, -0.3, side * 1.7, 0.5, side * 1.08, 1.4, side * 1.36, 1.4, side * 1.36, 0.6, side * 1.95])), HOT[2], pal, eye, 0.3);
-    ctx.fillStyle = pal.ink;
-    ctx.fill(sides((p, side) => round(0.56, side * 1.5, 0.16, 0.36)(p)));
-  }
-  ctx.fillStyle = pal.ink;
-  ctx.fill(sides((p, side) => round(2.82, side * 0.92, 0.26, 0.17)(p)));
-  fine(ctx, near, pal, eye, () => {
-    for (const side of [-1, 1]) {
-      // Rings on the horns, the brow, and the lines of the snout.
-      for (let i = 0; i < 7; i++) {
-        const t = 0.1 + i * 0.1;
-        const [a, b] = [-1.2 * (1 - t) ** 2 - 9.2 * t * (1 - t) - 8.2 * t * t, 1.7 * (1 - t) ** 2 + 3 * t * (1 - t) + 3.5 * t * t];
-        const w = 0.9 * (1 - t);
-        bend(ctx, [a + 0.3, side * (b - w), a - 0.24, side * b, a - 0.1, side * (b + w)]);
-      }
-      bend(ctx, [-0.8, side * 2.2, 0.6, side * 2.14, 1.8, side * 1.3]);
-      if (shut) bend(ctx, [-0.3, side * 1.6, 0.5, side * 1.9, 1.4, side * 1.36]);
-      bend(ctx, [1.9, side * 0.8, 2.6, side * 0.5, 3.0, side * 0.7]);
-      bend(ctx, [2.6, side * 1.42, 2.95, side * 1.1, 2.75, side * 0.8]);
-      for (let i = 0; i < 4; i++) bend(ctx, [1.6 + i * 0.32, side * (1.56 - i * 0.14), 1.85 + i * 0.3, side * (1.4 - i * 0.1), 1.7 + i * 0.32, side * (1.2 - i * 0.06)]);
-    }
-  });
-  ctx.restore();
-}
-
-// What the dragon breathes, from its mouth to where it looks: `s` is its size, and
-// `t` goes from 0 to 1 while it lasts.
-export function breathe(ctx, [x, y], [tx, ty], s, t, clock, pal) {
-  const eye = sight(s, s / 1.26, 0, unit(ctx));
-  const { near } = eye;
-  const [dx, dy] = [tx - x, ty - y];
-  const [reach, strong] = [Math.min(1, t * 3), Math.sin(Math.PI * t)];
-  if (near < 1) for (let i = 0; i < 22; i++) {
-    const u = ((i / 22 + t * 2.2) % 1) * reach;
-    const wide = 15 * s * u;
-    ctx.globalAlpha = (1 - u) * 0.75 * strong * clamp(2 - 2 * near);
-    ctx.fillStyle = HOT[2 - (i % 3)];
-    ctx.beginPath();
-    ctx.arc(x + dx * u + Math.sin(i * 7.7) * wide * 0.6, y + dy * u + Math.cos(i * 5.1) * wide * 0.6, 1.5 * s + wide * 0.4, 0, TAU);
-    ctx.fill();
-  }
-  const much = clamp(2 * near) * Math.min(1, 2.2 * strong);
-  if (much) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(Math.atan2(dy, dx));
-    ctx.scale(s, s);
-    const long = (Math.hypot(dx, dy) / s) * reach;
-    for (const [i, k] of [1, 0.7, 0.42].entries()) {
-      ctx.globalAlpha = much * [0.72, 0.85, 1][i];
-      blast(ctx, long * (0.62 + 0.38 * k), 2 + 0.24 * long, k, clock);
-      ctx.fillStyle = HOT[i];
-      ctx.fill();
-      if (i < 2) {
-        ctx.strokeStyle = i ? HOT[0] : pal.ink;
-        ctx.lineWidth = i ? eye.hair * 2 : 0.5 * eye.pen;
-        ctx.stroke();
-      }
-    }
-    // Lines in it, as it rushes on, and sparks ahead of it.
-    fine(ctx, much * 0.6, { ink: HOT[0] }, eye, () => {
-      for (let i = 0; i < 16; i++) {
-        const go = (clock * 1.7 + speck(i, 3)) % 1;
-        const v = (speck(i, 7) - 0.5) * 1.3;
-        const on = (u) => [u * long, v * (2 + 0.24 * long) * u ** 1.25 + Math.sin(u * 9 - clock * 12 + i) * 0.3];
-        bend(ctx, [0, 0.08, 0.16].flatMap((d) => on(0.12 + 0.62 * go + d)));
-      }
-    }, 2);
-    ctx.globalAlpha = much;
-    ctx.fillStyle = HOT[1];
-    ctx.beginPath();
-    for (let i = 0; i < 12; i++) {
-      const go = (clock * 1.1 + i * 0.37) % 1;
-      const luck = speck(Math.floor(clock * 1.1 + i * 0.37), i);
-      const [a, b] = [long * (0.8 + 0.5 * go), (luck - 0.5) * (4 + 0.5 * long) * (0.7 + 0.6 * go)];
-      round(a, b, 0.5 * (1 - go))(ctx);
-    }
-    ctx.fill();
-    ctx.restore();
-  }
-  ctx.globalAlpha = 1;
-}
-
-// Fire out of a narrow mouth, along both sides and around the tongues in front.
-function blast(ctx, long, wide, k, clock) {
-  const edge = (u, side) => [u * long, side * wide * k * (0.05 + 0.95 * u ** 1.25) * (1 + 0.14 * Math.sin(u * 12 - clock * 15 + side * 1.7 + k * 4))];
-  const sides = (side) => [0, 0.16, 0.32, 0.48, 0.64, 0.78].map((u) => edge(u, side));
-  const back = sides(1).reverse();
-  ctx.beginPath();
-  bend(ctx, sides(-1).flat());
-  let from = edge(0.78, -1);
-  TONGUES.forEach(([v, high], i) => {
-    const lick = 0.1 + 0.3 * high * (1 + 0.3 * Math.sin(clock * (7 + i * 1.3) + i * 2.4 + k * 6));
-    const tip = [long * (0.78 + lick), v * 1.35 * wide * k + Math.sin(clock * 5 + i * 1.9) * wide * 0.06];
-    const to = i < TONGUES.length - 1 ? [long * (0.79 + 0.03 * Math.sin(clock * 6 + i * 3 + k)), ((v + TONGUES[i + 1][0]) / 2) * 1.25 * wide * k] : back[0];
-    ctx.bezierCurveTo(mix(from[0], tip[0], 0.42), from[1] - wide * k * 0.13, mix(from[0], tip[0], 0.66), tip[1] - wide * k * 0.08, ...tip);
-    ctx.bezierCurveTo(mix(to[0], tip[0], 0.5), tip[1] + wide * k * 0.02, mix(to[0], tip[0], 0.3), to[1] + wide * k * 0.13, ...to);
-    from = to;
-  });
-  bend(ctx, back.flat(), true);
-  ctx.closePath();
-}
-
-// A wheel whose spokes turn.
-function wheel(ctx, x, y, r, turn, near, pal, eye) {
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 0.42;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, TAU);
-  ctx.stroke();
-  ctx.strokeStyle = pal.soft;
-  ctx.lineWidth = Math.max(0.05, 0.42 - 1.5 * eye.px);
-  ctx.stroke();
-  fine(ctx, near, pal, eye, () => {
-    for (let i = 0; i < 8; i++) {
-      const a = turn + (i / 8) * TAU;
-      ctx.moveTo(x + Math.cos(a) * 0.2, y + Math.sin(a) * 0.2);
-      ctx.lineTo(x + Math.cos(a) * (r - 0.2), y + Math.sin(a) * (r - 0.2));
-    }
-  }, 2);
-  form(ctx, path(round(x, y, 0.34)), pal.card, pal, eye, 0.4);
-}
-
-// A covered wagon with its load, a driver and a horse.
-function wagon(ctx, t, pal, eye) {
-  const near = eye.see(7, 14, 22);
-  shadow(ctx, -4, 1.2, 9, pal, eye);
-  shadow(ctx, 6.6, 1.3, 5, pal, eye);
-  for (const x of [-4, 0.7]) wheel(ctx, x, -0.2, 1.4, t * TAU * 0.375 + x, near, pal, eye);
-  parts(ctx, [
-    // A pole runs from the wagon to the horse.
-    ['', [[1.6, -1.2, 4, -1.5, 8, -1.7]]],
-    // The bed, with a bucket under it and a barrel at the back.
-    ['pale', [-7.6, -2.6, -7.6, -2.6, -6.4, -2.6, -6.4, -2.6, -6.4, -0.9, -6.4, -0.9, -7.5, -1.0, -7.5, -1.0], [[-7.4, -2.2, -6.4, -2.14], [-7.4, -1.4, -6.4, -1.36], [-7.0, -2.6, -7.0, -1.0]]],
-    ['soft', [-2.4, 0.2, -2.4, 0.2, -1.4, 0.2, -1.4, 0.2, -1.5, 1, -1.5, 1, -2.3, 1, -2.3, 1]],
-    ['pale', [-6.4, -1.9, -6.4, -1.9, 2.2, -1.9, 2.2, -1.9, 2.6, -0.6, 2.6, -0.6, -6.1, -0.6, -6.1, -0.6], [[-6.2, -1.3, 2.4, -1.3], [-4.6, -1.9, -4.5, -0.6], [-2.6, -1.9, -2.5, -0.6], [-0.6, -1.9, -0.5, -0.6], [1.2, -1.9, 1.4, -0.6], [-3.6, -1.6, -3.2, -1.6], [0.2, -1, 0.5, -1]]],
-    // Whoever drives sits on the board in front.
-    ['pale', [1.6, -2.4, 1.6, -2.4, 3.2, -2.5, 3.2, -2.5, 3.3, -2.1, 3.3, -2.1, 1.7, -2, 1.7, -2]],
-  ], '', pal, eye, { size: 7, width: 0.5 });
-  const cloth = path((p) => {
-    p.moveTo(-6.2, -1.9);
-    p.quadraticCurveTo(-6.6, -6.7, -5.6, -6.8);
-    p.quadraticCurveTo(-4.8, -7.3, -4.2, -6.9);
-    p.quadraticCurveTo(-3, -7.5, -2, -7);
-    p.quadraticCurveTo(-0.8, -7.4, 0.2, -6.8);
-    p.quadraticCurveTo(1.5, -6.9, 1.7, -5.8);
-    p.quadraticCurveTo(1.9, -4, 1.6, -1.9);
-    p.closePath();
-  });
-  form(ctx, cloth, pal.card, pal, eye, 0.6);
-  within(ctx, cloth, () => {
-    ctx.fillStyle = pal.shade;
-    ctx.beginPath();
-    soft(ctx, [-6.4, -3.4, -2, -3, 1.4, -3.8, 2, -7, 2.4, -1.6, -6.6, -1.6]);
-    ctx.fill();
-    fine(ctx, near, pal, eye, () => {
-      for (const x of [-4.2, -2, 0.2]) bend(ctx, [x, -6.9, x - 0.5, -4.6, x - 0.1, -1.9]);
-    }, 1.5);
-    fine(ctx, near, pal, eye, () => {
-      for (let i = 0; i < 26; i++) {
-        const x = -6 + i * 0.3;
-        ctx.moveTo(x, -1.9);
-        ctx.lineTo(x - 0.16, -2.6 - 1.5 * speck(i, 4));
-      }
-      for (const x of [-4.2, -2, 0.2, 1.6]) for (let i = 0; i < 9; i++) {
-        ctx.moveTo(x - 0.1 - i * 0.02, -6.5 + i * 0.36);
-        ctx.lineTo(x - 0.6 - 0.4 * speck(i, x), -6.2 + i * 0.36);
-      }
-    });
-  });
-  // It is open in front, and drawn together with a cord.
-  form(ctx, path(soft, [1.7, -6, 1.1, -5.2, 0.9, -3.8, 1.2, -2.2, 1.7, -2, 2, -3.8]), pal.ink, pal, eye, 0.45);
-  ctx.save();
-  ctx.translate(2.2, 1.1);
-  ctx.scale(0.66, 0.66);
-  const small = sight(eye.k * 0.66, (eye.k * 0.66) / eye.dim, 0, eye.one);
-  man(ctx, { hat: 'cap', beard: 'soft', coat: 'red', cloth: pal.soft, sleeves: 'card', elbow: [-1, -1] }, { hip: [0.2, -5.6 + 0.08 * Math.sin(t * TAU * 2)], tilt: 0.1, nod: 0.04, feet: [[2.1, -3], [2.5, -3.2]], hands: [[1.9, -6.7], [2.2, -6.9]] }, pal.red, pal, small);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(8.1, 1.3);
-  ctx.scale(0.62, 0.62);
-  const { mouth } = horse(ctx, { coat: 'pale', bow: 0.12 + 0.04 * Math.sin(t * TAU * 2), gait: t }, pal.red, pal, small);
-  fine(ctx, near, pal, small, () => {
-    // Harness.
-    bend(ctx, [1.6, -5.8, 2.6, -4.6, 2.5, -3.5]);
-    bend(ctx, [1.9, -5.7, 2.9, -4.7, 2.8, -3.6]);
-    bend(ctx, [2.6, -4, 0, -4.2, -3.6, -4.3]);
-    bend(ctx, [-1, -5.5, -1.2, -4, -1, -3.2]);
-  }, 2.6);
-  ctx.restore();
-  // The reins.
-  fine(ctx, near, pal, eye, () => bend(ctx, [3.6, -3.4, 6, -3.2, 8.1 + mouth[0] * 0.62, 1.3 + mouth[1] * 0.62]), 1.4);
-}
-
-export function cart(ctx, x, y, scale, way, clock, pal) {
-  const s = scale * 0.95;
-  const eye = sight(s, scale, clock, unit(ctx));
-  ctx.save();
-  ctx.translate(x, y);
-  asSign(ctx, eye.near, () => {
-    ctx.save();
-    ctx.translate(0, -Math.abs(Math.sin(clock * 5)) * 0.5 * scale);
-    ctx.scale(way * s, s);
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.8 * eye.pen;
-    ctx.fillStyle = pal.card;
-    ctx.beginPath();
-    ctx.moveTo(-6, -1.4);
-    ctx.quadraticCurveTo(-5.8, -7, -2, -7);
-    ctx.quadraticCurveTo(1.8, -7, 1.8, -1.4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = pal.soft;
-    ctx.beginPath(); // the horse
-    ctx.ellipse(6, -2.4, 2.5, 1.3, 0, 0, TAU);
-    ctx.moveTo(8, -3);
-    ctx.lineTo(9.8, -5.4);
-    ctx.lineTo(10.6, -4.4);
-    ctx.lineTo(8.6, -2);
-    ctx.fill();
-    ctx.beginPath();
-    const gait = Math.sin(clock * 9);
-    for (const [a, k] of [[4.4, 1], [7.6, -1]]) {
-      ctx.moveTo(a, -1.6);
-      ctx.lineTo(a + gait * k, 1.2);
-    }
-    ctx.moveTo(1.8, -2);
-    ctx.lineTo(4, -2.6);
-    for (const a of [-4.4, 0.2]) {
-      ctx.moveTo(a + 1.6, 0);
-      ctx.arc(a, 0, 1.6, 0, TAU);
-    }
-    ctx.stroke();
-    ctx.restore();
-  });
-  ctx.scale(s, s);
-  asDrawn(ctx, eye.near, () => {
-    const t = Math.floor((clock - Math.floor(clock)) * 16) / 16;
-    put(ctx, eye, `cart ${t} ${pal.ink}`, 0, 0, [-9, -9, 14, 3], (pen) => wagon(pen, t, pal, eye), way);
-  });
-  ctx.restore();
-}
-
-// A small ship under sail.
-function ship(ctx, pal, eye) {
-  const near = eye.see(12, 20, 32);
-  const line = (...l) => l;
-  // The mast, the ropes, and a pennon at the top.
-  stick(ctx, [0, -2, 0.1, -13.4], 0.42, pal, eye);
-  fine(ctx, near, pal, eye, () => {
-    for (const x of [-6.6, -5.2, 7.1]) trace(ctx, [0, -12.6, x, -2.2]);
-    // Steps between two of the ropes, to climb up.
-    for (let i = 1; i < 9; i++) trace(ctx, [-6.6 * (1 - i * 0.1), -2.2 - 1.04 * i, -5.2 * (1 - i * 0.1), -2.2 - 1.04 * i]);
-  }, 1.4);
-  const main = path((p) => {
-    p.moveTo(0.4, -2.2);
-    p.lineTo(0.4, -12);
-    p.quadraticCurveTo(7, -8, 6, -3);
-    p.quadraticCurveTo(3.4, -2.2, 0.4, -2.2);
-    p.closePath();
-  });
-  const jib = path((p) => {
-    p.moveTo(-0.6, -10.5);
-    p.quadraticCurveTo(-3.6, -6, -4.8, -3);
-    p.quadraticCurveTo(-2.4, -2.3, -0.6, -3);
-    p.closePath();
-  });
-  form(ctx, jib, pal.card, pal, eye, 0.6);
-  form(ctx, main, pal.card, pal, eye, 0.7);
-  for (const [sail, seams, dark] of [[main, [line(2, -11, 2.7, -7, 2.3, -2.4), line(3.6, -9.6, 4.5, -6, 4.1, -2.6)], 1], [jib, [line(-1.8, -8.6, -1.9, -5, -1.6, -2.6), line(-3, -6.4, -3.3, -4, -3.1, -2.6)], 0]]) within(ctx, sail, () => {
-    ctx.fillStyle = pal.shade;
-    ctx.beginPath();
-    soft(ctx, dark ? [6.6, -9, 4.9, -7, 4.6, -3, 2, -2.6, 7, -1.6] : [-0.4, -10, -1.5, -6, -1.6, -2, 0.4, -2]);
-    ctx.fill();
-    fine(ctx, near, pal, eye, () => {
-      for (const l of seams) bend(ctx, l);
-      if (!dark) return;
-      // Reef points, and hatching where the sail turns from the light.
-      for (const y of [-6, -4.4]) for (let i = 0; i < 8; i++) {
-        ctx.moveTo(1 + i * 0.68, y - 0.06 * i);
-        ctx.lineTo(0.94 + i * 0.68, y + 0.6 - 0.06 * i);
-      }
-      for (let i = 0; i < 17; i++) {
-        const y = -9.4 + i * 0.4;
-        ctx.moveTo(6.6, y);
-        ctx.lineTo(5.1 - 0.7 * speck(i, 2) - Math.abs(i - 10) * 0.04, y + 0.3);
-      }
-    });
-  });
-  // The hull: planks, nails, a rail and a stripe.
-  const hull = path((p) => {
-    p.moveTo(-7.2, -2.7);
-    p.quadraticCurveTo(-6.6, -1.7, -5, -1.7);
-    p.lineTo(5.4, -1.7);
-    p.quadraticCurveTo(7, -1.9, 8.2, -3.1);
-    p.quadraticCurveTo(7.4, 1.8, 2.6, 1.8);
-    p.lineTo(-2.6, 1.8);
-    p.quadraticCurveTo(-6, 1.7, -7.2, -2.7);
-    p.closePath();
-  });
-  // Somebody at the tiller, and barrels amidships.
-  ctx.save();
-  ctx.translate(-4.4, 0.6);
-  ctx.scale(0.6, 0.6);
-  const small = sight(eye.k * 0.6, (eye.k * 0.6) / eye.dim, 0, eye.one);
-  man(ctx, { hat: 'cap', beard: 'grey', coat: 'red', cloth: pal.soft, sleeves: 'card' }, { tilt: 0.06, hands: [[-1.6, -3.4], [1.5, -3.6]] }, pal.red, pal, small);
-  ctx.restore();
-  parts(ctx, [
-    ['pale', [1.6, -1.4, 1.6, -1.4, 1.5, -2.6, 1.7, -3, 2.7, -3, 2.9, -2.6, 2.8, -1.4, 2.8, -1.4], [[1.5, -2.6, 2.9, -2.6], [2.2, -3, 2.2, -1.6]]],
-    ['card', [3.1, -1.4, 3, -2.2, 3.5, -2.6, 4.2, -2.4, 4.4, -1.4], [[3.4, -2.4, 3.9, -2.3]]],
-  ], '', pal, eye, { size: 5, width: 0.4 });
-  form(ctx, hull, pal.soft, pal, eye, 0.8);
-  within(ctx, hull, () => {
-    ctx.fillStyle = pal.card;
-    ctx.globalAlpha = 0.75 * near;
-    ctx.beginPath();
-    trace(ctx, [-7.4, -2, -5, -0.94, 5.6, -0.94, 8.4, -2.4, 8.2, -1.7, 5.6, -0.4, -5, -0.4, -7.2, -1.3]);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = pal.card;
-    fine(ctx, near, pal, eye, () => {
-      for (const l of [[-7, -1.9, -5, -0.94, 0, -0.94, 5.6, -0.94, 8.2, -2.3], [-7, -1.2, -5, -0.4, 0, -0.4, 5.6, -0.4, 8.2, -1.6], [-6, 0.1, -4, 0.3, 0, 0.3, 5, 0.3, 7, -0.5], [-5, 0.9, 0, 1.0, 5, 0.9]]) bend(ctx, l);
-      for (let i = 0; i < 20; i++) {
-        const x = -5.4 + i * 0.6;
-        ctx.moveTo(x, 1.8);
-        ctx.lineTo(x + 0.3, 1.1 - 0.5 * speck(i, 8));
-      }
-    });
-  });
-  // The tiller goes down into the water, and an anchor hangs at the bow.
-  parts(ctx, [
-    ['pale', [-7.4, -2.4, -7.4, -2.4, -6.9, -2.4, -6.9, -2.4, -7, 1.6, -7, 1.6, -7.9, 1.6, -7.9, 1.6], []],
-    ['', [[-7.2, -2.3, -5.6, -2.7]]],
-    ['', [[6.7, -1.9, 6.7, 0], [6.1, -0.6, 6.3, 0.1, 6.7, 0.1, 7.1, 0.1, 7.3, -0.6], [6.3, -1.5, 7.1, -1.5]]],
-  ], '', pal, eye, { size: 5, width: 0.4 });
-}
-
-export function boat(ctx, x, y, scale, way, clock, pal) {
-  const s = scale * 0.95;
-  const eye = sight(s, scale, clock, unit(ctx));
-  const { near } = eye;
-  const rise = Math.sin(clock * 1.6) * 0.7;
-  const roll = Math.sin(clock * 1.2);
-  ctx.save();
-  ctx.translate(x, y + rise * scale);
-  asSign(ctx, near, () => {
-    ctx.save();
-    ctx.rotate(roll * 0.05);
-    ctx.scale(way * s, s);
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.8 * eye.pen;
-    ctx.fillStyle = pal.card;
-    ctx.beginPath();
-    ctx.moveTo(0.4, -2);
-    ctx.lineTo(0.4, -12);
-    ctx.quadraticCurveTo(7, -8, 6, -3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-0.6, -10.5);
-    ctx.quadraticCurveTo(-3.6, -6, -4.8, -3);
-    ctx.lineTo(-0.6, -3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = pal.soft;
-    ctx.beginPath();
-    ctx.moveTo(-6.4, -1.8);
-    ctx.lineTo(7.4, -1.8);
-    ctx.quadraticCurveTo(5.4, 1.8, 0, 1.8);
-    ctx.quadraticCurveTo(-5, 1.8, -6.4, -1.8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  });
-  ctx.scale(s, s);
-  asDrawn(ctx, near, () => {
-    const lean = Math.round(roll * 6) / 6;
-    put(ctx, eye, `boat ${lean} ${pal.ink}`, 0, 0, [-10, -16, 11, 4], (pen) => {
-      pen.rotate(lean * 0.05 * way);
-      ship(pen, pal, eye);
-    }, way);
-  });
-  if (near) {
-    // A pennon at the top of the mast, and the water at the bow and behind.
-    ctx.globalAlpha = near;
-    const top = [Math.sin(roll * 0.05) * 13.4, -13.4];
-    ctx.fillStyle = pal.red;
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.4 * eye.pen;
-    ctx.beginPath();
-    for (const [side, from, to] of [[-0.8, 0, 6], [0.8, 6, 0]]) for (let i = from; i !== to + Math.sign(to - from); i += Math.sign(to - from)) ctx[i || side > 0 ? 'lineTo' : 'moveTo'](top[0] + way * i * 0.7, top[1] + 0.8 + side * (1 - i / 6) + Math.sin(clock * 6 - i) * 0.05 * i);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.scale(way, 1);
-    ctx.lineWidth = eye.px * 0.8;
-    ctx.beginPath();
-    const down = 1.9 - rise * 1.05;
-    for (let i = 0; i < 7; i++) {
-      const go = clock * 0.5 + i / 7;
-      const t = go - Math.floor(go);
-      const w = (1.6 + 3 * t) * Math.sin(Math.PI * Math.min(1, t * 1.1));
-      bend(ctx, [5 - 15 * t - w, down + 0.3 + 1.5 * ((i % 3) / 2) * t, 5 - 15 * t, down - 0.2 + 1.5 * ((i % 3) / 2) * t, 5 - 15 * t + w, down + 0.3 + 1.5 * ((i % 3) / 2) * t]);
-    }
-    for (const [a, b] of [[6.6, 0], [7.4, 0.5]]) bend(ctx, [a - 1.4, down + 0.2 + b, a, down - 0.5 + b, a + 0.9, down + 0.3 + b, a + 1.8, down + 0.2 + b]);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  ctx.restore();
-}
 // A ball of smoke, one wide, is a ring of round bulges. Each goes from one corner
 // to the next.
 const LUMPS = 8;

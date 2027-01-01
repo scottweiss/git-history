@@ -67,6 +67,7 @@ h2 { margin: 0 0 5px; font: 15px 'Uncial'; color: var(--red); }
 #card h3 { margin: 0; font: 18px 'Fell Caps'; color: var(--red); }
 #card p { margin: 2px 0 0; overflow-wrap: anywhere; }
 #card p.soft { color: var(--soft); font-family: 'Fell Italic'; }
+#card p.aside { margin-top: 7px; color: var(--soft); font: 14px 'Fell Italic'; }
 #card p.blood { color: var(--blood); }
 #card ul { margin: 5px 0 0; padding: 0; list-style: none; }
 #card li { padding: 1px 0; overflow-wrap: anywhere; line-height: 1.2; }
