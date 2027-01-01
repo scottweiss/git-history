@@ -1,4 +1,4 @@
-# mini-git-viz
+# git-history
 
 A git repo as a hand-inked map, with the work on it as armies, camps and battles.
 
