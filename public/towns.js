@@ -3,7 +3,7 @@
 import { measured, spot } from './grid.js';
 import { dice, hash } from './noise.js';
 import { mix } from './numbers.js';
-import { black, moonlit, smooth, speck, spread, swell, tinted, white } from './pen.js';
+import { black, lash, moonlit, smooth, speck, spread, swell, tinted, white } from './pen.js';
 import { tree } from './woods.js';
 
 // Houses: their fronts, sides and roofs, and the few strokes that all
@@ -33,14 +33,17 @@ const KINDS = {
   shed: { roof: 'half', cover: 'thatch', wall: 'boards' },
   cabin: { roof: 'gable', cover: 'tiles', wall: 'logs' },
   granary: { roof: 'gable', cover: 'tiles', wall: 'boards' },
+  hall: { roof: 'hip', cover: 'tiles', wall: 'stone' },
   dovecote: {},
+  keep: { roof: 'none' },
 };
 
 // Lines this thin are drawn ten times as fast as wider ones, so all texture is.
 const hair = (eye) => eye.px * 0.5;
 
-// From afar a house is as it always was. Then it grows solid.
-const grown = (eye) => eye.see(28, 28, 50);
+// Some marks are made for a small drawing. They fade away when there is room for the real
+// thing: something so large shows them from so many pixels on, and no more in the end.
+const sketch = (eye, size, from, to, less, gone) => eye.see(size, from, to) * (1 - eye.see(size, less, gone));
 
 // A flat side of something: a corner, and where a step along it and a step
 // across it lead.
@@ -79,7 +82,7 @@ function fill(ctx, line, color, alpha = 1) {
 }
 
 // Fills the band between two lines.
-function band(ctx, above, below, color, alpha) {
+function band(ctx, above, below, color, alpha = 1) {
   ctx.beginPath();
   for (let i = 0; i < above.length; i += 2) ctx.lineTo(above[i], above[i + 1]);
   for (let i = below.length - 2; i >= 0; i -= 2) ctx.lineTo(below[i], below[i + 1]);
@@ -107,6 +110,7 @@ function outline(ctx, lines, pal, eye, { width = 0.5, alpha = 1 } = {}) {
 
 // The pen presses harder on the sides away from the light.
 function press(ctx, lines, pal, eye, alpha = 1, width = 0.85) {
+  alpha *= eye.see(1, 1.15, 2.6);
   if (!alpha) return;
   ctx.beginPath();
   for (const l of lines) swell(ctx, l, width * eye.pen, { taper: 0.7, from: 0.15 });
@@ -272,15 +276,20 @@ function thatch(ctx, at, { deep, from, to, seed = 1, sight = 1, bare = 0.5 }, pa
   scratch(ctx, pal, eye, near * 0.9);
 }
 
-// Straw and old tiles are more brown than red.
-const aged = ({ old }, pal) => (old ? tinted(pal.soft, pal.red, old) : pal.red);
+// Straw and old tiles are more brown than red, and slates are dark.
+const aged = ({ old, slate }, pal) => (slate ? tinted(pal.ink, pal.soft, 0.3) : old ? tinted(pal.soft, pal.red, old) : pal.red);
+
+function washed(o, sunny, pal) {
+  const red = aged(o, pal);
+  const tone = 0.52 + 0.02 * Math.floor(10 * speck(o.seed, 2)); // some roofs are older than others
+  return sunny ? tinted(red, pal.land, tone) : tinted(pal.shade, tinted(red, pal.land, tone + 0.08), 0.8);
+}
 
 // A roof is washed twice, and the second wash runs down from the ridge.
 function roofing(ctx, line, at, o, sunny, pal, eye) {
-  const { deep, from, to, seed, grow = 1 } = o;
+  const { deep, from, to, seed } = o;
   const red = aged(o, pal);
-  const tone = 0.52 + 0.02 * Math.floor(10 * speck(seed, 2)); // some roofs are older than others
-  fill(ctx, line, sunny ? tinted(red, pal.land, tone) : tinted(pal.shade, tinted(red, pal.land, tone + 0.08), 0.8), grow);
+  fill(ctx, line, washed(o, sunny, pal));
   const wet = eye.see(deep, 12, 22);
   if (wet) {
     const low = [];
@@ -291,13 +300,28 @@ function roofing(ctx, line, at, o, sunny, pal, eye) {
     for (let i = 6; i >= 0; i--) low.push(...at(from(deep) + ((to(deep) - from(deep)) * i) / 6, deep));
     fill(ctx, low, red, 0.28 * wet);
   }
+  slant(ctx, at, o, sunny, pal, eye);
   (o.cover === 'thatch' ? thatch : courses)(ctx, at, o, pal, eye);
+}
+
+// A few strokes down a small roof, close together where it is turned from the light.
+// Where there is sun they only hang from the ridge or stand on the eaves.
+function slant(ctx, at, { deep, from, to, seed, cover }, sunny, pal, eye) {
+  const seen = sketch(eye, deep, 3, 5, 14, 24);
+  const wide = to(deep) - from(deep);
+  hatching(ctx, wide, sunny ? 3.8 : 2.5, (sunny ? 0.75 : 0.9) * (cover === 'thatch' ? 0.6 : 1) * seen, pal, eye, (u) => {
+    const [t, luck] = [(u + 0.12) / wide, speck(u * 3.1, seed)];
+    if (t > 0.98) return;
+    const [p, q] = sunny ? (luck < 0.5 ? [0.04, 0.2 + 0.7 * luck] : [1.25 - 0.55 * luck, 0.97]) : [0.05 + 0.2 * luck, 0.97 - 0.5 * speck(seed, u)];
+    dash(ctx, ...[p, q].map((v) => at(from(v * deep) + (to(v * deep) - from(v * deep)) * t, v * deep)));
+  });
 }
 
 // Windows on one side of a house: [along, up, width, height].
 function windows(ctx, at, list, { lit = false, shutters = 0, sharp = false } = {}, pal, eye) {
-  const seen = eye.see(0.5, 2, 3.6);
+  const seen = eye.see(0.5, 0.8, 1.5);
   if (!seen || !list.length) return;
+  const framed = eye.see(0.5, 2, 3.6);
   const holes = () => {
     ctx.beginPath();
     for (const [u, v, w, h] of list) sharp ? arch(ctx, at, u, v, w, h) : piece(ctx, at, u, v, w, h);
@@ -306,6 +330,7 @@ function windows(ctx, at, list, { lit = false, shutters = 0, sharp = false } = {
   ctx.fillStyle = lit ? LIT : pal.ink;
   ctx.globalAlpha = seen * (lit ? 1 : 0.72);
   ctx.fill();
+  ctx.globalAlpha = 1;
   const panes = eye.see(0.5, 4.5, 8);
   if (panes) {
     // A cross, and small panes in lead up close.
@@ -351,18 +376,19 @@ function windows(ctx, at, list, { lit = false, shutters = 0, sharp = false } = {
     }
   }
   // The frame, and a sill that throws a shadow.
+  if (!framed) return;
   holes();
-  scratch(ctx, pal, eye, seen);
+  scratch(ctx, pal, eye, framed);
   ctx.beginPath();
   for (const [u, v, w] of list) beam(ctx, at, [u - 0.06, v - 0.03, u + w + 0.06, v - 0.03, 0.07]);
   ctx.fillStyle = pal.ink;
-  ctx.globalAlpha = seen;
+  ctx.globalAlpha = framed;
   ctx.fill();
   ctx.globalAlpha = 1;
 }
 
 function door(ctx, at, u, w, h, { round = false, open = false, lit = false, steps = 1 } = {}, pal, eye) {
-  const seen = eye.see(w, 1.8, 3.4);
+  const seen = eye.see(w, 1, 1.9);
   if (!seen) return;
   const path = () => {
     ctx.beginPath();
@@ -372,6 +398,15 @@ function door(ctx, at, u, w, h, { round = false, open = false, lit = false, step
   ctx.fillStyle = open ? (lit ? LIT : pal.ink) : tinted(pal.soft, pal.card, 0.85);
   ctx.globalAlpha = seen * (open && !lit ? 0.85 : 1);
   ctx.fill();
+  // A small door is nothing but dark.
+  const framed = eye.see(w, 1.8, 3.4);
+  if (!open && framed < 1) {
+    ctx.fillStyle = pal.ink;
+    ctx.globalAlpha = 0.6 * seen * (1 - framed);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (!framed) return;
   const near = eye.see(w, 6, 11);
   if (near) {
     ctx.beginPath();
@@ -403,24 +438,25 @@ function door(ctx, at, u, w, h, { round = false, open = false, lit = false, step
     }
   }
   path();
-  scratch(ctx, pal, eye, seen);
+  scratch(ctx, pal, eye, framed);
   // Worn steps.
   ctx.beginPath();
   for (let i = 0; i < steps; i++) beam(ctx, at, [u - 0.1 - i * 0.12, -0.03 - i * 0.09, u + w + 0.1 + i * 0.12, -0.03 - i * 0.09, 0.09]);
   ctx.fillStyle = pal.card;
+  ctx.globalAlpha = framed;
   ctx.fill();
-  scratch(ctx, pal, eye, seen);
+  scratch(ctx, pal, eye, framed);
 }
 
 // Everything about a house that has to be settled once.
-function home(x, y, r, seed, kind, { turn = 1, long, lit = false, grow = 1 } = {}) {
+function home(x, y, r, seed, kind, { turn = 1, long, lit = false } = {}) {
   const roll = dice(seed);
   const high = 1.1 * r;
   const o = {
-    x, y, r, kind, turn, lit, grow, seed: seed % 9973, high, top: high + 1.25 * r, ...KINDS[kind],
+    x, y, r, kind, turn, lit, seed: seed % 9973, high, top: high + 1.25 * r, ...KINDS[kind],
     long: long ?? r * (1.6 + 0.8 * roll()),
     side: roll() < 0.5 ? -1 : 1, // where the door is
-    stack: ['barn', 'church', 'chapel', 'byre', 'shed', 'granary'].includes(kind) || roll() < 0.12 ? 0 : 0.15 + 0.6 * roll(), // where the chimney is
+    stack: ['barn', 'church', 'chapel', 'byre', 'shed', 'granary', 'hall', 'keep'].includes(kind) || roll() < 0.12 ? 0 : 0.15 + 0.6 * roll(), // where the chimney is
     behind: roll() < 0.5, // whether the ridge hides its foot
     frame: Math.floor(roll() * 3),
     jetty: r > 1.75 ? Math.max(1.3, 0.8 * r) : high,
@@ -476,8 +512,15 @@ function timbers({ r, high, top, jetty, frame, side }) {
   return out;
 }
 
-function beams(ctx, at, list, pal, eye) {
+function beams(ctx, at, list, pal, eye, main = list.length) {
   const seen = eye.see(0.8, 3.4, 6.5);
+  // Small ones are a line each, and only the main ones are there.
+  const thin = sketch(eye, 0.8, 1.6, 2.6, 4, 7);
+  if (thin) {
+    ctx.beginPath();
+    for (const [u, v, p, q] of list.slice(0, main)) dash(ctx, at(u, v), at(p, q));
+    scratch(ctx, pal, eye, 0.8 * thin);
+  }
   if (!seen) return;
   ctx.beginPath();
   for (const b of list) beam(ctx, at, b);
@@ -526,11 +569,12 @@ function logs(ctx, at, from, to, up, corners, seed, pal, eye) {
   scratch(ctx, pal, eye, seen);
 }
 
-// The shadow a building throws on the ground, in level lines.
-function cast(ctx, x, y, long, seen, pal, eye) {
-  const at = plane(x, y, ASIDE, -UP, 1, 0);
-  fill(ctx, [...at(0, -0.05), ...at(0.15, 0.7), ...at(long, 0.95), ...at(long, 0)], pal.shade, 0.8 * seen);
-  hatching(ctx, long, 2.2 / UP, 0.6 * eye.see(long, 14, 26), pal, eye, (u) => {
+// The shadow a building throws on the ground, in level lines. It goes back along the wall,
+// or straight up the sheet where that wall is out of sight.
+function cast(ctx, x, y, long, aside, pal, eye) {
+  const at = plane(x, y, aside, -UP, 1, 0);
+  fill(ctx, [...at(0, -0.05), ...at(0.15, 0.7), ...at(long, 0.95), ...at(long, 0)], pal.shade, 0.8);
+  hatching(ctx, long, 2.2 / UP, 0.75 * eye.see(long, 4, 8), pal, eye, (u) => {
     go(ctx, at(u, 0));
     on(ctx, at(u, 0.5 + 0.7 * speck(u, x)));
   });
@@ -538,7 +582,7 @@ function cast(ctx, x, y, long, seen, pal, eye) {
 
 // The long side of a house, going back from us, with its roof.
 function side(ctx, o, pal, eye) {
-  const { x, y, r, turn, long, high, top, seed, wall, kind, grow } = o;
+  const { x, y, r, turn, long, high, top, seed, wall, kind } = o;
   const at = plane(x + turn * r, y, ASIDE * turn, -UP, 0, -1);
   const deep = 1.768 * r;
   const slope = (u, v) => {
@@ -549,12 +593,17 @@ function side(ctx, o, pal, eye) {
   const end = (v) => long - back * (1 - v / deep);
   const face = [...at(0, 0), ...at(0, high + 0.1 * r), ...at(long, high + 0.1 * r), ...at(long, 0)];
   const near = eye.see(r, 9, 18);
-  if (turn > 0) cast(ctx, x + r, y, long, grow, pal, eye);
-  fill(ctx, face, turn > 0 ? tinted(pal.shade, pal.land, 0.8) : pal.land, grow);
+  cast(ctx, x + r, y, long, turn > 0 ? ASIDE : 0, pal, eye);
+  fill(ctx, face, turn > 0 ? tinted(pal.shade, pal.land, 0.8) : pal.land);
   if (turn > 0) hatching(ctx, long, 3.6, 0.45 * eye.see(r, 16, 30), pal, eye, (u) => {
     go(ctx, at(u, high));
     on(ctx, at(u, high * 0.45 * speck(u + 1, seed)));
   });
+  const small = turn > 0 && sketch(eye, r, 2, 3.6, 13, 26);
+  if (small) {
+    fill(ctx, face, pal.shade, 0.8 * small);
+    hatching(ctx, long, 3.6, 0.65 * small, pal, eye, (u) => dash(ctx, at(u + 0.1, high), at(u + 0.1, high * 0.5 * speck(u + 1, seed))));
+  }
   if (wall === 'timber') {
     const list = [[0.08, 0, 0.08, high], [long - 0.08, 0, long - 0.08, high], [0, high * 0.52, long, high * 0.52]];
     const n = Math.max(2, Math.round(long / 1.1));
@@ -576,15 +625,25 @@ function side(ctx, o, pal, eye) {
     go(ctx, at(u, high));
     on(ctx, at(u, high * (turn > 0 ? 0.5 + 0.3 * speck(u, seed) : 0.78)));
   });
-  outline(ctx, [face], pal, eye, { alpha: grow });
+  outline(ctx, [face], pal, eye);
   const line = [];
   for (let i = 0; i <= 4; i++) line.push(...slope((end(0) * i) / 4, 0));
   for (let i = 4; i >= 0; i--) line.push(...slope((long * i) / 4, deep));
-  roofing(ctx, line, slope, { cover: o.cover, deep, from: () => 0, to: end, sight: 0.72, bare: turn > 0 ? 0.75 : 0.35, seed, grow, old: o.old }, turn < 0, pal, eye);
-  outline(ctx, [line], pal, eye, { alpha: grow });
+  roofing(ctx, line, slope, { cover: o.cover, deep, from: () => 0, to: end, sight: 0.72, bare: turn > 0 ? 0.75 : 0.35, seed, old: o.old, slate: o.slate }, turn < 0, pal, eye);
+  outline(ctx, [line], pal, eye);
   const eaves = [...slope(0, deep), ...slope(long * 0.5, deep), ...slope(long, deep)];
   const foot = [...at(0, 0), ...at(long, 0)];
-  press(ctx, turn > 0 ? [eaves, foot, [...slope(end(0), 0), ...slope(end(deep / 2), deep / 2), ...slope(long, deep)], [...at(long, high * 0.8), ...at(long, 0)]] : [eaves, foot], pal, eye, grow);
+  press(ctx, turn > 0 ? [eaves, foot, [...slope(end(0), 0), ...slope(end(deep / 2), deep / 2), ...slope(long, deep)], [...at(long, high * 0.8), ...at(long, 0)]] : [eaves, foot], pal, eye);
+  // On a small house the ridge and the eaves are drawn in one go, a little too far.
+  const quick = sketch(eye, r, 2.2, 4, 10, 18);
+  if (quick) {
+    ctx.beginPath();
+    for (const [v, k] of [[0, 0.7], [deep, 1]]) lash(ctx, ...slope(-0.28 * k * speck(seed, 3) - 0.1, v), ...slope(end(v) + 0.3 * k * speck(3, seed) + 0.1, v), 0.55 * eye.pen, 0.03 * turn * (speck(seed, v) - 0.7));
+    ctx.fillStyle = pal.ink;
+    ctx.globalAlpha = quick;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
   // Round tiles along the ridge.
   const caps = eye.see(0.24, 2.4, 4.5);
   if (caps && o.cover === 'tiles') {
@@ -601,7 +660,7 @@ function side(ctx, o, pal, eye) {
 }
 
 // A window in the roof, with a small roof of its own.
-function dormer(ctx, { turn, long, dormer: where, lit, seed }, slope, deep, pal, eye) {
+function dormer(ctx, { turn, long, dormer: where, lit, seed, old, slate }, slope, deep, pal, eye) {
   const seen = eye.see(0.6, 2.5, 4.5);
   if (!seen) return;
   const [a, b] = slope(long * where, deep * 0.62);
@@ -615,22 +674,31 @@ function dormer(ctx, { turn, long, dormer: where, lit, seed }, slope, deep, pal,
   fill(ctx, cheek, pal.land, seen);
   fill(ctx, face, turn > 0 ? tinted(pal.shade, pal.land) : pal.card, seen);
   windows(ctx, plane(a, b, ASIDE * turn, -UP, 0, -1), [[-w * 0.36, 0.12, w * 0.72, 0.36]], { lit }, pal, eye);
-  fill(ctx, roof, tinted(pal.red, pal.land, 0.62), seen);
+  fill(ctx, roof, tinted(aged({ old, slate }, pal), pal.land, 0.62), seen);
   courses(ctx, (u, v) => [a - turn * peak * (1 - u) + (p - a) * v + (v * turn * (peak - h)) * (1 - u), b - peak + (q - h - b + peak) * v], { deep: 1, from: () => 0, to: () => 1, step: 0.34, each: 0.3, bare: 0.8, sight: 0.6, seed }, pal, eye);
   outline(ctx, [cheek, face, roof], pal, eye, { width: 0.38, alpha: seen });
 }
 
-// The front of a house, where it always stood.
+// The right side of a small front lies in the shade.
+function dusk(ctx, at, { r, high, top, roof, seed }, pal, eye) {
+  const seen = sketch(eye, r, 2, 3.6, 10, 18);
+  if (!seen) return;
+  const up = (u) => (roof === 'hip' ? high : top - 0.2 - u);
+  fill(ctx, [...at(0.45 * r, 0), ...at(0.3 * r, up(0.3 * r)), ...at(r, up(r)), ...at(r, 0)], pal.shade, 0.9 * seen);
+  hatching(ctx, 0.75 * r, 1.9, 0.7 * seen, pal, eye, (u) => {
+    dash(ctx, at(r - u - 0.12, up(r - u)), at(r - u - 0.12, up(r - u) * (0.1 + (0.75 * u) / r + 0.2 * speck(u, seed))));
+  });
+}
+
+// The front of a house.
 function front(ctx, o, pal, eye) {
-  const { x, y, r, high, top, roof, seed, kind, grow } = o;
+  const { x, y, r, high, top, roof, seed, kind } = o;
   const at = plane(x, y, 1, 0, 0, -1);
   const body = [x - r, y, x - r, y - high, x + r, y - high, x + r, y];
   const cap = [x - 1.25 * r, y - high, x, y - top, x + 1.25 * r, y - high];
   const near = eye.see(r, 9, 18);
   fill(ctx, body, pal.land);
-  if (kind === 'church') fill(ctx, body, pal.card, grow);
-  // From afar the whole gable is roof, and what is behind it shows through.
-  if (grow < 1) fill(ctx, cap, pal.red, 0.72 * (1 - grow));
+  if (kind === 'church') fill(ctx, body, pal.card);
   const lines = [[x - r, y, x, y, x + r, y], [x + r, y - high, x + r, y]];
   if (roof === 'hip') {
     hatching(ctx, 2 * r, 3, 0.6 * near, pal, eye, (u) => {
@@ -638,26 +706,27 @@ function front(ctx, o, pal, eye) {
       ctx.lineTo(x - r + u, y - high + 0.24 + 0.2 * (u / r / 2) + 0.12 * speck(u, seed));
     });
     footing(ctx, at, o, pal, eye);
+    dusk(ctx, at, o, pal, eye);
     openings(ctx, at, o, pal, eye);
     outline(ctx, [body], pal, eye);
-    roofing(ctx, cap, (u, v) => [x + u, y - top + v], { cover: o.cover, deep: top - high, from: (v) => -v, to: (v) => v, bare: 0.3, seed: seed + 5, grow, old: o.old }, true, pal, eye);
+    roofing(ctx, cap, (u, v) => [x + u, y - top + v], { cover: o.cover, deep: top - high, from: (v) => -v, to: (v) => v, bare: 0.3, seed: seed + 5, old: o.old, slate: o.slate }, true, pal, eye);
     outline(ctx, [cap], pal, eye);
     if (o.cover === 'thatch') fringe(ctx, x, y - high, 1.25 * r, seed, aged(o, pal), pal, eye);
     else lines.push([cap[0], cap[1], x, y - high, cap[4], cap[5]]);
-    press(ctx, lines, pal, eye, grow);
+    press(ctx, lines, pal, eye);
     return;
   }
   // The gable is a part of the wall, under boards that keep the rain out.
   const under = 0.2 + 0.02 * r;
   const wide = [x - r, y, x - r, y - high - 0.25 * r + under, x, y - top + under, x + r, y - high - 0.25 * r + under, x + r, y];
-  fill(ctx, wide, pal.land, grow);
+  fill(ctx, wide, pal.land);
   walls(ctx, at, o, pal, eye);
+  dusk(ctx, at, o, pal, eye);
   openings(ctx, at, o, pal, eye);
-  if (grow < 1) outline(ctx, [body, cap], pal, eye, { alpha: 1 - grow });
-  outline(ctx, [wide], pal, eye, { alpha: grow });
+  outline(ctx, [wide], pal, eye);
   if (roof === 'steps') {
     steps(ctx, o, pal, eye);
-    press(ctx, lines, pal, eye, grow);
+    press(ctx, lines, pal, eye);
     return;
   }
   // The boards throw a shadow on the wall behind them.
@@ -668,16 +737,16 @@ function front(ctx, o, pal, eye) {
     on(ctx, at(s * u, v - (s > 0 ? 0.16 : 0.3) - 0.1 * speck(u, seed)));
   });
   const verge = [cap[0], cap[1], cap[2], cap[3], cap[4], cap[5], cap[4], cap[5] + under, x, y - top + under * 1.3, cap[0], cap[1] + under];
-  fill(ctx, verge, tinted(aged(o, pal), pal.land, 0.8), grow);
-  outline(ctx, [verge], pal, eye, { alpha: grow * eye.see(r, 5, 9) });
+  fill(ctx, verge, tinted(aged(o, pal), pal.land, 0.8));
+  outline(ctx, [verge], pal, eye, { alpha: eye.see(r, 5, 9) });
   if (roof === 'half') {
     const deep = 0.6 * r;
     const hood = [x - deep * 1.12, y - top + deep, x, y - top, x + deep * 1.12, y - top + deep];
-    roofing(ctx, hood, (u, v) => [x + u, y - top + v], { cover: o.cover, deep, from: (v) => -v * 1.1, to: (v) => v * 1.1, bare: 0.4, seed, grow, old: o.old }, true, pal, eye);
-    outline(ctx, [hood], pal, eye, { alpha: grow });
+    roofing(ctx, hood, (u, v) => [x + u, y - top + v], { cover: o.cover, deep, from: (v) => -v * 1.1, to: (v) => v * 1.1, bare: 0.4, seed, old: o.old, slate: o.slate }, true, pal, eye);
+    outline(ctx, [hood], pal, eye);
   }
   lines.push([x, y - top + under * 1.3, cap[4], cap[5] + under]);
-  press(ctx, lines, pal, eye, grow);
+  press(ctx, lines, pal, eye);
 }
 
 // The cut ends of the straw along the eaves.
@@ -694,7 +763,7 @@ function fringe(ctx, x, y, half, seed, red, pal, eye) {
 }
 
 // A front of stone that climbs in steps past its roof.
-function steps(ctx, { x, y, r, high, top, grow }, pal, eye) {
+function steps(ctx, { x, y, r, high, top }, pal, eye) {
   const n = 4;
   const tread = (0.98 * r) / n;
   const stairs = Array.from({ length: n }, (_, i) => [1.16 * r - i * tread, high - 0.1 + (i * (1.25 * r + 0.25)) / n, high - 0.1 + ((i + 1) * (1.25 * r + 0.25)) / n]);
@@ -708,7 +777,6 @@ function steps(ctx, { x, y, r, high, top, grow }, pal, eye) {
   for (let i = 0; i < inner.length; i += 2) ctx.lineTo(inner[i], inner[i + 1]);
   ctx.closePath();
   ctx.fillStyle = pal.land;
-  ctx.globalAlpha = grow;
   ctx.fill();
   ctx.beginPath();
   for (const off of [0, nib(0.5, eye)]) {
@@ -716,7 +784,7 @@ function steps(ctx, { x, y, r, high, top, grow }, pal, eye) {
     for (let i = 0; i < line.length; i += 2) ctx.lineTo(line[i] + off, line[i + 1] + off);
     ctx.lineTo(x + r + off, y - high + 0.32 + off);
   }
-  scratch(ctx, pal, eye, grow);
+  scratch(ctx, pal, eye);
   // Slabs on the steps.
   ctx.beginPath();
   for (const [u, , v] of stairs) for (const s of [-1, 1]) ctx.rect(x + s * u - (s > 0 ? tread : 0) - 0.03, y - v - 0.07, tread + 0.06, 0.1);
@@ -751,7 +819,7 @@ function footing(ctx, at, { r, high, wall, seed, luck }, pal, eye) {
 function walls(ctx, at, o, pal, eye) {
   const { r, high, wall, seed, top } = o;
   if (wall !== 'stone' && wall !== 'logs') footing(ctx, at, o, pal, eye);
-  if (wall === 'timber') return beams(ctx, at, timbers(o), pal, eye);
+  if (wall === 'timber') return beams(ctx, at, timbers(o), pal, eye, 5);
   const gable = (u) => top - 0.3 - Math.abs(u); // how high the wall is there
   if (wall === 'boards') return planks(ctx, at, -r, r, gable, seed, pal, eye);
   if (wall === 'logs') return logs(ctx, at, -r, r, gable, [0.1 - r, r - 0.1], seed, pal, eye);
@@ -778,6 +846,7 @@ function openings(ctx, at, o, pal, eye) {
   const main = r < 1.2 ? [-s * 0.44 * r - 0.24, 0.42, 0.48, 0.44] : [-0.35, 0.75 * r - 0.7, 0.7, 0.7];
   if (lit && kind !== 'church') spill(ctx, at, main, pal, eye);
   if (kind === 'church') return choir(ctx, at, o, pal, eye);
+  if (kind === 'hall') return arcade(ctx, at, o, pal, eye);
   if (kind === 'chapel') {
     door(ctx, at, -0.3, 0.6, 1.05, { round: 'sharp', steps: 2 }, pal, eye);
     rose(ctx, ...at(0, high + 0.32), 0.24, lit, pal, eye);
@@ -807,6 +876,28 @@ function openings(ctx, at, o, pal, eye) {
   const w = Math.min(0.62, r * 0.42);
   door(ctx, at, s * (0.45 + (r - 0.45) / 2) - w / 2, w, Math.min(1.2, high * 0.94), { round: o.wall === 'stone' }, pal, eye);
   if (o.roof !== 'hip') windows(ctx, at, [[-0.2, high + 0.14 * r + 0.05, 0.4, 0.4 * Math.min(1.2, r * 0.7)]], { lit }, pal, eye);
+}
+
+// The market goes on below the hall when it rains.
+function arcade(ctx, at, { r, high, lit }, pal, eye) {
+  const seen = eye.see(0.5, 0.8, 1.5);
+  const w = 0.5 * r;
+  const arches = (more) => {
+    ctx.beginPath();
+    for (const i of [-1, 0, 1]) arch(ctx, at, i * 0.62 * r - w / 2 - more, 0, w + 2 * more, 0.62 * high + more, 0);
+  };
+  arches(0);
+  ctx.fillStyle = pal.ink;
+  ctx.globalAlpha = 0.75 * seen;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  const near = eye.see(0.5, 2, 3.6);
+  if (near) {
+    arches(0);
+    arches(0.1);
+    scratch(ctx, pal, eye, near);
+  }
+  windows(ctx, at, [-0.72, -0.26, 0.2, 0.64].map((u) => [u * r - 0.06, 0.74 * high, 0.22, 0.17 * high]), { lit }, pal, eye);
 }
 
 // Somebody stands in the door of the inn, and a table behind them.
@@ -864,7 +955,7 @@ function glow(ctx, at, [u, v, w, h]) {
 
 // A little of the light falls out on the wall and the ground.
 function spill(ctx, at, [u, v, w, h], pal, eye) {
-  const seen = eye.see(w, 5, 9);
+  const seen = eye.see(w, 2.6, 5);
   if (!seen) return;
   ctx.fillStyle = LIT;
   for (const [much, more] of [[0.14, 0.34], [0.14, 0.16]]) {
@@ -991,14 +1082,14 @@ function ivy(ctx, at, u, w, h, seed, pal, eye) {
 
 // A wing beside the house with its long side towards us.
 function wing(ctx, o, pal, eye) {
-  const { x, r, turn, high, wing: w, seed, kind, lit, grow } = o;
+  const { x, r, turn, high, wing: w, seed, kind, lit } = o;
   const y = o.y - UP * 1.1;
   const s = -turn;
   const [up, rise] = [high * 0.88, 0.85 * r];
   const at = plane(x + s * r, y, s, 0, 0, -1);
   const [tilt, lift] = [turn * ASIDE * 0.8 * r, rise + UP * 0.8 * r];
   const wall = [...at(-0.6 * r, 0), ...at(-0.6 * r, up), ...at(w, up), ...at(w, 0)];
-  fill(ctx, wall, pal.land, grow);
+  fill(ctx, wall, pal.land);
   if (o.wall === 'timber') beams(ctx, at, [[w - 0.08, 0, w - 0.08, up, 0.15], [0, up * 0.55, w, up * 0.55], [w * 0.5, 0, w * 0.5, up], [w * 0.5, up * 0.55, w * 0.5 + 0.5, up, 0.1], [w - 0.1, up * 0.55, w - 0.6, up, 0.1]], pal, eye);
   else if (o.wall === 'stone') courses(ctx, at, { deep: up, from: () => 0, to: () => w, each: 0.5, bare: 0, seed: seed + 3 }, pal, eye);
   else if (o.wall === 'boards') planks(ctx, at, 0, w, () => up, seed, pal, eye);
@@ -1016,7 +1107,7 @@ function wing(ctx, o, pal, eye) {
     ctx.beginPath();
     piece(ctx, at, 0.1, 0, w - 0.3, up * 0.8);
     ctx.fillStyle = pal.ink;
-    ctx.globalAlpha = 0.6 * grow;
+    ctx.globalAlpha = 0.6;
     ctx.fill();
     ctx.globalAlpha = 1;
     beams(ctx, at, [[0.1, 0, 0.1, up], [w * 0.5, 0, w * 0.5, up], [w - 0.2, 0, w - 0.2, up], [w * 0.5, up * 0.45, w * 0.5 + 0.4, up * 0.8, 0.09]], pal, eye);
@@ -1025,18 +1116,18 @@ function wing(ctx, o, pal, eye) {
     go(ctx, at(u, up));
     on(ctx, at(u, up - 0.25 - 0.12 * speck(u, seed)));
   });
-  outline(ctx, [wall], pal, eye, { alpha: grow });
+  outline(ctx, [wall], pal, eye);
   const [a, b] = at(w + 0.16, up - 0.1);
   const [c] = at(-0.6 * r, 0);
   const roof = [a, b, a + tilt, b - lift, c + tilt, b - lift, c, b];
   const long = Math.abs(a - c);
-  roofing(ctx, roof, (u, v) => [a - s * u + tilt * (1 - v / 2), b - lift * (1 - v / 2)], { cover: o.cover, deep: 2, from: () => 0, to: () => long, sight: lift / 2, bare: 0.3, seed: seed + 9, grow, old: o.old }, true, pal, eye);
-  outline(ctx, [roof], pal, eye, { alpha: grow });
-  press(ctx, [[a, b, (a + c) / 2, b, c, b], [...at(0, 0), ...at(w, 0)]], pal, eye, grow);
+  roofing(ctx, roof, (u, v) => [a - s * u + tilt * (1 - v / 2), b - lift * (1 - v / 2)], { cover: o.cover, deep: 2, from: () => 0, to: () => long, sight: lift / 2, bare: 0.3, seed: seed + 9, old: o.old, slate: o.slate }, true, pal, eye);
+  outline(ctx, [roof], pal, eye);
+  press(ctx, [[a, b, (a + c) / 2, b, c, b], [...at(0, 0), ...at(w, 0)]], pal, eye);
 }
 
 function chimney(ctx, o, pal, eye) {
-  const seen = eye.see(0.9, 1.8, 3.4);
+  const seen = eye.see(0.9, 1.2, 2.2);
   if (!seen) return;
   const { x, y, top, turn, long, stack, behind, tall: h } = o;
   const [a, b] = [x + turn * ASIDE * long * stack, y - top - UP * long * stack];
@@ -1646,7 +1737,8 @@ function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high 
   const wide = { hair: hair(eye), post: Math.max(hair(eye), 0.07 * size), leg: 0.085 * size };
   ctx.strokeStyle = pal.ink;
   for (const [how, color, from, line] of parts) {
-    const seen = eye.see(size, from, from * 1.5);
+    // The body of a thing can be told long before what is on it.
+    const seen = from > 5 ? eye.see(size, from, from * 1.5) : eye.see(size, from * 0.5, from * 0.78);
     if (!seen) continue;
     ctx.globalAlpha = seen;
     ctx.beginPath();
@@ -1672,7 +1764,7 @@ function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high 
 
 // The shadow at the foot of something, in a few level lines.
 function shaded(ctx, x, y, wide, pal, eye) {
-  const seen = eye.see(wide, 4, 8);
+  const seen = eye.see(wide, 2, 3.6);
   if (!seen) return;
   ctx.beginPath();
   for (let i = 0; i < 5; i++) {
@@ -1725,7 +1817,18 @@ function leaves(ctx, heaps, m, seed, pal, eye, seen) {
   scratch(ctx, pal, eye, seen);
   const [left, top] = [0, 1].map((i) => Math.min(...heaps.map((h) => h[i] - h[2])));
   const [wide, tall] = [0, 1].map((i) => Math.max(...heaps.map((h) => h[i] + h[2])) - [left, top][i]);
+  // There is no room for leaves on a small one. It has a few strokes where it is dark.
+  const small = sketch(eye, wide, 2.4, 4.2, 8, 15) * seen;
+  if (small) {
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const [a, b] = [left + wide * (0.9 - 0.16 * i), top + tall * (0.3 + 0.1 * i + 0.16 * speck(seed, i))];
+      dash(ctx, [a, b], [a - 0.05 * wide, b + tall * (0.2 + 0.12 * speck(i, seed))]);
+    }
+    scratch(ctx, pal, eye, small);
+  }
   const leaf = Math.max(2.2 * eye.px * eye.dim, 0.07);
+  const dense = 0.14 + 0.2 * (1 - eye.see(wide, 20, 40));
   const many = Math.min(620, (wide * tall) / (leaf * 1.35) ** 2);
   ctx.beginPath();
   for (let i = 0; i < many; i++) {
@@ -1740,7 +1843,7 @@ function leaves(ctx, heaps, m, seed, pal, eye, seen) {
     if (!own) continue;
     const [u, v] = [(x - own[0]) / own[2], (y - own[1]) / own[2]];
     const luck = speck(seed, i);
-    if (luck > 0.14 + 0.75 * (u * 0.8 + v) + 0.8 * ((x - mid[0]) / wide) + 0.8 * (1 - gap) + 0.9 * ((y - mid[1]) / tall)) continue;
+    if (luck > dense + 0.75 * (u * 0.8 + v) + 0.8 * ((x - mid[0]) / wide) + 0.8 * (1 - gap) + 0.9 * ((y - mid[1]) / tall)) continue;
     sprig(ctx, x, y, Math.atan2(v, u) + (speck(luck, i) - 0.5) * 1.3, leaf * (0.75 + 0.6 * speck(i, luck)));
   }
   scratch(ctx, pal, eye, seen);
@@ -1755,7 +1858,7 @@ function sprig(ctx, x, y, a, long) {
 }
 
 function bush(ctx, x, y, w, seed, pal, eye) {
-  const seen = eye.see(w, 5, 9);
+  const seen = eye.see(w, 2.8, 4.6);
   if (!seen || !eye.near(x, y - w * 0.4, w * 1.5)) return;
   shaded(ctx, x, y, w * 0.8, pal, eye);
   leaves(ctx, [[-0.2, 0.36, 0.3], [0.24, 0.3, 0.26], [-0.02, 0.24, 0.24]].map(([u, v, r], i) => [x + (u + 0.12 * (speck(seed, i) - 0.5)) * w, y - v * w, r * w * (0.85 + 0.3 * speck(i, seed))]), 19, seed, pal, eye, seen);
@@ -1768,7 +1871,7 @@ const CROWNS = [
   [[-0.04, 0.98, 0.29], [-0.44, 0.84, 0.27], [0.43, 0.87, 0.27], [-0.22, 0.7, 0.24], [0.25, 0.68, 0.24]],
 ];
 function fruit(ctx, x, y, w, seed, pal, eye, form = 0) {
-  const seen = eye.see(w, 5, 9);
+  const seen = eye.see(w, 2.8, 4.6);
   if (!seen || !eye.near(x, y - w * 0.8, w * 1.4)) return;
   const near = eye.see(w, 14, 28);
   const lean = (speck(seed, 9) - 0.5) * 0.2 * w;
@@ -1814,7 +1917,7 @@ function fruit(ctx, x, y, w, seed, pal, eye, form = 0) {
 // Pales on two rails, along a line of points. From afar only some of the
 // pales can be told apart.
 function fence(ctx, line, pal, eye, high = 0.45) {
-  const seen = eye.see(high, 2.2, 4.5);
+  const seen = eye.see(high, 1, 2);
   if (!seen) return;
   const pales = [[], [], []];
   ctx.beginPath();
@@ -1841,7 +1944,7 @@ function fence(ctx, line, pal, eye, high = 0.45) {
 
 // Two rails from post to post.
 function rails(ctx, line, pal, eye) {
-  const seen = eye.see(0.5, 2.2, 4.5);
+  const seen = eye.see(0.5, 1.1, 2.2);
   if (!seen) return;
   const posts = [];
   ctx.beginPath();
@@ -1861,7 +1964,7 @@ function rails(ctx, line, pal, eye) {
 
 // Hurdles of woven hazel.
 function hurdles(ctx, line, pal, eye) {
-  const seen = eye.see(0.45, 2.2, 4.5);
+  const seen = eye.see(0.45, 1, 2);
   if (!seen) return;
   const near = eye.see(0.12, 1.4, 2.6);
   band(ctx, line.map((v, i) => v - (i % 2) * 0.42), line, tinted(pal.soft, pal.card, 0.32), seen);
@@ -1886,7 +1989,7 @@ function hurdles(ctx, line, pal, eye) {
 
 // A low wall of loose stones.
 function drystone(ctx, line, pal, eye) {
-  const seen = eye.see(0.4, 2.2, 4.5);
+  const seen = eye.see(0.4, 1, 2);
   if (!seen) return;
   const top = line.map((v, i) => v - (i % 2) * 0.38);
   band(ctx, top, line, pal.card, seen);
@@ -1907,7 +2010,7 @@ const FENCES = { pales: fence, rails, hurdles, drystone };
 // Beds of vegetables, one behind the other, with a fence around them. In hamlets there
 // are also flowers and vines.
 function garden(ctx, x, y, w, seed, pal, eye, { rows = 3, lean = 1, made = 'pales', crops = 4 } = {}) {
-  const seen = eye.see(w, 9, 16);
+  const seen = eye.see(w, 4.5, 8);
   if (!seen || !eye.near(x + w / 2, y, w + 2)) return;
   const deep = rows * 0.95 + 0.55;
   const near = eye.see(0.3, 2.6, 5);
@@ -1918,6 +2021,8 @@ function garden(ctx, x, y, w, seed, pal, eye, { rows = 3, lean = 1, made = 'pale
   for (let row = 0; row < rows; row++) {
     const v = deep - 0.85 - row * 0.95;
     fill(ctx, [...at(0.15, v - 0.3), ...at(w - 0.15, v - 0.3), ...at(w - 0.15, v + 0.3), ...at(0.15, v + 0.3)], pal.shade, seen);
+    const small = (1 - near) * seen;
+    hatching(ctx, w - 0.3, 2.2, 0.8 * small, pal, eye, (u) => dash(ctx, at(0.25 + u, v - 0.1), at(0.25 + u, v + 0.5 + 0.5 * speck(u, row))));
     if (!near) continue;
     const crop = Math.floor(speck(seed, row) * crops);
     const n = Math.round(w / [0.34, 0.26, 0.4, 0.42, 0.22, 0.36][crop]);
@@ -1999,13 +2104,13 @@ function timber(ctx, { x, y, size, seed, breed }, pal, eye) {
   ctx.translate(x * (1 - SMALL), y * (1 - SMALL));
   ctx.scale(SMALL, SMALL);
   const { k, px, pen } = eye;
-  tree(ctx, { x, y, w: size / 0.36 / SMALL, seed, breed }, pal, Object.assign(Object.create(eye), { k: k * SMALL, px: px / SMALL, pen: pen / SMALL, zoom: 1.6, box: null }));
+  tree(ctx, { x, y, w: size / 0.36 / SMALL, seed, breed }, pal, Object.assign(Object.create(eye), { k: k * SMALL, px: px / SMALL, pen: (pen / SMALL) * mix(0.75, 1, eye.see(size, 14, 26)), zoom: 1.6, box: null }));
   ctx.restore();
 }
 
 // A poplar, whose branches all reach up.
 function poplar(ctx, x, y, w, seed, pal, eye) {
-  const seen = eye.see(w, 5, 9);
+  const seen = eye.see(w, 2.8, 4.6);
   if (!seen || !eye.near(x, y - w * 1.2, w * 1.6)) return;
   const [half, tall, lean] = [0.34 * w, 2.15 * w, 0.2 * w * (speck(seed, 9) - 0.5)];
   // Across it from -1 to 1, and up it from the lowest leaves to the top.
@@ -2048,7 +2153,7 @@ function poplar(ctx, x, y, w, seed, pal, eye) {
 // begins, how high, how wide it is and how long. Each hangs before the ones named sooner.
 const BUNCHES = [[-0.48, 1, 0.23, 0.74], [0.49, 0.96, 0.24, 0.7], [0.02, 1.44, 0.34, 1], [-0.28, 1.24, 0.27, 0.9], [0.32, 1.19, 0.28, 0.92], [0.05, 1, 0.24, 0.64]];
 function willow(ctx, x, y, w, seed, pal, eye) {
-  const seen = eye.see(w, 5, 9);
+  const seen = eye.see(w, 2.8, 4.6);
   if (!seen || !eye.near(x, y - w * 0.8, w * 1.4)) return;
   shaded(ctx, x, y, w * 0.8, pal, eye);
   const at = (list) => list.map((v, i) => (i % 2 ? y : x) + v * w);
@@ -2103,7 +2208,7 @@ function willow(ctx, x, y, w, seed, pal, eye) {
 
 // A pond with reeds on its far side.
 function pond(ctx, { x, y, wide, deep, seed, turn }, pal, eye) {
-  const seen = eye.see(wide, 5, 10);
+  const seen = eye.see(wide, 2, 4);
   if (!seen) return;
   const shore = Array.from({ length: 25 }, (_, i) => (i * Math.PI) / 12).flatMap((a) => {
     const far = 0.92 + 0.06 * Math.sin(a * 3 + seed) + 0.04 * Math.sin(a * 5 + 2 * seed);
@@ -2130,21 +2235,21 @@ function reed(ctx, x, y, seed, i) {
 }
 
 // The stones a granary stands on, so that no mouse comes in.
-function stilts(ctx, { x, y, r, turn, long, grow }, pal, eye) {
+function stilts(ctx, { x, y, r, turn, long }, pal, eye) {
   const back = [turn * ASIDE * long, -UP * long];
   const under = [x - r, y, x + r, y, x + r + Math.max(0, back[0]), y + (turn > 0 ? back[1] : 0), x + r, y + 0.26, x - r, y + 0.26, x - r + Math.min(0, back[0]), y + (turn < 0 ? back[1] : 0)];
-  fill(ctx, under, tinted(pal.shade, pal.land, 2), grow);
+  fill(ctx, under, tinted(pal.shade, pal.land, 2));
   const far = x + turn * (r - 0.1) + back[0];
   const feet = [[far, y + back[1]], [x - r + 0.14, y], [x, y], [x + r - 0.14, y]].map(([a, b]) => [a - 0.09, b + 0.34, a - 0.06, b + 0.1, a - 0.18, b + 0.07, a - 0.12, b - 0.03, a + 0.12, b - 0.03, a + 0.18, b + 0.07, a + 0.06, b + 0.1, a + 0.09, b + 0.34]);
-  for (const f of feet) fill(ctx, f, pal.card, grow);
-  outline(ctx, feet, pal, eye, { width: 0.35, alpha: grow });
+  for (const f of feet) fill(ctx, f, pal.card);
+  outline(ctx, feet, pal, eye, { width: 0.35 });
 }
 
 // A round tower for doves.
-function dovecote(ctx, { x, y, grow, seed }, pal, eye) {
+function dovecote(ctx, { x, y, seed }, pal, eye) {
   const foot = y - 0.38;
   shaded(ctx, x + 0.4, y, 0.9, pal, eye);
-  tower(ctx, x, foot, { w: 0.6, h: 1.85, hat: 1, grow }, pal, eye);
+  tower(ctx, x, foot, { w: 0.6, h: 1.85, hat: 1 }, pal, eye);
   const seen = eye.see(0.2, 1.5, 3);
   if (!seen) return;
   const round = (u, v) => [x + Math.sin(u) * 0.6, foot - 1.85 + v + 0.24 * Math.cos(u)];
@@ -2179,82 +2284,6 @@ function birds(ctx, x, y, many, seed, pal, eye) {
 const WALK = 1.15; // how high the walk on the town wall is
 const TOOTH = 0.52; // and how high the teeth on it are
 
-const hut = (ctx, x, y, r, pal) => {
-  ctx.beginPath();
-  ctx.rect(x - r, y - r * 1.1, r * 2, r * 1.1);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(x - r * 1.25, y - r * 1.1);
-  ctx.lineTo(x, y - r * 1.1 - r * 1.25);
-  ctx.lineTo(x + r * 1.25, y - r * 1.1);
-  ctx.closePath();
-  ctx.fillStyle = pal.red;
-  ctx.globalAlpha = 0.72;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.stroke();
-  ctx.fillStyle = pal.land;
-};
-
-// From afar a town is a handful of roofs, in a ring if it has a wall.
-function afar(ctx, { x, y, wide, deep, walled, lit, church }, spots, pal, eye) {
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 0.5 * eye.pen;
-  ctx.fillStyle = pal.land;
-  if (walled) chain(ctx, x, y, wide, deep, Math.PI, 2 * Math.PI, pal, eye);
-  spots.forEach(([a, b, r], i) => {
-    hut(ctx, a, b, r, pal);
-    if (lit) {
-      ctx.fillStyle = LIT;
-      ctx.fillRect(a - 0.35, b - r * 0.75, 0.7, 0.7);
-      ctx.fillStyle = pal.land;
-    }
-    if (!church || i !== spots.length >> 1) return;
-    hut(ctx, x + 2.4, y + 0.8, 1.7, pal);
-    ctx.beginPath();
-    ctx.rect(x - 1, y - 4.6, 2, 5.4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x - 1.3, y - 4.6);
-    ctx.lineTo(x, y - 9.4);
-    ctx.lineTo(x + 1.3, y - 4.6);
-    ctx.closePath();
-    ctx.fillStyle = pal.red;
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = pal.land;
-  });
-  if (!walled) return;
-  chain(ctx, x, y, wide, deep, 0, Math.PI, pal, eye);
-  ctx.fillStyle = pal.card;
-  for (const a of [0, 0.5, 1, 1.35, 1.65]) {
-    ctx.beginPath();
-    ctx.rect(x + Math.cos(a * Math.PI) * wide - 0.9, y + Math.sin(a * Math.PI) * deep - 3, 1.8, 3.5);
-    ctx.fill();
-    ctx.stroke();
-  }
-}
-
-// A wall from afar: a line with a pattern in it.
-function chain(ctx, x, y, wide, deep, from, to, pal, { pen }, alpha = 1) {
-  ctx.globalAlpha = alpha;
-  ctx.beginPath();
-  ctx.ellipse(x, y, wide, deep, 0, from, to);
-  ctx.lineWidth = 1.9 * pen;
-  ctx.strokeStyle = pal.ink;
-  ctx.stroke();
-  ctx.strokeStyle = pal.card;
-  ctx.lineWidth = 0.9 * pen;
-  ctx.setLineDash([1.1, 0.7]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 0.5 * pen;
-  ctx.globalAlpha = 1;
-}
-
 const follow = (ctx, line, off = 0) => {
   ctx.moveTo(line[0] + off, line[1] + off);
   for (let i = 2; i < line.length; i += 2) ctx.lineTo(line[i] + off, line[i + 1] + off);
@@ -2265,9 +2294,19 @@ const follow = (ctx, line, off = 0) => {
 // ring seen from above, so equal turns are equal steps.
 function rampart(ctx, { x, y, wide, deep, seed }, ours, pal, eye) {
   if (!eye.near(x, y + (ours ? wide - 2 : 2 - wide), wide + 1)) return;
-  const grow = grown(eye);
   const from = ours ? 0 : Math.PI;
-  if (grow < 1) chain(ctx, x, y, wide, deep, from, from + Math.PI, pal, eye, 1 - grow);
+  if (tiny(eye)) {
+    // From afar it is a band between two lines.
+    const [out, foot] = ours ? [0.3, 0.4] : [-0.45, 0.35];
+    const line = (up, back) => ctx.ellipse(x, y - up, wide + out, deep + out / 2, 0, back ? from + Math.PI : from, back ? from : from + Math.PI, back);
+    ctx.beginPath();
+    line(WALK + 0.14, false);
+    line(-foot, true);
+    ctx.closePath();
+    ctx.fillStyle = pal.card;
+    ctx.fill();
+    return scratch(ctx, pal, eye);
+  }
   const at = (a, up, out = 0) => [x + Math.cos(a) * (wide + out), y + Math.sin(a) * (deep + out / 2) - up];
   const run = (up, out, a = from, b = from + Math.PI, n = 32) => {
     const line = [];
@@ -2302,23 +2341,23 @@ function rampart(ctx, { x, y, wide, deep, seed }, ours, pal, eye) {
   const face = ours ? 0.3 : -0.45;
   const [walk, foot] = [run(WALK, face), run(-0.4, face + 0.1)];
   if (!ours) {
-    band(ctx, line, walk, pal.card, grow);
+    band(ctx, line, walk, pal.card);
     ctx.beginPath();
     follow(ctx, line);
     if (block) follow(ctx, run(WALK, edge));
-    scratch(ctx, pal, eye, grow);
+    scratch(ctx, pal, eye);
   }
-  band(ctx, ours ? line : walk, foot, pal.card, grow);
+  band(ctx, ours ? line : walk, foot, pal.card);
   // It bends away from the light.
   const dark = ours ? [0, 1.55] : [Math.PI, 4.6];
   for (let i = 1; i <= 4; i++) {
     const to = dark[0] + ((dark[1] - dark[0]) * i) / 4;
-    band(ctx, run(ours ? low : WALK, face, dark[0], to, 12), run(-0.4, face + 0.1, dark[0], to, 12), pal.shade, grow * (ours ? 0.45 : 0.33));
+    band(ctx, run(ours ? low : WALK, face, dark[0], to, 12), run(-0.4, face + 0.1, dark[0], to, 12), pal.shade, (ours ? 0.45 : 0.33));
   }
   const spot = (u, v) => at(from + u / wide, WALK - v, face + 0.05 * v);
   courses(ctx, spot, { deep: WALK + 0.38, from: () => 0, to: () => Math.PI * wide, step: 0.31, each: 0.6, bare: 0, seed }, pal, eye);
   const long = (dark[1] - dark[0]) * wide * 0.85;
-  hatching(ctx, long, 2.6, 0.6 * eye.see(1, 5, 9), pal, eye, (u) => {
+  hatching(ctx, long, 2.4, 0.7 * eye.see(1, 1.5, 3), pal, eye, (u) => {
     const tall = (WALK + 0.4) * (1 - u / long) * (0.75 + 0.4 * speck(u, seed));
     dash(ctx, at(dark[0] + u / wide, WALK, face), at(dark[0] + u / wide, WALK - tall, face));
   });
@@ -2329,12 +2368,19 @@ function rampart(ctx, { x, y, wide, deep, seed }, ours, pal, eye) {
     follow(ctx, foot, o);
   }
   if (ours && block) follow(ctx, run(WALK - 0.04, edge));
-  scratch(ctx, pal, eye, grow);
+  scratch(ctx, pal, eye);
   if (ours) foundations(ctx, at, wide, seed, n, pal, eye);
 }
 
 // Slits to shoot through, ivy, and the grass along the foot of the wall.
 function foundations(ctx, at, wide, seed, n, pal, eye) {
+  // The shadow of a small wall lies on the ground to the right.
+  ctx.beginPath();
+  for (let i = 0; i < 9; i++) {
+    const [u, v] = at(Math.asin(i / 9), -0.35, 0.5);
+    dash(ctx, [u, v], [u + 0.7 + 1.1 * speck(seed, i), v]);
+  }
+  scratch(ctx, pal, eye, 0.8 * sketch(eye, 1, 1.3, 2.4, 6, 11));
   const step = Math.PI / n;
   const slits = eye.see(0.3, 2.4, 4.5);
   if (!slits) return;
@@ -2362,9 +2408,19 @@ function foundations(ctx, at, wide, seed, n, pal, eye) {
 }
 
 // A round tower with a roof like a hat. From afar it is a plain box.
-function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, grow = 1, open = false } = {}, pal, eye) {
+function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, open = false } = {}, pal, eye) {
   if (!eye.near(x, y - 2, 4)) return;
-  const bulge = 0.3 * grow;
+  if (tiny(eye)) {
+    const roof = open ? [x - w - 0.15, y - h - 0.5, x + w + 0.15, y - h - 0.5, x + w + 0.15, y - h, x - w - 0.15, y - h] : [x - w - 0.28, y - h + 0.15, x, y - h - hat, x + w + 0.28, y - h + 0.15];
+    const body = [x - w, y - h, x - w, y + 0.5, x + w, y + 0.5, x + w, y - h];
+    flat(ctx, body, pal.card);
+    flat(ctx, [x + 0.2 * w, y - h, x + 0.2 * w, y + 0.5, x + w, y + 0.5, x + w, y - h], pal.shade);
+    flat(ctx, roof, open ? pal.card : tinted(pal.red, pal.land, 0.72));
+    ctx.beginPath();
+    for (const l of [body, roof]) follow(ctx, [...l, l[0], l[1]]);
+    return scratch(ctx, pal, eye);
+  }
+  const bulge = 0.3;
   const body = (off = 0) => {
     const [a, b] = [x + off, y + off];
     ctx.moveTo(a - w, b - h);
@@ -2383,13 +2439,13 @@ function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, grow = 1, open
     follow(ctx, [...round(t, -0.2), ...round(1.57, -0.2), ...round(1.57, h + 0.35)]);
     bow(ctx, round((t + 1.57) / 2, h + 0.42), round(t, h + 0.4));
     ctx.fillStyle = pal.shade;
-    ctx.globalAlpha = 0.6 * grow;
+    ctx.globalAlpha = 0.6;
     ctx.fill();
   }
   ctx.globalAlpha = 1;
   courses(ctx, round, { deep: h + 0.4, from: () => -1.5, to: () => 1.5, step: 0.31, each: 0.42, bare: 0.1, sight: 0.9, seed: speck(x, y) * 999 }, pal, eye);
   const near = eye.see(w, 5, 9);
-  hatching(ctx, 0.95, 2.4, 0.55 * near, pal, eye, (u) => {
+  hatching(ctx, 0.95, 2.4, 0.7 * eye.see(w, 1.4, 2.8), pal, eye, (u) => {
     dash(ctx, round(1.52 - u, 0.1), round(1.52 - u, 0.1 + (h + 0.2) * (1 - u) * (0.7 + 0.3 * speck(u, x))));
   });
   const off = nib(0.5, eye);
@@ -2397,7 +2453,6 @@ function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, grow = 1, open
   body();
   if (off) body(off);
   scratch(ctx, pal, eye);
-  if (!grow) return;
   const slit = eye.see(0.5, 2.5, 5);
   if (slit) {
     ctx.beginPath();
@@ -2416,16 +2471,16 @@ function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, grow = 1, open
     }
     scratch(ctx, pal, eye, near);
   }
-  press(ctx, [[x + w, y - h, x + w, y + 0.35]], pal, eye, grow, 0.9);
-  if (open) return crown(ctx, x, y - h, w + 0.16, grow, pal, eye);
+  press(ctx, [[x + w, y - h, x + w, y + 0.35]], pal, eye, 1, 0.9);
+  if (open) return crown(ctx, x, y - h, w + 0.16, pal, eye);
   const brim = w + 0.28;
   const cone = [x - brim, y - h + 0.12, x, y - h - hat, x + brim, y - h + 0.12, x + brim * 0.5, y - h + 0.36, x - brim * 0.5, y - h + 0.36];
-  fill(ctx, cone, tinted(pal.red, pal.land, 0.66), grow);
-  for (const t of [0.1, 0.5]) fill(ctx, [x, y - h - hat, x + brim, y - h + 0.12, x + brim * 0.5, y - h + 0.36, x + brim * t, y - h + 0.38], pal.shade, 0.75 * grow);
+  fill(ctx, cone, tinted(pal.red, pal.land, 0.66));
+  for (const t of [0.1, 0.5]) fill(ctx, [x, y - h - hat, x + brim, y - h + 0.12, x + brim * 0.5, y - h + 0.36, x + brim * t, y - h + 0.38], pal.shade, 0.75);
   const tall = hat + 0.3;
   courses(ctx, (u, v) => [x + (u * brim * v) / tall, y - h - hat + v + 0.26 * Math.sqrt(1 - u * u) * (v / tall)], { deep: tall, from: () => -1, to: () => 1, step: 0.28, each: 0.22, bare: 0.4, seed: 3 + x }, pal, eye);
-  outline(ctx, [cone], pal, eye, { alpha: grow });
-  press(ctx, [[x, y - h - hat, x + brim * 0.5, y - h - hat / 2 + 0.06, x + brim, y - h + 0.12], [x - brim * 0.5, y - h + 0.36, x + brim * 0.5, y - h + 0.36, x + brim, y - h + 0.12]], pal, eye, grow, 0.8);
+  outline(ctx, [cone], pal, eye);
+  press(ctx, [[x, y - h - hat, x + brim * 0.5, y - h - hat / 2 + 0.06, x + brim, y - h + 0.12], [x - brim * 0.5, y - h + 0.36, x + brim * 0.5, y - h + 0.36, x + brim, y - h + 0.12]], pal, eye, 1, 0.8);
   if (!near) return;
   ctx.beginPath();
   ctx.arc(x, y - h - hat - 0.1, 0.09, 0, 7);
@@ -2435,8 +2490,24 @@ function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, grow = 1, open
   ctx.globalAlpha = 1;
 }
 
+// A square one, whose roof has four sides.
+function bastion(ctx, x, y, { lit = false } = {}, pal, eye) {
+  if (!eye.near(x, y - 2, 4)) return;
+  const [foot, half, back] = [y + 0.6, 0.85, 0.5];
+  const top = foot - 3.6;
+  shaft(ctx, { x, foot, half, tall: 3.6, back, seed: speck(x, y) * 999 }, pal, eye);
+  windows(ctx, plane(x, foot, 1, 0, 0, -1), [[-0.12, 2.3, 0.24, 0.6]], { lit, sharp: true }, pal, eye);
+  const tip = [x + back / 2, top - 1.9];
+  const front = [x - 1.1, top + 0.1, ...tip, x + 1.1, top + 0.1];
+  const right = [x + 1.1, top + 0.1, ...tip, x + 1.1 + back, top + 0.1 - back * LIFT];
+  fill(ctx, right, tinted(pal.ink, tinted(pal.red, pal.land, 0.7), 0.25));
+  roofing(ctx, front, (u, v) => [mix(tip[0], x, v / 2) + u, tip[1] + v], { cover: 'tiles', deep: 2, from: (v) => -0.55 * v, to: (v) => 0.55 * v, bare: 0.4, seed: 3 + x }, true, pal, eye);
+  outline(ctx, [front, right], pal, eye);
+  press(ctx, [[x - 1.1, top + 0.1, x, top + 0.1, x + 1.1, top + 0.1]], pal, eye);
+}
+
 // The top of a tower without a roof, with teeth all around.
-function crown(ctx, x, y, w, grow, pal, eye) {
+function crown(ctx, x, y, w, pal, eye) {
   const tooth = (a, up) => [x + Math.sin(a) * w, y + 0.1 + Math.cos(a) * w * 0.3 - up];
   const high = 0.55 + 0.3 * eye.see(0.43, 1, 2.4);
   const wall = (from) => {
@@ -2450,103 +2521,266 @@ function crown(ctx, x, y, w, grow, pal, eye) {
   };
   const foot = (from) => Array.from({ length: 9 }, (_, i) => tooth(from + (i * Math.PI) / 8, 0)).flat();
   const [far, near, low] = [wall(Math.PI / 2), wall(-Math.PI / 2), foot(-Math.PI / 2)];
-  band(ctx, far, foot(Math.PI / 2), tinted(pal.shade, pal.card, 2), grow);
-  band(ctx, near, low, pal.card, grow);
-  band(ctx, near.slice(high > 0.55 ? 26 : 8), low.slice(8), pal.shade, grow);
+  band(ctx, far, foot(Math.PI / 2), tinted(pal.shade, pal.card, 2));
+  band(ctx, near, low, pal.card);
+  band(ctx, near.slice(high > 0.55 ? 26 : 8), low.slice(8), pal.shade);
   ctx.beginPath();
   for (const l of [far, near, low]) follow(ctx, l);
   follow(ctx, near, nib(0.5, eye));
-  scratch(ctx, pal, eye, grow);
+  scratch(ctx, pal, eye);
 }
 
-// The steeple of the church, with bells, a clock and a cock.
-function steeple(ctx, { x, y, lit, seed, grow }, pal, eye) {
+// The steeple of the church, with bells, a clock and a cock. How it ends is up to the town.
+const SPIRES = {
+  spire: { tall: 5.4, tip: 4.8, line: [1.3, 0, 0, -4.8, -1.3, 0] },
+  saddle: { tall: 6.9, tip: 2.1, line: [1.55, -0.27, 1.48, -2.1, -0.92, -2.1, -1.2, 0.1] },
+  onion: { tall: 6.9, tip: 3.3, line: [1.1, 0, 0.85, -0.4, 1.3, -1.2, 0.85, -2, 0.1, -3.3, -0.85, -2, -1.3, -1.2, -0.85, -0.4, -1.1, 0] },
+  battle: { tall: 7.4, line: [1.75, -0.1, 1.75, -1.1, 1.2, -0.85, -1.2, -0.85, -1.2, 0.1] },
+};
+function steeple(ctx, { x, y, lit, seed, spire }, pal, eye) {
   if (!eye.near(x, y - 5, 7)) return;
-  const [foot, top] = [y + 0.8, y - 4.6];
-  const body = [x - 1, foot, x - 1, top, x + 1, top, x + 1, foot];
-  const flank = [x + 1, foot, x + 1, top, x + 1.55, top - 0.27, x + 1.55, foot - 0.27];
-  fill(ctx, flank, tinted(pal.shade, pal.land, 1.8), grow);
-  hatching(ctx, 5.2, 2.8, 0.6 * eye.see(1, 5, 9), pal, eye, (u) => follow(ctx, [x + 1, foot - u, x + 1.55, foot - u - 0.27]));
-  outline(ctx, [flank], pal, eye, { alpha: grow });
-  fill(ctx, body, pal.land);
+  const { tall, tip } = SPIRES[spire];
+  const [foot, top] = [y + 0.8, y + 0.8 - tall];
+  shaft(ctx, { x, foot, half: 1, tall, back: 0.55, seed: seed + 11 }, pal, eye);
   const at = plane(x, foot, 1, 0, 0, -1);
-  courses(ctx, at, { deep: 5.4, from: () => -1, to: () => 1, step: 0.3, each: 0.5, bare: -0.2, seed: seed + 11 }, pal, eye);
-  outline(ctx, [body], pal, eye);
   const near = eye.see(1, 3, 6);
-  if (near) {
-    // Bells behind two openings, and a slit below.
+  // Bells behind two openings, and a slit below.
+  const dark = eye.see(1, 1.2, 2.2);
+  if (dark) {
     ctx.beginPath();
-    arch(ctx, at, -0.62, 4.1, 0.5, 0.98, 0.6);
-    arch(ctx, at, 0.12, 4.1, 0.5, 0.98, 0.6);
+    arch(ctx, at, -0.62, tall - 1.3, 0.5, 0.98, 0.6);
+    arch(ctx, at, 0.12, tall - 1.3, 0.5, 0.98, 0.6);
     arch(ctx, at, -0.14, 1.75, 0.28, 0.72, 0.6);
     ctx.fillStyle = pal.ink;
-    ctx.globalAlpha = near * 0.85;
+    ctx.globalAlpha = dark * 0.85;
     ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (near) {
     if (lit) {
       ctx.beginPath();
       arch(ctx, at, -0.14, 1.75, 0.28, 0.72, 0.6);
       ctx.fillStyle = LIT;
+      ctx.globalAlpha = near;
       ctx.fill();
     }
     ctx.beginPath();
     for (const u of [-0.37, 0.37]) {
-      go(ctx, at(u - 0.13, 4.38));
-      bow(ctx, at(u - 0.06, 4.8), at(u, 4.8));
-      bow(ctx, at(u + 0.06, 4.8), at(u + 0.13, 4.38));
+      go(ctx, at(u - 0.13, tall - 1.02));
+      bow(ctx, at(u - 0.06, tall - 0.6), at(u, tall - 0.6));
+      bow(ctx, at(u + 0.06, tall - 0.6), at(u + 0.13, tall - 1.02));
     }
     ctx.fillStyle = pal.card;
     ctx.globalAlpha = near;
     ctx.fill();
     ctx.beginPath();
-    for (const v of [1.4, 2.65, 3.9]) beam(ctx, at, [-1.08, v, 1.08, v, 0.13]);
-    for (let v = 0.02, i = 0; v < 5.2; v += 0.3, i++) for (const s of [-1, 1]) piece(ctx, at, s > 0 ? 1 - (i % 2 ? 0.38 : 0.24) : -1, v, i % 2 ? 0.38 : 0.24, 0.27);
+    for (const v of [tall - 4, tall - 2.75, tall - 1.5]) beam(ctx, at, [-1.08, v, 1.08, v, 0.13]);
+    quoins(ctx, at, 1, tall - 0.2);
     ctx.fill();
     scratch(ctx, pal, eye, near);
-    clock(ctx, x, foot - 3.27, seed, pal, eye, near);
   }
+  clock(ctx, x, top + 2.13, seed, pal, eye, eye.see(1, 2, 3.6));
   // Buttresses hold its corners.
   const prop = [x - 1.3, foot, x - 1.24, foot - 1, x - 1.12, foot - 1.15, x - 1.12, foot - 2.2, x - 0.84, foot - 2.5, x - 0.84, foot];
   fill(ctx, prop, pal.card, near);
   outline(ctx, [prop], pal, eye, { width: 0.4, alpha: near });
-  const spire = [x - 1.3, top, x, top - 4.8, x + 1.3, top];
-  fill(ctx, spire, pal.red);
-  const dark = [x + 0.45, top, x, top - 4.8, x + 1.3 + 0.35 * grow, top - 0.2 * grow, x + 1.3, top];
-  fill(ctx, dark, tinted(pal.ink, pal.red, 0.3), grow);
-  courses(ctx, (u, v) => [x + u, top - 4.8 + v], { deep: 4.8, from: (v) => -v * 0.27, to: (v) => v * 0.29, step: 0.28, each: 0.22, bare: 0.3, seed: 8 }, pal, eye);
-  outline(ctx, [spire], pal, eye);
-  outline(ctx, [dark], pal, eye, { width: 0.4, alpha: grow });
+  CAPS[spire](ctx, x, top, pal, eye, near);
   if (!near) return;
-  // A small window in the spire, and what stands on top of it.
-  fill(ctx, [x - 0.62, top - 1, x - 0.62, top - 1.5, x - 0.36, top - 1.95, x - 0.1, top - 1.5, x - 0.1, top - 1], pal.card, near);
-  outline(ctx, [[x - 0.62, top - 1, x - 0.62, top - 1.5, x - 0.36, top - 1.95, x - 0.1, top - 1.5, x - 0.1, top - 1]], pal, eye, { width: 0.4, alpha: near });
-  ctx.beginPath();
-  arch(ctx, plane(x - 0.36, top - 1.02, 1, 0, 0, -1), -0.14, 0, 0.28, 0.5, 0.5);
-  ctx.fillStyle = pal.ink;
-  ctx.globalAlpha = near;
-  ctx.fill();
-  ctx.beginPath();
-  follow(ctx, [x, top - 4.7, x, top - 5.95]);
-  follow(ctx, [x - 0.28, top - 5.3, x + 0.28, top - 5.3]);
-  scratch(ctx, pal, eye, near);
-  put(ctx, COCK, x, top - 5.9, pal, eye, { turn: seed % 2 ? 1 : -1 });
+  if (tip) {
+    // What stands on top of it.
+    const [a, b] = [x + (spire === 'saddle' ? 0.28 : 0), top - tip];
+    ctx.beginPath();
+    follow(ctx, [a, b + 0.1, a, b - 1.15]);
+    follow(ctx, [a - 0.28, b - 0.5, a + 0.28, b - 0.5]);
+    scratch(ctx, pal, eye, near);
+    put(ctx, COCK, a, b - 1.1, pal, eye, { turn: seed % 2 ? 1 : -1 });
+  }
   if (seed % 3 === 0) birds(ctx, x + 1.4, top - 4, 6, seed, pal, eye);
+}
+
+// Squared stones at both corners of a tower.
+function quoins(ctx, at, half, tall) {
+  for (let v = 0.02, i = 0; v < tall; v += 0.3, i++) for (const s of [-1, 1]) {
+    const w = i % 2 ? 0.38 : 0.24;
+    piece(ctx, at, s > 0 ? half - w : -half, v, w, 0.27);
+  }
+}
+
+// A square tower up to where its roof begins. It goes back so far to the side.
+const LIFT = UP / ASIDE;
+function shaft(ctx, { x, foot, half, tall, back, seed }, pal, eye) {
+  const [right, top] = [x + half, foot - tall];
+  const body = [x - half, foot, x - half, top, right, top, right, foot];
+  const flank = [right, foot, right, top, right + back, top - back * LIFT, right + back, foot - back * LIFT];
+  fill(ctx, flank, tinted(pal.shade, pal.land, 1.8));
+  hatching(ctx, tall - 0.2, 2.8, 0.75 * eye.see(1, 1.5, 3), pal, eye, (u) => follow(ctx, [right, foot - u, right + back, foot - u - back * LIFT]));
+  outline(ctx, [flank], pal, eye);
+  fill(ctx, body, pal.land);
+  const at = plane(x, foot, 1, 0, 0, -1);
+  courses(ctx, at, { deep: tall, from: () => -half, to: () => half, step: 0.3, each: 0.5, bare: -0.2, seed }, pal, eye);
+  const small = sketch(eye, half, 1, 2, 5, 9);
+  hatching(ctx, 0.8 * half, 1.9, 0.7 * small, pal, eye, (u) => {
+    dash(ctx, at(half - u - 0.12, tall * (1 - 0.15 * speck(u, seed))), at(half - u - 0.12, (tall * 0.7 * u) / half + 0.5 * speck(seed, u)));
+  });
+  outline(ctx, [body], pal, eye);
+}
+
+// Teeth on a square tower.
+function teeth(ctx, x, top, half, back, pal, eye) {
+  const [wide, n] = [half + 0.2, Math.round(half * 3)];
+  const edge = (ax, ay, bx, by, many) => {
+    const line = [ax, ay + 0.15];
+    for (let i = 0; i < many; i++) for (const [t, up] of [[i, 0.85], [i + 0.58, 0.85], [i + 0.58, 0.45], [i + 1, 0.45]]) {
+      const k = Math.min(1, t / (many - 0.42));
+      line.push(ax + (bx - ax) * k, ay + (by - ay) * k - up);
+    }
+    return [...line.slice(0, -2), bx, by + 0.15];
+  };
+  const side = edge(x + wide, top, x + wide + back, top - back * LIFT, 2);
+  const front = edge(x - wide, top, x + wide, top, n);
+  for (const [l, color] of [[side, tinted(pal.shade, pal.card, 2.4)], [front, pal.card]]) {
+    ctx.beginPath();
+    follow(ctx, l);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    scratch(ctx, pal, eye);
+  }
+  press(ctx, [[x - wide, top + 0.15, x, top + 0.15, x + wide, top + 0.15]], pal, eye, 1, 0.7);
+}
+
+// A flag on a pole.
+function flag(ctx, x, y, pal, eye) {
+  ctx.beginPath();
+  follow(ctx, [x, y, x, y - 1.9]);
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = Math.max(hair(eye), 0.07);
+  ctx.stroke();
+  fill(ctx, [x, y - 1.9, x + 1.05, y - 1.62, x + 0.8, y - 1.42, x + 1, y - 1.18, x, y - 1.1], pal.red);
+  outline(ctx, [[x, y - 1.9, x + 1.05, y - 1.62, x + 0.8, y - 1.42, x + 1, y - 1.18, x, y - 1.1]], pal, eye, { width: 0.3 });
+}
+
+const CAPS = {
+  spire(ctx, x, top, pal, eye, near) {
+    const spire = [x - 1.3, top, x, top - 4.8, x + 1.3, top];
+    fill(ctx, spire, pal.red);
+    const dark = [x + 0.45, top, x, top - 4.8, x + 1.65, top - 0.2, x + 1.3, top];
+    fill(ctx, dark, tinted(pal.ink, pal.red, 0.3));
+    courses(ctx, (u, v) => [x + u, top - 4.8 + v], { deep: 4.8, from: (v) => -v * 0.27, to: (v) => v * 0.29, step: 0.28, each: 0.22, bare: 0.3, seed: 8 }, pal, eye);
+    outline(ctx, [spire], pal, eye);
+    outline(ctx, [dark], pal, eye, { width: 0.4 });
+    if (!near) return;
+    // A small window.
+    fill(ctx, [x - 0.62, top - 1, x - 0.62, top - 1.5, x - 0.36, top - 1.95, x - 0.1, top - 1.5, x - 0.1, top - 1], pal.card, near);
+    outline(ctx, [[x - 0.62, top - 1, x - 0.62, top - 1.5, x - 0.36, top - 1.95, x - 0.1, top - 1.5, x - 0.1, top - 1]], pal, eye, { width: 0.4, alpha: near });
+    ctx.beginPath();
+    arch(ctx, plane(x - 0.36, top - 1.02, 1, 0, 0, -1), -0.14, 0, 0.28, 0.5, 0.5);
+    ctx.fillStyle = pal.ink;
+    ctx.globalAlpha = near;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  },
+  // A roof like that of a house, with a gable on the right.
+  saddle(ctx, x, top, pal, eye) {
+    const gable = [x + 1, top, x + 1.28, top - 2, x + 1.55, top - 0.27];
+    fill(ctx, gable, tinted(pal.shade, pal.land, 1.8));
+    outline(ctx, [gable], pal, eye, { width: 0.4 });
+    const roof = [x - 1.2, top + 0.12, x - 0.92, top - 2.1, x + 1.48, top - 2.1, x + 1.2, top + 0.12];
+    const [at, o] = [(u, v) => [x + 0.28 - v * 0.126 + u, top - 2.1 + v], { deep: 2.22, from: () => -1.2, to: () => 1.2, step: 0.28, each: 0.26, bare: 0.3, seed: 31 }];
+    fill(ctx, roof, tinted(pal.red, pal.land, 0.88));
+    slant(ctx, at, o, true, pal, eye);
+    courses(ctx, at, o, pal, eye);
+    outline(ctx, [roof], pal, eye);
+    press(ctx, [[x - 1.2, top + 0.12, x, top + 0.12, x + 1.2, top + 0.12], [x + 1.2, top + 0.12, x + 1.34, top - 1, x + 1.48, top - 2.1]], pal, eye);
+  },
+  onion(ctx, x, top, pal, eye) {
+    // How wide it is on the way up, and the same as a line around it.
+    const bulb = [[1.1, 0], [1.05, 0.22], [0.78, 0.4], [1.02, 0.7], [1.28, 1.15], [1.16, 1.65], [0.72, 2.1], [0.3, 2.45], [0.1, 2.85], [0, 3.3]];
+    const arc = (k) => bulb.flatMap(([w, v]) => [x + w * k, top + 0.1 - v]);
+    const round = (k, off = 0) => {
+      const line = arc(k);
+      ctx.moveTo(line[0] + off, line[1] + off);
+      for (let i = 2; i < line.length - 2; i += 2) ctx.quadraticCurveTo(line[i] + off, line[i + 1] + off, (line[i] + line[i + 2]) / 2 + off, (line[i + 1] + line[i + 3]) / 2 + off);
+      ctx.lineTo(x + off, top - 3.2 + off);
+    };
+    band(ctx, arc(-1), arc(1), pal.red);
+    band(ctx, arc(0.3), arc(1), tinted(pal.ink, pal.red, 0.3));
+    // Ribs, and the ring it stands on.
+    ctx.beginPath();
+    for (const k of eye.see(1, 3, 3.1) ? [-0.72, -0.38, 0, 0.38, 0.72] : [-0.45, 0.3]) round(k);
+    scratch(ctx, pal, eye, 0.8);
+    ctx.beginPath();
+    for (const k of [-1, 1]) for (const off of [0, nib(0.5, eye)]) round(k, off);
+    follow(ctx, [x - 1.1, top + 0.1, x, top + 0.24, x + 1.1, top + 0.1]);
+    follow(ctx, [x - 0.78, top - 0.3, x, top - 0.18, x + 0.78, top - 0.3]);
+    scratch(ctx, pal, eye);
+  },
+  battle(ctx, x, top, pal, eye) {
+    flag(ctx, x + 0.3, top - 0.4, pal, eye);
+    teeth(ctx, x, top, 1, 0.55, pal, eye);
+  },
+};
+
+// The strong tower of a town that was fought over. It stands where a house would.
+const KEEP = { tall: 4.4, back: 0.95 };
+const stout = ({ r }) => Math.min(1.5, 0.85 * r);
+function keep(ctx, o, pal, eye) {
+  const { x, y, lit, seed } = o;
+  const half = stout(o);
+  const { tall, back } = KEEP;
+  cast(ctx, x + half, y, 2, ASIDE, pal, eye);
+  shaft(ctx, { x, foot: y, half, tall, back, seed }, pal, eye);
+  const at = plane(x, y, 1, 0, 0, -1);
+  const seen = eye.see(0.3, 2.4, 4.5);
+  if (seen) {
+    ctx.beginPath();
+    quoins(ctx, at, half, tall - 0.3);
+    ctx.fillStyle = pal.card;
+    ctx.globalAlpha = seen;
+    ctx.fill();
+    scratch(ctx, pal, eye, seen);
+  }
+  windows(ctx, at, [[-0.55, tall - 1.5, 0.3, 0.7], [0.25, tall - 1.5, 0.3, 0.7], [-0.15, tall - 3, 0.3, 0.7]], { lit, sharp: true }, pal, eye);
+  door(ctx, at, -0.35, 0.7, 1.2, { round: true, steps: 2 }, pal, eye);
+  flag(ctx, x + 0.4, y - tall - 0.4, pal, eye);
+  teeth(ctx, x, y - tall, half, back, pal, eye);
+}
+
+// The bell of a market hall hangs in a small turret on its roof.
+function lantern(ctx, o, pal, eye) {
+  const [a, b] = ridge(o, crest(o) * 0.45);
+  const body = [a - 0.36, b + 0.3, a - 0.36, b - 0.72, a + 0.36, b - 0.72, a + 0.36, b + 0.1];
+  const cap = [a - 0.55, b - 0.66, a, b - 1.6, a + 0.55, b - 0.66];
+  fill(ctx, body, pal.land);
+  ctx.beginPath();
+  arch(ctx, plane(a, b, 1, 0, 0, -1), -0.2, 0.08, 0.4, 0.58, 0);
+  ctx.fillStyle = pal.ink;
+  ctx.globalAlpha = 0.8 * eye.see(0.4, 0.8, 1.6);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  fill(ctx, cap, tinted(pal.red, pal.land, 0.8));
+  fill(ctx, [a + 0.12, b - 0.66, a, b - 1.6, a + 0.55, b - 0.66], tinted(pal.ink, pal.red, 0.3));
+  outline(ctx, [body, cap], pal, eye, { width: 0.4 });
 }
 
 const COCK = [['flat', 'ink', 6, [0.46, -0.42, 0.37, -0.47, 0.37, -0.58, 0.31, -0.53, 0.27, -0.61, 0.23, -0.53, 0.17, -0.55, 0.17, -0.42, 0.06, -0.27, -0.09, -0.25, -0.19, -0.35, -0.2, -0.55, -0.3, -0.66, -0.43, -0.64, -0.52, -0.5, -0.5, -0.34, -0.38, -0.46, -0.42, -0.24, -0.26, -0.05, 0, 0.04, 0.2, -0.04, 0.32, -0.22, 0.34, -0.38]]];
 
 function clock(ctx, x, y, seed, pal, eye, seen) {
+  if (!seen) return;
+  const near = eye.see(1, 3, 6);
   ctx.beginPath();
   ctx.arc(x, y, 0.48, 0, 7);
   ctx.fillStyle = pal.card;
   ctx.globalAlpha = seen;
   ctx.fill();
-  ctx.moveTo(x + 0.4, y);
+  scratch(ctx, pal, eye, seen);
+  ctx.beginPath();
   ctx.arc(x, y, 0.4, 0, 7);
   for (let i = 0; i < 12; i++) {
     const a = (i * Math.PI) / 6;
     follow(ctx, [x + Math.cos(a) * 0.34, y + Math.sin(a) * 0.34, x + Math.cos(a) * 0.4, y + Math.sin(a) * 0.4]);
   }
-  scratch(ctx, pal, eye, seen);
+  scratch(ctx, pal, eye, near);
   const a = speck(seed, 1) * 6.28;
   const b = a + 1.6 + speck(1, seed) * 1.8;
   ctx.beginPath();
@@ -2558,10 +2792,10 @@ function clock(ctx, x, y, seed, pal, eye, seen) {
 }
 
 // The gate towards us, between two small towers of its own.
-function gate(ctx, { x, y, lit, grow, seed }, pal, eye) {
+function gate(ctx, { x, y, lit, seed }, pal, eye) {
   if (!eye.near(x, y - 2, 4)) return;
   const box = [x - 0.9, y + 0.5, x - 0.9, y - 3, x + 0.9, y - 3, x + 0.9, y + 0.5];
-  if (grow) for (const s of [-1, 1]) tower(ctx, x + s * 1.42, y + 0.1, { w: 0.56, h: 2.9, hat: 1.5, grow }, pal, eye);
+  for (const s of [-1, 1]) tower(ctx, x + s * 1.42, y + 0.1, { w: 0.56, h: 2.9, hat: 1.5 }, pal, eye);
   fill(ctx, box, pal.card);
   const at = plane(x, y + 0.5, 1, 0, 0, -1);
   courses(ctx, at, { deep: 3.5, from: () => -0.9, to: () => 0.9, step: 0.31, each: 0.5, bare: -0.1, seed: 21 + seed }, pal, eye);
@@ -2615,30 +2849,34 @@ function gate(ctx, { x, y, lit, grow, seed }, pal, eye) {
   ctx.fill();
   scratch(ctx, pal, eye, seen);
   const roof = [x - 1.05, y - 2.9, x - 0.6, y - 4, x + 0.6, y - 4, x + 1.05, y - 2.9];
-  fill(ctx, roof, tinted(pal.red, pal.land, 0.66), grow);
+  fill(ctx, roof, tinted(pal.red, pal.land, 0.66));
   courses(ctx, (u, v) => [x + u, y - 4 + v], { deep: 1.1, from: (v) => -0.6 - v * 0.41, to: (v) => 0.6 + v * 0.41, step: 0.27, each: 0.24, bare: 0.4, seed: 5 }, pal, eye);
-  outline(ctx, [roof], pal, eye, { alpha: grow });
+  outline(ctx, [roof], pal, eye);
 }
 
 // The ruts of a path that loses itself in the grass after a while.
 function ruts(ctx, line, wide, seed, pal, eye, alpha = 0.6) {
   const long = Math.hypot(line[2] - line[0], line[3] - line[1]) + Math.hypot(line[4] - line[2], line[5] - line[3]);
-  const seen = alpha * eye.see(wide, 5, 9);
+  const seen = alpha * eye.see(wide, 1.8, 3.4);
   if (seen < 0.03) return;
   const spot = (t, off) => {
     const [i, j, k] = [(1 - t) * (1 - t), 2 * t * (1 - t), t * t];
     return [i * line[0] + j * line[2] + k * line[4] + off, i * line[1] + j * line[3] + k * line[5] + off * 0.35];
   };
   const n = Math.round(long * 3);
-  ctx.beginPath();
-  for (let r = 0; r < 5; r++) {
-    const off = (r / 4 - 0.5) * wide;
-    for (let i = 0; i < n; i++) {
-      if (speck(seed + i, r * 1.3) < (r % 4 ? 0.5 : 0.25) + 0.7 * (i / n) ** 2) continue;
-      follow(ctx, [...spot(i / n, off), ...spot((i + 0.45) / n, off), ...spot((i + 0.85) / n, off)]);
+  // From afar one only sees its edges.
+  for (const [rows, much] of [[[0, 4], 1], [[1, 2, 3], eye.see(wide, 5, 9)]]) {
+    if (!much) continue;
+    ctx.beginPath();
+    for (const r of rows) {
+      const off = (r / 4 - 0.5) * wide;
+      for (let i = 0; i < n; i++) {
+        if (speck(seed + i, r * 1.3) < (r % 4 ? 0.5 : 0.25) + 0.7 * (i / n) ** 2) continue;
+        follow(ctx, [...spot(i / n, off), ...spot((i + 0.45) / n, off), ...spot((i + 0.85) / n, off)]);
+      }
     }
+    scratch(ctx, pal, eye, seen * much);
   }
-  scratch(ctx, pal, eye, seen);
 }
 
 // Trodden earth from the gate to the square and on to every door.
@@ -2690,6 +2928,8 @@ const YARDS = {
   merchant: ['sacks', 'barrel', 'sacks', 'bench'],
   lodge: ['bush', 'bench', 'bush'],
   church: ['bush'],
+  hall: ['sacks', 'barrel'],
+  keep: ['barrel', 'bench'],
 };
 // How wide to each side and how tall these are.
 const ROOM = { well: [0.7, 1.6], stall: [1.1, 1.5], cart: [1.3, 1.2], hay: [0.8, 1.7], logs: [0.75, 0.6], washing: [1.4, 1.2], bush: [0.7, 0.8], tree: [0.9, 2.6], bench: [0.65, 0.3], trough: [0.6, 0.4], sacks: [0.45, 0.5], barrel: [0.3, 0.6], block: [0.35, 0.7], skep: [0.4, 0.8], dog: [0.35, 0.4], hen: [0.2, 0.3], goose: [0.3, 0.6], cat: [0.2, 0.3], pig: [0.5, 0.5], duck: [0.3, 0.3], horse: [0.9, 1.45], foal: [0.55, 0.9], cow: [0.8, 1.25], calf: [0.5, 0.75], sheep: [0.5, 0.7], lamb: [0.3, 0.4], anvil: [0.4, 0.5], nets: [1.15, 1.55], boat: [1.1, 0.6], keel: [1.25, 0.8], rack: [0.95, 1.4], baskets: [0.55, 0.5], casks: [0.75, 1], table: [1, 0.95], wheel: [0.42, 0.85], frame: [1.2, 1.15], sawbuck: [0.85, 1.15], stack: [0.95, 1.2], trunk: [1.2, 0.55], stump: [0.35, 0.35], grindstone: [0.45, 0.85], millstone: [0.5, 0.85], scarecrow: [0.65, 1.45], oven: [0.7, 1.2], shelter: [1.2, 1.5], wagon: [1.25, 1.6], bell: [0.7, 1.95], maypole: [1.35, 3.6], plough: [1, 0.75], sweep: [1.1, 2], shrine: [0.4, 1.95], column: [0.65, 2.2], pins: [1, 0.5], hearth: [1, 1.7], rear: [1, 1.3], canopy: [1.4, 1.9], booth: [1.1, 1.5], plank: [0.1, 0.5], gardener: [0.7, 1.2], monk: [0.3, 1.2] };
@@ -2732,7 +2972,7 @@ function middle({ x, y, wide, deep }, houses) {
 }
 
 // Where everything in a town stands. It is the same at every zoom.
-function plan({ x, y, size, wide, deep, walled, own }, houses, { square: [a, b] }) {
+function plan({ x, y, size, wide, deep, walled, own, orchard }, houses, { square: [a, b] }) {
   const roll = dice(own + 11);
   const out = [];
   const inside = (u, v, far) => Math.hypot((u - x) / wide, (v - y) / deep) < far;
@@ -2805,6 +3045,10 @@ function plan({ x, y, size, wide, deep, walled, own }, houses, { square: [a, b] 
   some(Math.round(size * 1.8), 0.5, 1, (u, v) => crowd(u, v, roll() < 0.5 ? 1 : 2));
   some(2, 0.4, 0.3, (u, v) => add('dog', u, v));
   some(5, 0.2, 0.2, (u, v) => add('hen', u, v));
+  // Fruit trees in two rows.
+  if (orchard) some(1, 2.6, 2.6, (u, v) => {
+    for (let i = 0; i < 6; i++) add('tree', u - 1.7 + (i % 3) * 1.5 + (i > 2 ? 0.5 : 0), v - (i > 2 ? 0 : 1.1), { size: 1.7 });
+  });
   return out;
 }
 
@@ -2860,16 +3104,60 @@ function roofer(ctx, o, pal, eye) {
   put(ctx, smith, ...at(0.5, 0.66), pal, eye, { turn: -o.turn });
 }
 
+// From afar there is room for the walls, the roof and one thin line around them.
+const tiny = (eye) => !eye.see(1, 1.15);
+function glimpse(ctx, o, pal, eye) {
+  const { x, y, r, turn: s, high, top, long, roof } = o;
+  const [a, b, c] = [s * ASIDE * long, UP * long, crest(o)];
+  const w = 1.15 * r;
+  const wall = [x - s * r, y, x - s * r, y - high, x, y - top, x + s * r, y - high, x + s * r + a, y - b - high, x + s * r + a, y - b, x + s * r, y];
+  const slope = [x, y - top, x + s * ASIDE * c, y - top - UP * c, x + s * w + a, y - b - high, x + s * w, y - high + 0.1];
+  const gable = [x - s * w, y - high + 0.1, x, y - top, x + s * w, y - high + 0.1];
+  const lines = [wall, slope, roof === 'hip' ? [...gable, gable[0], gable[1]] : gable];
+  if (o.wing) {
+    // So far up the sheet the wing is behind the house.
+    const [near, far, foot, up, rise] = [x - s * 0.5 * r, x - s * (r + o.wing), y - UP * 1.1, 0.88 * high, 0.85 * r + UP * 0.8 * r];
+    const [part, ledge] = [[near, foot, far, foot, far, foot - up, near, foot - up], [near, foot - up, far - s * 0.1, foot - up, far + s * 0.4 * r, foot - up - rise, near, foot - up - rise]];
+    flat(ctx, part, o.kind === 'barn' ? pal.soft : pal.land);
+    flat(ctx, ledge, washed(o, true, pal));
+    lines.push(part, ledge);
+  }
+  flat(ctx, wall, pal.land);
+  if (s > 0) flat(ctx, [x + r, y, x + r, y - high, x + r + a, y - b - high, x + r + a, y - b], pal.shade);
+  flat(ctx, slope, washed(o, s < 0, pal));
+  if (roof === 'hip') flat(ctx, gable, washed(o, true, pal));
+  ctx.beginPath();
+  for (const l of lines) follow(ctx, l);
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.42 * eye.px;
+  ctx.globalAlpha = 0.85;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // A door, or a light.
+  ctx.fillStyle = o.lit ? LIT : pal.ink;
+  const big = o.lit ? 0.5 : 0.22;
+  ctx.fillRect(x - big - 0.2 * o.side, y - 0.55 * high, 2 * big, 0.55 * high);
+}
+function flat(ctx, line, color) {
+  ctx.beginPath();
+  follow(ctx, line);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
 // A house with all that belongs to it. The part further back is drawn sooner.
 function build(list, o, pal, ctx, eye) {
+  if (tiny(eye) && o.kind !== 'keep') return list.push([o.y, () => glimpse(ctx, o, pal, eye)]);
   if (o.kind === 'dovecote') return list.push([o.y, () => dovecote(ctx, o, pal, eye)]);
+  if (o.kind === 'keep') return list.push([o.y, () => keep(ctx, o, pal, eye)]);
   if (o.kind === 'granary') list.push([o.y - o.long * UP, () => stilts(ctx, o, pal, eye)]);
   list.push([o.y - o.long * UP * 0.5, () => {
     if (o.stack && o.behind) chimney(ctx, o, pal, eye);
     side(ctx, o, pal, eye);
     if (o.stack && !o.behind) chimney(ctx, o, pal, eye);
   }]);
-  if (o.find) list.push([o.y - o.long * UP * 0.5 + 0.01, () => o.find(ctx, o, pal, eye)]);
+  if (o.kind === 'hall') list.push([o.y - o.long * UP * 0.5 + 0.01, () => lantern(ctx, o, pal, eye)]);
+  else if (o.find) list.push([o.y - o.long * UP * 0.5 + 0.01, () => o.find(ctx, o, pal, eye)]);
   if (o.wing) list.push([o.y - 0.4, () => wing(ctx, o, pal, eye)]);
   list.push([o.y - 0.01, () => front(ctx, o, pal, eye)]);
   if (o.smoke) list.push([o.y, () => smoke(ctx, ...smokestack(o), o.seed, pal, eye)]);
@@ -2889,18 +3177,45 @@ function spotsOf({ x, y, size, name }) {
 const CHURCH = 2.1; // how large a town is that has one
 const WALLED = 2.9;
 
+// What a town is known for: how its church ends, its towers and its roofs, and what stands
+// out among the houses.
+function manner(own) {
+  const luck = (i) => speck(own % 9973, i);
+  return {
+    spire: luck(21) < 0.4 ? 'spire' : pick(['saddle', 'onion', 'battle'], luck(22)),
+    towers: own % 4 === 3 ? 'open' : luck(23) < 0.35 ? 'square' : 'round',
+    roofs: luck(24) < 0.5 ? 'tiles' : pick(['thatch', 'slate', 'thatch'], luck(25)),
+    pride: luck(26) < 0.35 ? 'keep' : luck(26) < 0.75 ? 'hall' : '',
+    orchard: luck(27) < 0.5,
+  };
+}
+
 // The houses themselves, and the church as the last of them.
-function housesOf({ x, y, size, own, lit, grow }, spots) {
+function housesOf({ x, y, size, own, lit }, spots) {
   const [wide, deep] = [size * 3.5, size * 1.75];
   const kinds = ['cottage', 'townhouse', 'workshop', 'inn', 'barn', 'merchant', 'lodge', 'townhouse'];
   const houses = spots.map(([a, b, r, i]) => {
     const seed = (own + i * 7919) >>> 0;
-    return home(a, b, r, seed, pick(kinds, dice(seed + 1)()), { turn: a < x + wide * 0.45 ? 1 : -1, lit, grow });
+    return home(a, b, r, seed, pick(kinds, dice(seed + 1)()), { turn: a < x + wide * 0.45 ? 1 : -1, lit });
   });
-  if (size > CHURCH) houses.push(home(x + 2.4, y + 0.8, 1.7, own + 77, 'church', { long: 4, lit, grow }));
+  // The keep stands at the back, where all see it, and the market hall at the front.
+  const { roofs, pride } = manner(own);
+  const first = { keep: size > WALLED ? 0 : -1, hall: size > 1.9 ? houses.length - (size > WALLED ? 2 : 1) : -1 }[pride] ?? -1;
+  if (first >= 0) {
+    const o = houses[first];
+    houses[first] = { ...home(o.x, o.y, o.r, o.seed, pride, { turn: o.turn, lit }), ...(pride === 'keep' && { rise: KEEP.tall + 1, long: 1.5 }) };
+  }
+  // Most roofs are alike, and a few are not.
+  houses.forEach((o, i) => {
+    const odd = speck(own % 9973, 40 + i);
+    if (o.cover === 'thatch') o.old = roofs === 'thatch' ? 0.75 : odd < 0.4 ? 0.6 : 0.1;
+    else if (odd < (roofs === 'slate' ? 0.8 : 0.1)) o.slate = true;
+    else o.old = 0.35 * speck(40 + i, own % 9973);
+  });
+  if (size > CHURCH) houses.push(home(x + 2.4, y + 0.8, 1.7, own + 77, 'church', { long: 4, lit }));
   // Where there is room, a house has a wing.
   for (const o of houses) {
-    if (o.kind === 'church' || o.kind === 'cottage' || o.luck < 0.3) continue;
+    if (['church', 'cottage', 'hall', 'keep'].includes(o.kind) || o.luck < 0.3) continue;
     const [w, far] = [1.9 + 1.2 * o.luck, o.x - o.turn * (o.r + 1.3)];
     if (Math.hypot((far - x) / wide, (o.y - y) / deep) > 0.88) continue;
     if (houses.every((q) => q === o || Math.abs(q.x - far) > q.r * 1.2 + 1.4 || q.y < o.y - 2 || q.y > o.y + 3)) o.wing = w;
@@ -2914,6 +3229,15 @@ export function outlines({ type, x, y, size, name, path = name, trade, side }) {
   const own = hash(path);
   const out = [];
   const house = (o) => {
+    if (o.kind === 'keep') {
+      const [half, { tall, back }] = [stout(o), KEEP];
+      out.push({ foot: o.y, line: [o.x - half, o.y, o.x - half - 0.2, o.y - tall - 0.85, o.x + half + 0.2, o.y - tall - 0.85, o.x + half + back, o.y - tall - 0.9, o.x + half + back, o.y - back * LIFT, o.x + half, o.y] });
+      return;
+    }
+    if (o.kind === 'hall') {
+      const [u, v] = ridge(o, crest(o) * 0.45);
+      out.push({ foot: o.y, line: [u - 0.36, v + 0.3, u - 0.36, v - 0.7, u, v - 1.6, u + 0.36, v - 0.7, u + 0.36, v + 0.3] });
+    }
     const [s, a, b] = [o.turn, o.turn * ASIDE * o.long, UP * o.long];
     const back = o.roof === 'hip' ? 0.62 * o.r : 0;
     out.push({ foot: o.y, line: [
@@ -2934,10 +3258,19 @@ export function outlines({ type, x, y, size, name, path = name, trade, side }) {
     return out;
   }
   housesOf({ x, y, size, own }, spotsOf({ x, y, size, name })).forEach(house);
-  if (size > CHURCH) out.push({ foot: y + 0.8, line: [x - 1, y + 0.8, x - 1, y - 4.6, x - 1.3, y - 4.6, x, y - 9.4, x + 1.3, y - 4.6, x + 1.55, y - 4.9, x + 1.55, y + 0.5] });
+  const { spire, towers } = manner(own);
+  if (size > CHURCH) {
+    const { tall, line } = SPIRES[spire];
+    const top = y + 0.8 - tall;
+    out.push({ foot: y + 0.8, line: [x - 1, y + 0.8, x + 1, y + 0.8, x + 1.55, y + 0.5, x + 1.55, top - 0.27, ...line.map((v, i) => (i % 2 ? top : x) + v), x - 1, top] });
+  }
   if (size <= WALLED) return out;
   const [wide, deep] = [size * 3.5, size * 1.75];
-  for (const [u, v] of [[-1, 0], [1, 0], [Math.cos(1.35 * Math.PI), Math.sin(1.35 * Math.PI)], [Math.cos(1.65 * Math.PI), Math.sin(1.65 * Math.PI)]]) turret(x + u * wide, y + v * deep, 0.9, 3, own % 4 === 3 ? 0 : 2);
+  for (const [u, v] of [[-1, 0], [1, 0], [Math.cos(1.35 * Math.PI), Math.sin(1.35 * Math.PI)], [Math.cos(1.65 * Math.PI), Math.sin(1.65 * Math.PI)]]) {
+    const [a, b] = [x + u * wide, y + v * deep];
+    if (towers === 'square') out.push({ foot: b + 0.6, line: [a - 0.85, b + 0.6, a - 0.85, b - 2.9, a - 1.1, b - 2.9, a + 0.25, b - 4.9, a + 1.6, b - 3.14, a + 1.35, b - 3.14, a + 1.35, b + 0.36, a + 0.85, b + 0.6] });
+    else turret(a, b, 0.9, 3, towers === 'open' ? 0 : 2);
+  }
   // The wall at the back, piece by piece, as its foot is not at one height.
   for (let i = 0; i < 16; i++) {
     const [[a, b], [c, d]] = [i, i + 1].map((n) => [x - Math.cos((Math.PI * n) / 16) * wide, y - Math.sin((Math.PI * n) / 16) * deep]);
@@ -2950,9 +3283,7 @@ export function town(ctx, { x, y, size, name, path = name, lit, dry }, pal, eye)
   if (!eye.near(x, y, 17)) return;
   const spots = spotsOf({ x, y, size, name });
   const own = hash(path);
-  const grow = grown(eye);
-  const place = { x, y, size, wide: size * 3.5, deep: size * 1.75, lit, own, grow, walled: size > WALLED, church: size > CHURCH, seed: own % 997 };
-  if (!grow) return afar(ctx, place, spots, pal, eye);
+  const place = { x, y, size, wide: size * 3.5, deep: size * 1.75, lit, own, walled: size > WALLED, church: size > CHURCH, seed: own % 997, ...manner(own) };
   const { wide, deep } = place;
   const houses = housesOf(place, spots);
   const list = [];
@@ -2971,23 +3302,22 @@ export function town(ctx, { x, y, size, name, path = name, lit, dry }, pal, eye)
     ctx.beginPath();
     ctx.ellipse(x, y, wide, deep, 0, 0, 7);
     ctx.fillStyle = pal.land;
-    ctx.globalAlpha = grow;
     ctx.fill();
-    ctx.globalAlpha = 1;
     yard(ctx, place, pal, eye);
   }
-  const trodden = eye.see(1.2, 2.6, 5);
+  const trodden = eye.see(1.2, 1.4, 3.2);
   if (trodden) {
     const core = middle(place, houses);
     const ways = houses.map((o) => [o.x + o.side * 0.6 * o.r, o.y]);
     if (place.walled) ways.push([x, y + deep]);
     streets(ctx, place, core, ways, trodden, pal, eye);
-    if (eye.see(2.4, 5)) for (const t of plan(place, houses, core)) if (firm(t, dry)) list.push([t.y, () => thing(ctx, t, pal, eye)]);
+    for (const t of plan(place, houses, core)) if (firm(t, dry)) list.push([t.y, () => thing(ctx, t, pal, eye)]);
   }
+  const corner = place.towers === 'square' ? bastion : tower;
   const stand = (a, up, out) => [x + Math.cos(a * Math.PI) * (wide + out), y + Math.sin(a * Math.PI) * (deep + out / 2) - up];
   if (place.walled) {
     rampart(ctx, place, false, pal, eye);
-    for (const a of [1.35, 1.65]) tower(ctx, ...stand(a, 0, 0), { lit, grow, open: own % 4 === 3 }, pal, eye);
+    for (const a of [1.35, 1.65]) corner(ctx, ...stand(a, 0, 0), { lit, open: place.towers === 'open' }, pal, eye);
     for (const i of [0, 1]) put(ctx, guard, ...stand(1.1 + 0.4 * i + 0.3 * speck(own, i), WALK, -0.3), pal, eye, { turn: i ? -1 : 1 });
   }
   list.sort((p, q) => p[0] - q[0]);
@@ -2995,7 +3325,7 @@ export function town(ctx, { x, y, size, name, path = name, lit, dry }, pal, eye)
   if (!place.walled) return;
   for (const i of [0, 1]) put(ctx, guard, ...stand(0.14 + 0.52 * i + 0.2 * speck(i, own), WALK, -0.3), pal, eye, { turn: i ? -1 : 1 });
   rampart(ctx, place, true, pal, eye);
-  for (const a of [0, 1]) tower(ctx, ...stand(a, 0, 0), { lit, grow, open: own % 4 === 3 }, pal, eye);
+  for (const a of [0, 1]) corner(ctx, ...stand(a, 0, 0), { lit, open: place.towers === 'open' }, pal, eye);
   gate(ctx, { ...place, y: y + deep }, pal, eye);
   ruts(ctx, [x, y + deep + 0.55, x - 0.1, y + deep + 1.8, x + (speck(own, 5) - 0.5) * 5, y + deep + 3], 1.1, own, pal, eye);
   for (const s of [-1, 1]) put(ctx, guard, x + s * 1.15, y + deep + 0.95, pal, eye, { size: 1.1, turn: s, shadow: 0.5 });
@@ -3196,7 +3526,7 @@ function rustic(own, kind, x, y, r, turn, more) {
   return Object.assign(o, { own, old, dormer: 0, sign: kind === 'inn' ? 3 : undefined }, more);
 }
 
-// The two houses. They stand close to where one sees two huts from afar.
+// The two houses.
 function couple(own, side, { homes, sign, shop, brook, large = 0 }, roll) {
   const kinds = homes.map((list) => pick(list, roll()));
   const [first, second] = kinds.map((kind) => (kind === 'workshop' ? { sign } : {}));
@@ -3347,35 +3677,12 @@ function settle(own, side, name) {
   return known.get(key);
 }
 
-// An eye that sees everything less clearly, and the same colors, but so thin that what
-// lies below shows through.
-const dimmed = (eye, much) => Object.assign(Object.create(eye), { see(...a) { return much * eye.see.apply(this, a); } });
-const faint = (pal, much) => Object.fromEntries(Object.entries(pal).map(([key, color]) => [key, /^#.{6}$/.test(color) ? color + Math.round(much * 255).toString(16).padStart(2, '0') : color]));
-
 export function hamlet(ctx, { x, y, path, trade, side, dry }, pal, eye) {
   if (!eye.near(x, y, 10)) return;
-  const grow = eye.see(6, 15, 28);
-  const places = [[x - 1.5, y - 0.3, 1], [x + 1.4, y + 0.6, 0.9]];
-  if (!grow) {
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.4 * eye.pen;
-    ctx.fillStyle = pal.land;
-    for (const p of places) hut(ctx, ...p, pal);
-    return;
-  }
   const own = hash(path);
   const { houses, things, brook } = settle(own, side ?? (own % 2 ? 1 : -1), TRADES[trade] ? trade : pick(Object.keys(TRADES), dice(own)()));
-  // All that one does not see from afar appears little by little.
-  const [thin, dim] = grow < 1 ? [faint(pal, grow), dimmed(eye, grow)] : [pal, eye];
   const list = [];
-  houses.forEach((o, i) => {
-    if (i > 1) return build(list, { ...o, x: x + o.x, y: y + o.y, grow }, thin, ctx, dim);
-    // The two huts grow into the houses, and move a little as they do.
-    const [a, b, r] = places[o.x > 0 ? 1 : 0];
-    const now = home(mix(a, x + o.x, grow), mix(b, y + o.y, grow), mix(r, o.r, grow), o.own, o.kind, { turn: o.turn, grow });
-    const { wing: w, open, old, sign: board, find } = o;
-    build(list, Object.assign(now, { wing: w, open, old, sign: board, find, dormer: 0 }), pal, ctx, eye);
-  });
+  for (const o of houses) build(list, { ...o, x: x + o.x, y: y + o.y }, pal, ctx, eye);
   const doors = houses.map((o) => [x + doorway(o), y + o.y + 0.1]);
   ruts(ctx, [...doors[0], x - 0.2, y + 1.3, ...doors[1]], 0.5, own, pal, eye);
   ruts(ctx, track(own, brook).map((v, i) => v + (i % 2 ? y : x)), 0.9, own + 3, pal, eye);
@@ -3384,7 +3691,7 @@ export function hamlet(ctx, { x, y, path, trade, side, dry }, pal, eye) {
     const [a, b] = hub(houses[0]);
     list.push([y + b + 0.2, () => wheel(ctx, x + a, y + b, pal, eye)]);
   }
-  for (const t of things.map((o) => ({ ...o, x: x + o.x, y: y + o.y }))) if (firm(t, dry)) list.push([t.y, () => thing(ctx, t, thin, dim)]);
+  for (const t of things.map((o) => ({ ...o, x: x + o.x, y: y + o.y }))) if (firm(t, dry)) list.push([t.y, () => thing(ctx, t, pal, eye)]);
   list.sort((p, q) => p[0] - q[0]);
   for (const [, draw] of list) draw();
 }
@@ -3399,7 +3706,7 @@ const BROOKS = [
 const hub = (o) => [o.x - o.turn * (o.r + 1.2), o.y - 0.05];
 const course = (o, line) => line.map((v, i) => (i % 2 ? hub(o)[1] + v : hub(o)[0] + o.turn * v));
 function stream(ctx, line, seed, pal, eye) {
-  const seen = eye.see(1, 4, 8);
+  const seen = eye.see(1, 1.6, 3);
   if (!seen) return;
   const mid = smooth(line, 2);
   const n = mid.length / 2 - 1;
@@ -3427,7 +3734,7 @@ function stream(ctx, line, seed, pal, eye) {
 
 // The wheel of a mill.
 function wheel(ctx, x, y, pal, eye) {
-  const seen = eye.see(2, 6, 12);
+  const seen = eye.see(2, 3, 6);
   if (!seen) return;
   const rim = (r) => {
     ctx.moveTo(x + r, y);

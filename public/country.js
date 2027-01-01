@@ -578,52 +578,23 @@ export function rungs(long, gap, eye, draw) {
   for (let i = 1; i * step < long; i++) if (i % 2 === 0 || young > 0.02) draw((i * step) / long, i % 2 ? young : 1, i * step);
 }
 
-// What may grow on a plot: how often, how it is drawn, and how many rows it
-// has for each furrow.
-const CROPS = [[0.24, wheat, 2], [0.4, cabbages, 1], [0.55, vines, 1], [0.7, plowed, 2], [0.82, orchard, 1], [0.92, stubble, 1], [1, pumpkins, 1]];
+// What may grow on a plot: how often, how it is drawn, how many rows it has for
+// each furrow, and how it is drawn from afar.
+const CROPS = [[0.2, wheat, 2, ears], [0.32, cabbages, 1, heads], [0.43, vines, 1, garlands], [0.57, plowed, 2, furrows], [0.66, orchard, 1, crowns], [0.75, stubble, 1, sheaves], [0.81, pumpkins, 1, gourds], [0.92, pasture, 1, fleeces], [1, hops, 1, bines]];
 
 // A plot of farmland, or grass that nobody has plowed yet.
 export function field(ctx, { x, y, w, seed }, pal, eye) {
-  const { pen } = eye;
   const roll = dice(seed);
   const r = Math.min(9, w * 0.44);
   const lean = (roll() - 0.5) * 0.9;
-  const near = eye.see(r * 1.7, 17, 30);
-  ctx.strokeStyle = pal.soft;
-  ctx.lineWidth = mix(0.42 * pen, eye.px * 0.49, near);
-  ctx.beginPath();
-  if (roll() < 0.24) {
-    // Tufts of grass between the fields.
-    for (const [a, b] of [[-0.3, -0.35], [0, -0.55], [0.3, -0.35]]) {
-      ctx.moveTo(x + r * a * 0.4, y);
-      ctx.quadraticCurveTo(x + r * a * 0.5, y + r * b * 0.6, x + r * a, y + r * b);
-    }
-    ctx.stroke();
-    if (near) wild(ctx, { x, y, r, seed, near }, pal, eye);
-    return;
-  }
-  // Furrows, inside a hedge or a fence more often than not.
+  if (roll() < 0.24) return wild(ctx, { x, y, r, seed, near: eye.see(r * 1.7, 17, 30) }, pal, eye);
+  // On a large plot there is more of everything, but nothing is any larger.
+  const near = eye.see(Math.min(r, 4.4) * 1.7, 17, 30);
   const at = (u, v) => [x + u * r * 0.85 + v * r * 0.6 * lean, y + v * r * 0.55 + u * r * lean * 0.14];
-  for (let i = 0; i < 5; i++) {
-    const v = (i / 4) * 1.5 - 0.75;
-    ctx.moveTo(...at(-0.82, v));
-    ctx.quadraticCurveTo(...at(0, v - 0.14), ...at(0.82, v));
-  }
-  ctx.stroke();
-  const kind = roll();
-  if (kind < 0.6 && near < 1) {
-    ctx.globalAlpha = 1 - near;
-    ctx.beginPath();
-    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](...at(u, v)));
-    ctx.closePath();
-    ctx.setLineDash(kind < 0.3 ? [0.9, 0.9] : []);
-    ctx.lineWidth = (kind < 0.3 ? 0.9 : 0.4) * pen;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.globalAlpha = 1;
-  }
-  if (near) farm(ctx, { x, y, r, seed, near, at, kind }, pal, eye);
-  if (kind > 0.88) {
+  const plot = laidOut({ x, y, r, seed, near, at, kind: roll() });
+  if (near < 1) fromAfar(ctx, plot, pal, eye);
+  if (near) farm(ctx, plot, pal, eye);
+  if (plot.kind > 0.88) {
     // Haystacks. The one in front hides the other, as soon as one can tell
     // which is which. From up close one sees that no two are of one size.
     const real = eye.see(3.4, 7, 15);
@@ -635,6 +606,33 @@ export function field(ctx, { x, y, w, seed }, pal, eye) {
     rick(ctx, front, eye.see(3.4, 11.6, 13), pal, eye);
     hay(ctx, front, seed, pal, eye);
   }
+}
+
+// What grows on a plot and what is around it, which is the same from afar and up
+// close.
+function laidOut(plot) {
+  const { r, seed, at, kind } = plot;
+  const luck = speck(seed, 11);
+  const [, crop, dense, sketch] = kind > 0.88 ? [1, stubble, 1, straws] : CROPS.find(([upTo]) => luck < upTo);
+  // The furrows stay as they are, and a large plot has more of them in between.
+  const large = r > 5.6 ? 2 : 1;
+  // Sheep would not stay where there is nothing but grass around them.
+  const bare = kind > 0.6 && crop !== pasture;
+  const alone = kind < 0.88 && speck(seed, 13) < (crop === pasture ? 0.6 : 0.1);
+  return Object.assign(plot, {
+    crop,
+    sketch,
+    dense,
+    large,
+    // Somebody has left a tree in a corner, for the shade.
+    oak: alone && [...at(speck(seed, 14) < 0.5 ? -0.86 : 0.86, -0.9), 2.9 + 0.7 * speck(seed, 15), seed + 15],
+    last: 4 * large * dense,
+    long: 1.64 * 0.85 * r,
+    gap: (0.206 * r) / large,
+    row: (v, t) => at(1.64 * t - 0.82, v - 0.28 * t * (1 - t)),
+    luck: (i) => speck(seed, 200 + i),
+    edge: kind < 0.3 ? hedge : bare ? verge : speck(seed, 12) < 0.62 ? fence : wall,
+  });
 }
 
 function rick(ctx, [[a, b], wide, high], alpha, pal, eye) {
@@ -651,32 +649,325 @@ function rick(ctx, [[a, b], wide, high], alpha, pal, eye) {
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+  // Hay hangs down on the dark side, until one can see all of it.
+  const far = alpha * (1 - eye.see(3.4, 11, 18));
+  ink(ctx, pal.soft, far, () => {
+    for (let i = 0; i < 5; i++) {
+      const [s, grown] = [0.1 + 0.16 * (4 - i), room(i, 0.28 * wide, 1.3, eye)];
+      const [c, d] = [a + 1.62 * s * wide, b + 0.9 - 0.2 * s];
+      if (grown > 0.05) lash(ctx, a + 1.02 * s * wide, top + (0.55 + 1.3 * s * s) * high, mix(a + 1.02 * s * wide, c, grown), mix(top + (0.55 + 1.3 * s * s) * high, d, (0.5 + 0.5 * s) * grown), 0.3 * eye.pen, -0.08);
+    }
+    flick(ctx, a, top + 0.2, a + 0.06, top - 0.5, 0.4 * eye.pen);
+    lash(ctx, a - 0.6 * wide, b + 1.06, a + 2.5 * wide, b + 1.12, 0.36 * eye.pen);
+  });
   ctx.globalAlpha = 1;
 }
 
+// The four sides of a plot, by the corners they run between.
+const [NORTH, WEST, EAST, SOUTH] = [[[-1, -1], [1, -1]], [[-1, -1], [-1, 1]], [[1, -1], [1, 1]], [[-1, 1], [1, 1]]];
+
 // A plot from up close, drawn from the back to the front.
 function farm(ctx, plot, pal, eye) {
-  const { x, y, r, seed, at, kind } = plot;
+  const { x, y, r, near, row, last, edge, crop, oak } = plot;
   if (!eye.near(x, y, r * 1.6)) return;
-  // The furrows stay as they are, and a large plot has more of them in between.
-  const large = r > 5.6 ? 2 : 1;
-  const luck = speck(seed, 11);
-  const [, crop, dense] = kind > 0.88 ? [1, stubble, 1] : CROPS.find(([upTo]) => luck < upTo);
-  const last = 4 * large * dense;
-  Object.assign(plot, {
-    large,
-    last,
-    long: 1.64 * 0.85 * r,
-    gap: (0.206 * r) / large,
-    row: (v, t) => at(1.64 * t - 0.82, v - 0.28 * t * (1 - t)),
-    luck: (i) => speck(seed, 200 + i),
+  if (crop !== pasture) scratch(ctx, pal.soft, near, eye, () => {
+    for (let i = 0; i < 5; i++) {
+      const v = (i / 4) * 1.5 - 0.75;
+      const [[a, b], [c, d], [e, f]] = [row(v, 0), row(v, 0.5), row(v, 1)];
+      ctx.moveTo(a, b);
+      ctx.quadraticCurveTo(2 * c - (a + e) / 2, 2 * d - (b + f) / 2, e, f);
+    }
   });
-  const edge = kind < 0.3 ? hedge : kind > 0.6 ? verge : speck(seed, 12) < 0.62 ? fence : wall;
-  edge(ctx, plot, [-1, -1], [1, -1], pal, eye);
+  edge(ctx, plot, ...NORTH, pal, eye);
+  if (oak) fruitTrees(ctx, [oak], near, pal, eye);
   for (let i = 0; i <= last; i++) crop(ctx, plot, (1.5 * i) / last - 0.75, i, pal, eye);
-  edge(ctx, plot, [-1, -1], [-1, 1], pal, eye);
-  edge(ctx, plot, [1, -1], [1, 1], pal, eye);
-  edge(ctx, plot, [-1, 1], [1, 1], pal, eye);
+  for (const side of [WEST, EAST, SOUTH]) edge(ctx, plot, ...side, pal, eye);
+}
+
+// How much there still is of the few strokes that stand for a drawing from afar,
+// while what they stand for comes up.
+const few = (near) => Math.min(1, 2 * (1 - near));
+
+// How much of mark `i` of many there is, if they stand `gap` apart. From afar
+// there is room for only every second, fourth or eighth of them.
+const room = (i, gap, pixels, eye) => (i ? eye.see(gap * (i & -i), pixels * 0.75, pixels * 1.25) : 1);
+
+// The same plot in a few strokes. Each of them is where a plant, a post or a bush
+// will be, and they only give way when one can see what it is.
+function fromAfar(ctx, plot, pal, eye) {
+  const { r, near, large, dense, gap, sketch, row, oak } = plot;
+  const alpha = few(near);
+  // Marks that only just have room are faint. All that are equally faint are drawn at
+  // once, so there are never more than a few sets of them.
+  const sets = [];
+  const pick = (much) => {
+    const n = Math.round(much * 20);
+    return n ? (sets[n] ??= { line: new Path2D(), dark: new Path2D(), cover: new Path2D() }) : null;
+  };
+  const draw = () => {
+    sets.forEach(({ line, dark, cover }, n) => {
+      ctx.globalAlpha = (alpha * n) / 20;
+      ctx.fillStyle = pal.land;
+      ctx.fill(cover);
+      ctx.strokeStyle = ctx.fillStyle = pal.soft;
+      ctx.lineWidth = 0.4 * eye.pen;
+      ctx.stroke(line);
+      ctx.fill(dark);
+    });
+    sets.length = 0;
+    ctx.globalAlpha = 1;
+  };
+  const border = BORDERS.get(plot.edge);
+  // Bare earth is dark.
+  if (sketch === furrows) ink(ctx, pal.shade, alpha, () => trace(ctx, [...row(-0.84, 0), ...row(-0.84, 0.5), ...row(-0.84, 1), ...row(0.84, 1), ...row(0.84, 0.5), ...row(0.84, 0)]));
+  border(pick, plot, ...NORTH, eye);
+  if (oak) crown(pick(1), oak, eye);
+  for (let i = 0; i <= 4 * large; i++) {
+    const grown = room(i, gap, 1.5, eye);
+    if (grown) sketch(pick, plot, (1.5 * i) / (4 * large) - 0.75, i * dense, grown, eye);
+  }
+  const scare = guarded(plot);
+  if (scare) {
+    const [[a, b], { dark }] = [scare, pick(1)];
+    flick(dark, a, b, a, b - 1.5, 0.6 * eye.pen);
+    lash(dark, a - 0.62, b - 0.98, a + 0.62, b - 1.04, 0.16 + 0.3 * eye.pen);
+    lash(dark, a, b - 1.05, a, b - 1.62, 0.22);
+  }
+  // The near side hides what is behind it, as soon as that can be seen at all.
+  if (eye.see(r, 5)) draw();
+  for (const side of [WEST, EAST, SOUTH]) border(pick, plot, ...side, eye);
+  draw();
+}
+
+// Ears of wheat, all bent by one wind.
+function ears(pick, plot, v, i, grown, eye) {
+  const { long, row, seed } = plot;
+  const n = Math.round(long / 0.42);
+  const cut = reaped(plot, i);
+  for (let j = 0; j < n; j++) {
+    const pens = pick(grown * room(j, 0.42, 1.4, eye));
+    if (!pens) continue;
+    const k = speck(seed + i, j);
+    const t = (j + 0.25 * (i % 4) + 0.3 * k) / n;
+    const [a, b] = row(v, t);
+    const much = t < cut ? 1 : 0.4;
+    flick(pens.dark, a + 0.24, b - (0.5 + 0.24 * k) * much, a, b + 0.05, 0.55 * eye.pen * much, 0.12);
+  }
+}
+
+// Cabbages: rings in a line, dark below.
+function heads(pick, { long, row, seed }, v, i, grown, eye) {
+  const n = Math.round(long / 0.8);
+  for (let j = 0; j < n; j++) {
+    const k = speck(seed + i, j);
+    const pens = pick(grown * room(j, 0.8, 1.9, eye));
+    if (k < 0.06 || !pens) continue;
+    const [a, b] = row(v, (j + 0.5 + 0.2 * (k - 0.5)) / n);
+    pens.line.moveTo(a + 0.3, b - 0.14);
+    pens.line.ellipse(a, b - 0.14, 0.3, 0.23, 0, 0, TAU);
+    lash(pens.dark, a - 0.12, b + 0.12, a + 0.57, b + 0.08, 0.3 * eye.pen);
+  }
+}
+
+// Vines: a garland on stakes, on every other row.
+function garlands(pick, { long, row, seed }, v, i, grown, eye) {
+  const pens = i % 2 === 0 && pick(grown);
+  if (!pens) return;
+  const n = Math.round(long / 1.05);
+  for (let j = 0; j <= n; j++) {
+    const [a, b] = row(v, 0.02 + (0.96 * j) / n);
+    const stake = pick(grown * room(j, 1.05, 2, eye));
+    if (stake) flick(stake.dark, a, b + 0.06, a + 0.06 * (speck(seed + i, j) - 0.5), b - 1.3, 0.4 * eye.pen);
+    if (j === n) continue;
+    const [c, d] = row(v, 0.02 + (0.96 * (j + 1)) / n);
+    const h = 0.9 + 0.3 * speck(j, seed + i);
+    pens.line.moveTo(a, b - 0.5);
+    pens.line.quadraticCurveTo(mix(a, c, 0.25), b - h * 1.15, mix(a, c, 0.5), b - 0.62);
+    pens.line.quadraticCurveTo(mix(a, c, 0.75), d - h, c, d - 0.5);
+    lash(pens.dark, a + 0.2, b - 0.2, c, d - 0.24, 0.5 * eye.pen, -0.1);
+  }
+}
+
+// Furrows, with short strokes where the earth falls off towards us.
+function furrows(pick, plot, v, i, grown, eye) {
+  const { long, row, seed } = plot;
+  const end = turned(plot, i);
+  if (!end) return straws(pick, plot, v, i, grown, eye);
+  const pens = pick(grown);
+  if (!pens) return;
+  const [from, to] = [0.05 * speck(seed, i), end - 0.05 * speck(i, seed)];
+  const all = [];
+  for (let j = 0; j <= 6; j++) {
+    const [a, b] = row(v, mix(from, to, j / 6));
+    all.push(a, b + 0.05 * Math.sin(j * 2.1 + i + seed));
+  }
+  swell(pens.dark, all, 0.72 * eye.pen, { taper: 0.6 });
+  rungs(long, 1.9, eye, (t, much, u) => {
+    const k = speck(seed + i, u);
+    const young = pick(grown * much);
+    if (!young || t < from || t > to || k < 0.2) return;
+    const [a, b] = row(v, t);
+    dash(young.line, a, b, a - 0.16, b + 0.24 + 0.24 * k);
+  });
+}
+
+// Fruit trees in a square.
+function crowns(pick, plot, v, i, grown, eye) {
+  const pens = i % (2 * plot.large) === 0 && pick(grown);
+  if (pens) for (const tree of planted(plot, v, i)) crown(pens, tree, eye);
+}
+
+function crown({ line, dark, cover }, [x, y, h, own], eye) {
+  const [wide, high, cy] = [h * 0.37, h * 0.35, y - h * 0.62];
+  cover.moveTo(x + wide, cy);
+  cover.ellipse(x, cy, wide, high, 0, 0, TAU);
+  flick(dark, x, y + 0.05, x, cy, 0.5 * eye.pen);
+  // Its edge goes in and out, if only a little.
+  scallops(line, around(x, cy, wide * 0.88, high * 0.86, 8, own, 0.5), 0.6);
+  lash(dark, x + wide * 0.62, cy - high * 0.6, x - wide * 0.1, cy + high * 0.86, 0.6 * eye.pen, 0.34);
+  const near = eye.see(h, 4, 7);
+  if (near) for (let i = 0; i < 6; i++) {
+    const [u, v] = [1.5 * speck(own, 30 + i) - 0.6, 1.4 * speck(30 + i, own) - 0.6];
+    if (u * u + v * v < 0.8) lash(dark, x + (u - 0.18) * wide, cy + v * high, x + (u + 0.2) * wide, cy + (v + 0.04) * high, 0.34 * eye.pen * near, -0.4);
+  }
+  lash(dark, x - 0.1, y + 0.08, x + wide * 2.2, y + 0.04, 0.32 * eye.pen);
+}
+
+// Sheaves that lean together, and the stalks that are left.
+function sheaves(pick, plot, v, i, grown, eye) {
+  if (i % 2) return straws(pick, plot, v, i, grown, eye);
+  const pens = pick(grown);
+  if (pens) for (const [x, y, h] of stooks(plot, v, i)) {
+    for (const s of [-1, 1]) lash(pens.dark, x + s * h * 0.42, y, x - s * h * 0.34, y - h, 0.55 * eye.pen, s * 0.1);
+    flick(pens.dark, x, y, x, y - h * 1.04, 0.5 * eye.pen);
+    lash(pens.dark, x, y + 0.08, x + h * 1.05, y + 0.04, 0.3 * eye.pen);
+  }
+}
+
+function straws(pick, { long, row, seed }, v, i, grown, eye) {
+  rungs(long, 2.4, eye, (t, much, u) => {
+    const k = speck(seed + i, u);
+    const pens = pick(grown * much);
+    if (k < 0.3 || !pens) return;
+    const [a, b] = row(v, t);
+    flick(pens.dark, a, b, a + 0.1 * (k - 0.5), b - 0.16 - 0.2 * k, 0.4 * eye.pen);
+  });
+}
+
+// Pumpkins, large and small, on a line that winds.
+function gourds(pick, { long, row, seed }, v, i, grown, eye) {
+  const pens = pick(grown);
+  if (!pens) return;
+  const { line, dark } = pens;
+  const n = Math.round(long / 0.8);
+  line.moveTo(...row(v, 0));
+  for (let j = 0; j < n; j++) {
+    const [[a, b], [c, d]] = [row(v, j / n), row(v, (j + 1) / n)];
+    const k = speck(seed + i, j);
+    line.bezierCurveTo(a + 0.25, b - 0.5 * k, c - 0.3, d + 0.4 * (1 - k), c, d);
+  }
+  for (let j = 0; j < 2 * n; j++) {
+    const own = seed + i * 23 + j;
+    if (speck(own, 2) >= 0.34) continue;
+    const [a, b] = row(v, (j + 0.5 + 0.4 * (speck(own, 1) - 0.5)) / (2 * n));
+    const s = 0.2 + 0.17 * speck(own, 3);
+    line.moveTo(a + s, b - 0.1);
+    line.ellipse(a, b - 0.1, s, s * 0.8, 0, 0, TAU);
+    lash(dark, a + s * 0.5, b - 0.1 - s * 0.6, a - s * 0.1, b - 0.1 + s * 0.8, 0.6 * eye.pen, 0.34);
+  }
+}
+
+// Sheep: a white back, a dark face, and a little shade below.
+function fleeces(pick, plot, v, i, grown, eye) {
+  const pens = pick(1);
+  for (const [x, y, h, way, own] of flock(plot, v, i)) {
+    const [cy, wide, high] = [y - h * 0.52, h * 0.52, h * 0.36];
+    for (const path of [pens.cover, pens.line]) scallops(path, around(x, cy, wide, high, 7, own, 0.1), 0.3);
+    lash(pens.dark, x + way * wide * 0.8, cy - high * 0.5, x + way * wide * 1.5, cy + high * 0.7, h * 0.26 + 0.1 * eye.pen);
+    for (const s of [-0.55, 0.5]) flick(pens.dark, x + s * wide, cy + high * 0.8, x + s * wide, y, 0.5 * eye.pen);
+    lash(pens.dark, x - wide * 0.6, y + 0.02, x + wide * 2, y + 0.02, 0.36 * eye.pen);
+  }
+  straws(pick, plot, v, i + 50, grown, eye);
+}
+
+// Hops: tall poles, green up to the top.
+function bines(pick, plot, v, i, grown, eye) {
+  for (const [j, [x, y, h, own]] of poles(plot, v, i).entries()) {
+    const pens = pick(grown * room(j, 1.25, 2, eye));
+    if (!pens) continue;
+    const { line, dark, cover } = pens;
+    const wide = 0.34;
+    for (const path of [cover, line]) {
+      path.moveTo(x - wide * 0.7, y - 0.1);
+      path.bezierCurveTo(x - wide * 1.5, y - h * 0.4, x - wide * 0.8, y - h * (0.96 + 0.08 * speck(own, 1)), x, y - h);
+      path.bezierCurveTo(x + wide * 0.9, y - h * 0.94, x + wide * 1.5, y - h * 0.34, x + wide * 0.7, y - 0.1);
+    }
+    flick(dark, x, y - h * 0.9, x + 0.04, y - h * 1.14, 0.4 * eye.pen);
+    lash(dark, x + wide * 0.62, y - h * 0.75, x + wide * 0.5, y - 0.1, 0.34 * eye.pen, -0.06);
+    for (const t of [0.3, 0.52]) lash(dark, x - wide * 0.2, y - h * (t + 0.05), x + wide * 0.7, y - h * t, 0.3 * eye.pen, -0.2);
+    lash(dark, x, y + 0.08, x + 1.2, y + 0.05, 0.3 * eye.pen);
+  }
+}
+
+// What is around a plot, from afar. The lower and the right side are the dark ones.
+function bushes(pick, plot, [u, v], [s, t], eye) {
+  const [low, trees] = planned(plot, [u, v], [s, t]);
+  const heavy = v === 1 || u === 1 ? 1 : 0.5;
+  low.forEach(({ x, y, half: w, high: h }, i) => {
+    const pens = pick(room(i, 1.2, 1.6, eye));
+    if (!pens) return;
+    for (const path of [pens.cover, pens.line]) {
+      path.moveTo(x - w, y);
+      path.bezierCurveTo(x - w * 1.2, y - h * 1.2, x + w * 0.9, y - h * 1.35, x + w, y);
+    }
+    lash(pens.dark, x + w * 0.5, y - h * 0.85, x + w * 0.4, y + 0.04, 0.6 * eye.pen * heavy, -0.3);
+    lash(pens.dark, x - w, y + 0.03, x + w * 1.3, y + 0.05, 0.5 * eye.pen * heavy);
+  });
+  for (const tree of trees) crown(pick(1), tree, eye);
+}
+
+function pales(pick, plot, [u, v], [s, t], eye) {
+  const { posts, open } = staked(plot, [u, v], [s, t]);
+  const heavy = v === 1 || u === 1 ? 1 : 0.7;
+  const both = eye.see(0.3, 0.9, 1.5);
+  posts.forEach(({ x, y, h, lean }, i) => {
+    const post = pick(room(i, 1.1, 2.2, eye));
+    if (post) flick(post.dark, x, y + 0.05, x + lean, y - h * 1.3, 0.66 * eye.pen * heavy);
+    if (!i || i === open + 1) return;
+    const q = posts[i - 1];
+    for (const [up, much] of [[0.7, 1], [0.34, both]]) {
+      const rail = pick(much)?.line;
+      rail?.moveTo(q.x, q.y - up * q.h);
+      rail?.quadraticCurveTo((q.x + x) / 2, (q.y + y) / 2 - up * h + 0.08, x, y - up * h);
+    }
+  });
+}
+
+function stoneRow(pick, { seed, at }, [u, v], [s, t], eye) {
+  const [[ax, ay], [bx, by]] = [at(u, v), at(s, t)];
+  const long = Math.hypot(bx - ax, by - ay);
+  const heavy = v === 1 || u === 1 ? 1 : 0.6;
+  const own = seed + 31 * v + 77 * u + 5 * t;
+  const top = [];
+  for (let i = 0; i <= 8; i++) top.push(mix(ax, bx, i / 8) + (u === s ? 0.16 : 0), mix(ay, by, i / 8) - (u === s ? 0.5 : 0.58) - 0.06 * Math.sin(i * 1.9 + own));
+  swell(pick(1).dark, top, 0.62 * eye.pen * heavy, { taper: 0.5 });
+  if (u !== s) dash(pick(1).line, ax, ay, bx, by);
+  rungs(long, u === s ? 1.6 : 2, eye, (k, much, w) => {
+    const line = pick(much)?.line;
+    if (!line) return;
+    const [a, b, luck] = [mix(ax, bx, k), mix(ay, by, k), speck(own, w)];
+    if (u === s) dash(line, a - 0.17, b - 0.45, a + 0.17, b - 0.48 + 0.06 * luck);
+    else dash(line, a, b - (luck < 0.5 ? 0 : 0.28), a, b - (luck < 0.5 ? 0.3 : 0.58));
+  });
+}
+
+function blooms(pick, plot, from, to, eye) {
+  const { dark } = pick(1);
+  for (const { x, y, own, what } of wayward(plot, from, to)) {
+    if (what > 0.68) continue;
+    const h = 0.34 + 0.3 * speck(own, 1);
+    for (const s of [-1, 1]) flick(dark, x + 0.08 * s, y, x + s * 0.3 * h + 0.06, y - h, 0.5 * eye.pen);
+  }
 }
 
 // Hides what stands behind a row of plants, up to so high.
@@ -692,11 +983,13 @@ function hideBehind(ctx, { near, row }, v, high, end, pal) {
   });
 }
 
+// Here and there somebody has begun to cut the wheat: how much of a row still stands.
+const reaped = ({ last, luck }, i) => (luck(1) < 0.45 && i > last * (0.2 + 0.5 * luck(4)) ? 0.5 + 0.4 * luck(5) - 0.2 * (i / last) : 1);
+
 // Wheat, so thick that of most rows one sees only the ears.
 function wheat(ctx, plot, v, i, pal, eye) {
   const { seed, long, near, row, last, luck } = plot;
-  // Here and there somebody has begun to cut it.
-  const cut = luck(1) < 0.45 && i > last * (0.2 + 0.5 * luck(4)) ? 0.5 + 0.4 * luck(5) - 0.2 * (i / last) : 1;
+  const cut = reaped(plot, i);
   if (cut < 1) straw(ctx, plot, v, i, cut + 0.03, pal, eye);
   const gust = (t) => Math.sin(t * long * 0.8 - i * 0.35 + seed);
   const spot = (t, up, k) => {
@@ -775,7 +1068,8 @@ function cabbages(ctx, plot, v, i, pal, eye) {
   }
   if (i !== Math.round(last * 0.5)) return;
   if (luck(1) < 0.25) put(ctx, 'digger', ...row(v, 0.3 + 0.4 * luck(2)), pal, eye, { size: 1.1, turn: luck(3) < 0.5 ? 1 : -1 });
-  else if (luck(1) < 0.45) crowed(ctx, ...row(v, 0.3 + 0.4 * luck(2)), seed, pal, eye);
+  const scare = guarded(plot);
+  if (scare) crowed(ctx, ...scare, seed, pal, eye);
 }
 
 function cabbage(ctx, x, y, r, seed, near, pal, eye) {
@@ -814,8 +1108,8 @@ function cabbage(ctx, x, y, r, seed, near, pal, eye) {
 
 // Vines on stakes, with a rope from one to the next.
 function vines(ctx, plot, v, i, pal, eye) {
-  const { seed, long, near, row, large, luck, last } = plot;
-  if (large === 1 && i % 2) return;
+  const { seed, long, near, row, luck, last } = plot;
+  if (i % 2) return;
   const n = Math.round(long / 1.05);
   const stakes = Array.from({ length: n + 1 }, (_, j) => row(v, 0.02 + (0.96 * j) / n));
   scratch(ctx, pal.soft, near, eye, () => stakes.forEach(([a, b], j) => {
@@ -855,12 +1149,15 @@ function grapes(ctx, all, near, pal, eye) {
   }));
 }
 
+// On some fields a team is still at work, and in front of it there is stubble: the
+// row it is in, and how far a row has been turned over.
+const teamAt = ({ last, luck }) => (luck(1) < 0.34 ? Math.round(last * 0.6) : Infinity);
+const turned = (plot, i) => (i < teamAt(plot) ? 1 : i === teamAt(plot) ? 0.42 : 0);
+
 // Earth that has been turned over in long ridges.
 function plowed(ctx, plot, v, i, pal, eye) {
   const { seed, row, last, luck } = plot;
-  // On some a team is still at work, and in front of it there is stubble.
-  const team = luck(1) < 0.34 ? Math.round(last * 0.6) : Infinity;
-  const end = i < team ? 1 : i === team ? 0.42 : 0;
+  const [team, end] = [teamAt(plot), turned(plot, i)];
   if (end < 1) straw(ctx, plot, v, i, end, pal, eye);
   if (end) ridge(ctx, plot, v, i, end, pal, eye);
   if (i === team) {
@@ -913,21 +1210,26 @@ function ridge(ctx, { seed, long, near, row, gap }, v, i, end, pal, eye) {
   });
 }
 
+// The trees in one row: where each stands, how tall it is, and its own number.
+function planted({ seed, long, row, large }, v, i) {
+  const n = Math.max(3, Math.round(long / 1.7));
+  return Array.from({ length: n }, (_, j) => {
+    const own = seed + i * 13 + j;
+    return [...row(v, (j + (i % (4 * large) ? 0.72 : 0.32) + 0.2 * (speck(seed + i, j) - 0.5)) / n), 1.75 + 0.4 * speck(own, 2), own];
+  });
+}
+
 // Fruit trees on every other row, and grass between them.
 function orchard(ctx, plot, v, i, pal, eye) {
-  const { seed, long, near, row, large, luck, last } = plot;
+  const { seed, near, row, large, luck, last } = plot;
   scratch(ctx, pal.soft, near, eye, () => {
     for (let j = 0; j < 7; j++) sprig(ctx, ...row(v, speck(seed + i, j + 40)), 0.2 + 0.16 * speck(j, seed + i), 5, seed + i * 9 + j);
   });
   if (i % (2 * large)) return;
-  const n = Math.max(3, Math.round(long / 1.7));
-  const stand = (j) => row(v, (j + (i % (4 * large) ? 0.72 : 0.32) + 0.2 * (speck(seed + i, j) - 0.5)) / n);
-  fruitTrees(ctx, Array.from({ length: n }, (_, j) => {
-    const own = seed + i * 13 + j;
-    return [...stand(j), 1.75 + 0.4 * speck(own, 2), own];
-  }), near, pal, eye);
+  const trees = planted(plot, v, i);
+  fruitTrees(ctx, trees, near, pal, eye);
   if (i !== last / 2) return;
-  const [a, b] = stand(Math.floor(n * luck(2)));
+  const [a, b] = trees[Math.floor(trees.length * luck(2))];
   if (luck(1) < 0.4) {
     ladder(ctx, a - 0.85, b + 0.15, a - 0.2, b - 1.25, near, pal, eye);
     put(ctx, 'basket', a + 0.55, b + 0.2, pal, eye, { size: 0.5 });
@@ -948,7 +1250,6 @@ function ladder(ctx, ax, ay, bx, by, near, pal, eye) {
   });
 }
 
-// Trees in a row: where each stands, how tall it is, and its own number.
 function fruitTrees(ctx, all, near, pal, eye) {
   all = all.filter(([x, y]) => eye.near(x, y - 1, 2));
   if (!all.length) return;
@@ -964,20 +1265,22 @@ function fruitTrees(ctx, all, near, pal, eye) {
   thicket(ctx, all.map(([x, y, h, own]) => ({ x, y: y - h * 0.34, half: h * 0.36, high: h * 0.66, seed: own, fruit: speck(own, 7) < 0.8 ? 9 : 0 })), near, pal, eye);
 }
 
+// Where the sheaves stand in one row, how high they are, and their own numbers.
+function stooks({ seed, long, row }, v, i) {
+  const n = Math.max(2, Math.round(long / 1.7));
+  return Array.from({ length: n }, (_, j) => {
+    const own = seed + i * 17 + j;
+    const [a, b] = row(v, (j + 0.3 + 0.4 * speck(own, 4)) / n);
+    return [a, b + 0.08, 0.95 + 0.2 * speck(own, 5), own];
+  }).filter(([, , , own]) => speck(own, 3) >= 0.2);
+}
+
 // Cut corn: short stalks, and sheaves that lean together in heaps.
 function stubble(ctx, plot, v, i, pal, eye) {
-  const { seed, long, near, row, kind, large, luck, last } = plot;
+  const { seed, near, row, kind, large, luck, last } = plot;
   straw(ctx, plot, v, i, 0, pal, eye);
   const hay = kind > 0.88;
-  if (!hay && i % 2 === 0) {
-    const n = Math.max(2, Math.round(long / 1.7));
-    for (let j = 0; j < n; j++) {
-      const own = seed + i * 17 + j;
-      if (speck(own, 3) < 0.2) continue;
-      const [a, b] = row(v, (j + 0.3 + 0.4 * speck(own, 4)) / n);
-      if (eye.near(a, b, 1.5)) stook(ctx, a, b + 0.08, 0.95 + 0.2 * speck(own, 5), own, near, pal, eye);
-    }
-  }
+  if (!hay && i % 2 === 0) for (const [a, b, h, own] of stooks(plot, v, i)) if (eye.near(a, b, 1.5)) stook(ctx, a, b, h, own, near, pal, eye);
   if (hay || i !== last - large) return;
   if (luck(1) < 0.25) {
     // Geese, and the one who minds them.
@@ -1027,7 +1330,7 @@ function stook(ctx, x, y, h, seed, near, pal, eye) {
 
 // Pumpkins among their large leaves.
 function pumpkins(ctx, plot, v, i, pal, eye) {
-  const { seed, long, near, row, luck, last } = plot;
+  const { seed, long, near, row, last } = plot;
   const n = Math.round(long / 0.8);
   scratch(ctx, pal.soft, near, eye, () => {
     for (let j = 0; j < n; j++) {
@@ -1050,7 +1353,154 @@ function pumpkins(ctx, plot, v, i, pal, eye) {
     if (k < 0.34) pumpkin(ctx, a, b + 0.1, r, own, near, pal, eye);
     else broadLeaf(ctx, a, b - 0.02 - 0.24 * speck(own, 5), r, own, near, pal, eye);
   }
-  if (i === last / 2 && luck(1) < 0.4) crowed(ctx, ...row(v, 0.3 + 0.4 * luck(2)), seed, pal, eye);
+  const scare = i === last / 2 && guarded(plot);
+  if (scare) crowed(ctx, ...scare, seed, pal, eye);
+}
+
+// Where the scarecrow stands, if there is one among what grows here.
+function guarded({ crop, kind, row, luck }) {
+  const [from, to] = crop === cabbages ? [0.25, 0.45] : crop === pumpkins ? [0, 0.4] : [0, 0];
+  return kind < 0.88 && luck(1) >= from && luck(1) < to && row(0, 0.3 + 0.4 * luck(2));
+}
+
+// The sheep that graze in one row: where each is, how large, which way it looks,
+// and its own number.
+function flock({ seed, row, large }, v, i) {
+  const all = [];
+  for (let j = 0; j < 2 * large; j++) {
+    const own = seed + i * 19 + j;
+    if (speck(own, 1) < 0.3) continue;
+    const [a, b] = row(v, (j + 0.12 + 0.76 * speck(own, 2)) / (2 * large));
+    all.push([a, b + 0.3 * (speck(own, 3) - 0.5), speck(own, 4) < 0.2 ? 0.5 : 0.84 + 0.1 * speck(own, 5), speck(own, 6) < 0.5 ? 1 : -1, own]);
+  }
+  return all;
+}
+
+// A meadow that the sheep keep short, with whoever minds them.
+function pasture(ctx, plot, v, i, pal, eye) {
+  const { seed, near, row, luck, last } = plot;
+  scratch(ctx, pal.soft, 0.9 * near, eye, () => {
+    for (let j = 0; j < 7; j++) sprig(ctx, ...row(v + 0.3 * (speck(j, seed + i) - 0.5), speck(seed + i, j + 40)), 0.18 + 0.2 * speck(j, seed + i), 5, seed + i * 9 + j);
+  });
+  for (const [x, y, h, way, own] of flock(plot, v, i)) if (eye.near(x, y, 1.5)) ewe(ctx, x, y, h, way, own, near, pal, eye);
+  if (i !== last - 1) return;
+  if (luck(1) < 0.34) put(ctx, 'traveler', ...row(v, 0.2 + 0.6 * luck(2)), pal, eye, { size: 1.1, turn: luck(3) < 0.5 ? 1 : -1 });
+  else if (luck(1) < 0.5) put(ctx, 'sleeper', ...row(v, 0.3 + 0.4 * luck(2)), pal, eye, { size: 1.1 });
+}
+
+// A sheep, all wool, with its nose in the grass more often than not.
+function ewe(ctx, x, y, h, way, seed, near, pal, eye) {
+  const at = (u, v) => [x + way * u * h, y - v * h];
+  const [cx, cy] = at(-0.04, 0.54);
+  const rim = around(cx, cy, 0.44 * h, 0.27 * h, 11, seed, 0.16);
+  const low = speck(seed, 30) < 0.64;
+  const [hx, hy] = low ? [0.5, 0.26] : [0.52, 0.74];
+  const leg = Math.max(0.06 * h, 0.8 * eye.px);
+  scratch(ctx, pal.soft, near, eye, () => {
+    for (let n = 0; n < 4; n++) dash(ctx, x - 0.3 * h, y + 0.035 * n, x + h * (0.5 + 0.4 * speck(seed, n)), y + 0.035 * n);
+  });
+  ink(ctx, pal.ink, near, () => {
+    for (const [a, b] of [[-0.32, -0.34], [-0.2, -0.18], [0.16, 0.18], [0.27, 0.25]]) swell(ctx, [...at(a, 0.34), ...at(b, 0)], leg, { taper: 0.3 });
+  });
+  ink(ctx, pal.card, near, () => scallops(ctx, rim, 0.5));
+  ink(ctx, pal.shade, near, () => {
+    ctx.moveTo(cx + 0.28 * h, cy - 0.2 * h);
+    ctx.quadraticCurveTo(cx + 0.2 * h, cy + 0.14 * h, cx - 0.36 * h, cy + 0.12 * h);
+    ctx.quadraticCurveTo(cx, cy + 0.4 * h, cx + 0.34 * h, cy + 0.2 * h);
+    ctx.quadraticCurveTo(cx + 0.52 * h, cy, cx + 0.28 * h, cy - 0.2 * h);
+  });
+  scratch(ctx, pal.ink, near, eye, () => {
+    scallops(ctx, rim, 0.5);
+    // Curls, more of them where the wool is dark.
+    const curls = Math.round(4 + 12 * eye.see(h, 9, 26));
+    for (let j = 0; j < curls; j++) {
+      const [a, far] = [TAU * spread(j), 0.86 * Math.sqrt(speck(seed, 50 + j))];
+      const [u, w] = [Math.cos(a) * far, Math.sin(a) * far];
+      if (speck(50 + j, seed) > 0.5 + 0.4 * (u + w)) continue;
+      const [p, q, k] = [cx + u * 0.4 * h, cy + w * 0.24 * h, 0.06 * h];
+      ctx.moveTo(p - k, q);
+      ctx.quadraticCurveTo(p, q + 1.6 * k, p + k, q);
+    }
+  });
+  const head = [...at(hx - 0.14, hy + 0.13), ...at(hx - 0.02, hy + 0.15), ...at(hx + 0.13, hy - 0.06), ...at(hx + 0.1, hy - 0.15), ...at(hx, hy - 0.12), ...at(hx - 0.15, hy - 0.02)];
+  const face = smooth([...head, head[0], head[1]], 2);
+  ink(ctx, tinted(pal.ink, pal.card, 0.8), near, () => {
+    trace(ctx, face);
+    flick(ctx, ...at(hx - 0.1, hy + 0.1), ...at(hx - 0.24, hy + 0.02), 0.08 * h);
+  });
+}
+
+// Where the poles of a hop garden stand in one row, how high they are, and their
+// own numbers.
+function poles({ seed, long, row }, v, i) {
+  if (i % 2) return [];
+  const n = Math.round(long / 1.25);
+  return Array.from({ length: n }, (_, j) => {
+    const own = seed + i * 37 + j;
+    return [...row(v, (j + 0.5 + 0.16 * (speck(own, 3) - 0.5)) / n), 2.2 + 0.4 * speck(own, 4), own];
+  });
+}
+
+// Hops climb up their poles, and along the strings from one to the next.
+function hops(ctx, plot, v, i, pal, eye) {
+  const { near, row, last, luck } = plot;
+  const all = poles(plot, v, i);
+  if (!all.length) return;
+  scratch(ctx, pal.soft, near, eye, () => all.forEach(([x, y, h, own], j) => {
+    for (let n = 0; n < 4; n++) dash(ctx, x, y + 0.02 + 0.05 * n, x + 0.7 + 0.5 * speck(own, n), y + 0.02 + 0.05 * n);
+    if (!j) return;
+    const [a, b, g] = all[j - 1];
+    for (const sag of [0.12, 0.3]) {
+      ctx.moveTo(a, b - g);
+      ctx.quadraticCurveTo((a + x) / 2, (b + y - g - h) / 2 + 2 * sag, x, y - h);
+    }
+  }));
+  ink(ctx, pal.ink, near, () => all.forEach(([x, y, h, own]) => flick(ctx, x, y + 0.06, x + 0.05 * (speck(own, 5) - 0.5), y - h * 1.12, 0.1)));
+  // A plant goes up each of them, thick below and thin above, and no two sides of it
+  // are the same.
+  const side = ([x, y, h, own], s, t) => [x + s * (0.15 + 0.3 * (1 - t) ** 0.8 * (1 - 0.5 * Math.max(0, 0.2 - t) / 0.2)) * (0.78 + 0.5 * speck(own + 50 * s, Math.round(t * 20))), y - 0.06 - t * h * 0.98];
+  for (const pole of all) {
+    const own = pole[3];
+    const rim = [];
+    for (let j = 0; j <= 8; j++) rim.push(side(pole, -1, j / 8));
+    for (let j = 8; j >= 0; j--) rim.push(side(pole, 1, j / 8));
+    ink(ctx, pal.land, near, () => trace(ctx, rim.flat()));
+    ink(ctx, pal.shade, near, () => {
+      const dark = [];
+      for (let j = 0; j <= 8; j++) dark.push(...side(pole, 1, j / 8));
+      for (let j = 8; j >= 0; j--) dark.push(...side(pole, 0.1 + 0.3 * speck(own, j), j / 8));
+      trace(ctx, dark);
+    });
+    scratch(ctx, pal.soft, near, eye, () => {
+      scallops(ctx, rim, 0.62);
+      // The dark edge is drawn twice.
+      for (let j = 10; j < 17; j++) {
+        const [[p, q], [u, w]] = [rim[j], rim[j + 1]];
+        ctx.moveTo(p, q);
+        ctx.quadraticCurveTo((p + u) / 2 + (w - q) * 0.62 - 0.5 * eye.px, (q + w) / 2 - (u - p) * 0.62, u, w);
+      }
+      nibs(ctx, Math.min(60, (pole[2] * eye.k * eye.k) / 20), own, (j) => {
+        const [t, k] = [spread(j), 1.7 * speck(own, 60 + j) - 0.85];
+        return speck(60 + j, own) > 0.4 + 0.5 * k ? null : side(pole, k, t);
+      });
+    });
+  }
+  // The hops hang between the leaves like small lanterns.
+  const ripe = eye.see(0.16, 1.3, 2.4);
+  solid(ctx, pal.card, pal.soft, near * ripe, eye, () => all.forEach(([x, y, h, own]) => {
+    for (let j = 0; j < 8; j++) {
+      const t = 0.14 + 0.1 * j;
+      const [a, b] = [x + (j % 2 ? 1 : -1) * (0.36 - 0.22 * t) * (0.5 + 0.6 * speck(own, 10 + j)), y - h * t];
+      ctx.moveTo(a, b - 0.09);
+      ctx.bezierCurveTo(a + 0.11, b - 0.07, a + 0.08, b + 0.06, a, b + 0.11);
+      ctx.bezierCurveTo(a - 0.08, b + 0.06, a - 0.11, b - 0.07, a, b - 0.09);
+    }
+  }));
+  if (i === last / 2 && luck(1) < 0.5) {
+    const [a, b] = row(v + 0.16, 0.24 + 0.5 * luck(2));
+    put(ctx, 'picker', a, b, pal, eye, { size: 1.1, turn: luck(3) < 0.5 ? 1 : -1 });
+    if (luck(4) < 0.6) put(ctx, 'basket', a + 0.7, b + 0.12, pal, eye, { size: 0.55 });
+  }
 }
 
 // A scarecrow, and a crow that is not scared.
@@ -1170,14 +1620,14 @@ function nibs(ctx, many, seed, at) {
   }
 }
 
-// A hedge of bushes, and a gate in it.
-function hedge(ctx, { seed, near, at }, [u, v], [s, t], pal, eye) {
+// The bushes of a hedge along one side of a plot, the trees among them, and the
+// two ends of a gap for the gate.
+function planned({ seed, at }, [u, v], [s, t]) {
   const [[ax, ay], [bx, by]] = [at(u, v), at(s, t)];
   // Bushes are wider than tall, so there are more of them down the sides.
   const n = Math.max(3, Math.round(Math.hypot(bx - ax, by - ay) / (u === s ? 0.86 : 1.25)));
   const spot = (i) => [mix(ax, bx, i / n), mix(ay, by, i / n)];
   const open = v === 1 ? Math.floor(n * 0.62) : -1;
-  if (open > 0) gate(ctx, spot(open), spot(open + 1), near, pal, eye);
   const [low, trees] = [[], []];
   for (let i = 0; i < n; i++) {
     if (i === open) continue;
@@ -1187,6 +1637,14 @@ function hedge(ctx, { seed, near, at }, [u, v], [s, t], pal, eye) {
     if (speck(own, 5) < 0.07) trees.push([x, y + 0.1, 2, own]);
     else low.push({ x, y: y + 0.12, half: 0.66 + 0.3 * k, high: 0.74 + 0.3 * k + 0.26 * speck(own, 2), seed: own, fruit: speck(own, 3) < 0.16 ? 7 : 0 });
   }
+  return [low, trees, open > 0 && [spot(open), spot(open + 1)]];
+}
+
+// A hedge of bushes, and a gate in it.
+function hedge(ctx, plot, from, to, pal, eye) {
+  const { near } = plot;
+  const [low, trees, open] = planned(plot, from, to);
+  if (open) gate(ctx, ...open, near, pal, eye);
   scratch(ctx, pal.soft, near, eye, () => low.forEach(({ x, y, seed: own }) => {
     for (let j = 0; j < 4; j++) dash(ctx, x - 0.3, y - 0.06 + 0.05 * j, x + 0.5 + 0.35 * speck(own, j), y - 0.06 + 0.05 * j);
   }));
@@ -1221,17 +1679,26 @@ function gate(ctx, [ax, ay], [bx, by], near, pal, eye) {
   }
 }
 
-// Posts, and two rails that sag between them.
-function fence(ctx, { seed, near, at }, [u, v], [s, t], pal, eye) {
+// Where the posts of a fence are along one side of a plot, and which of them has
+// the gate after it.
+function staked({ seed, at }, [u, v], [s, t]) {
   const [[ax, ay], [bx, by]] = [at(u, v), at(s, t)];
-  if (!eye.near((ax + bx) / 2, (ay + by) / 2, Math.hypot(bx - ax, by - ay) / 2 + 2)) return;
   const n = Math.max(3, Math.round(Math.hypot(bx - ax, by - ay) / 1.1));
   const open = v === 1 ? Math.floor(n * 0.62) : -1;
-  const wide = 0.085;
   const posts = Array.from({ length: n + 1 }, (_, i) => {
     const k = speck(seed + 7 * u + 3 * t, i + 5 * v);
     return { x: mix(ax, bx, i / n), y: mix(ay, by, i / n), h: 0.66 + 0.14 * k, lean: 0.1 * (k - 0.5) };
   });
+  return { posts, open };
+}
+
+// Posts, and two rails that sag between them.
+function fence(ctx, plot, [u, v], [s, t], pal, eye) {
+  const { seed, near, at } = plot;
+  const [[ax, ay], [bx, by]] = [at(u, v), at(s, t)];
+  if (!eye.near((ax + bx) / 2, (ay + by) / 2, Math.hypot(bx - ax, by - ay) / 2 + 2)) return;
+  const { posts, open } = staked(plot, [u, v], [s, t]);
+  const wide = 0.085;
   const rails = posts.slice(1).flatMap((q, i) => i === open ? [] : [0.32, 0.72].map((up, j) => {
     const p = posts[i];
     // Here and there one has come down.
@@ -1319,15 +1786,20 @@ function dryStone(ctx, [ax, ay], [bx, by], seed, near, pal, eye) {
   ink(ctx, pal.ink, near, () => swell(ctx, line, 0.42 * eye.pen, { taper: 0.5 }));
 }
 
-// Where there is none of these, grass, stones and poppies show how far the plow
-// has come.
-function verge(ctx, { seed, near, at }, [u, v], [s, t], pal, eye) {
+function wayward({ seed, at }, [u, v], [s, t]) {
   const own = seed + 101 * (2 * u + v) + 57 * (s + 2 * t);
-  const all = Array.from({ length: 8 }, (_, i) => {
+  return Array.from({ length: 8 }, (_, i) => {
     const k = (i + speck(own, i)) / 8;
     const [x, y] = at(mix(u, s, k) * 0.97, mix(v, t, k) * (v < t ? 0.8 : 1));
     return { x, y: y + 0.06 * speck(i, own), own: own + i, what: speck(own, 20 + i) };
-  }).filter(({ x, y }) => eye.near(x, y, 1));
+  });
+}
+
+// Where there is none of these, grass, stones and poppies show how far the plow
+// has come.
+function verge(ctx, plot, from, to, pal, eye) {
+  const { near } = plot;
+  const all = wayward(plot, from, to).filter(({ x, y }) => eye.near(x, y, 1));
   const stones = all.filter(({ what }) => what > 0.5 && what < 0.68);
   const shape = ({ x, y, own: n }) => {
     const [a, b] = [0.1 + 0.09 * speck(n, 2), 0.08 + 0.09 * speck(n, 3)];
@@ -1349,17 +1821,43 @@ function verge(ctx, { seed, near, at }, [u, v], [s, t], pal, eye) {
   }));
 }
 
+// How each of them is drawn from afar.
+const BORDERS = new Map([[hedge, bushes], [fence, pales], [wall, stoneRow], [verge, blooms]]);
+
 // What grows where nobody has plowed: always tall and of one kind, with grass
 // around its feet.
-const WILD = [oats, parsley, thistles, foxgloves, sunflowers, hazel];
+const WILD = [[oats, nodding], [parsley, umbels], [thistles, burs], [foxgloves, bells], [sunflowers, suns], [hazel, twigs]];
 function wild(ctx, { x, y, r, seed, near }, pal, eye) {
   if (!eye.near(x, y - r * 0.3, r)) return;
-  const kind = WILD[Math.floor(WILD.length * speck(seed, 11))];
+  const [kind, sketch] = WILD[Math.floor(WILD.length * speck(seed, 11))];
   // The three large ones have been there all along.
   const stems = [[-0.3, -0.35, 1], [0, -0.55, 1], [0.3, -0.35, 1], [-0.17, -0.43, 0.8], [0.14, -0.4, 0.8], [-0.42, -0.21, 0.66], [0.43, -0.24, 0.66]].map(([a, b, size], i) => {
     const [dx, dy] = i < 3 ? [0, 0] : [0.05 * (speck(seed, 40 + i) - 0.5), 0.08 * (speck(seed, 50 + i) - 0.5)];
     return { size, own: seed + 13 * i, at: (t) => [arc(x + r * a * 0.4, x + r * a * 0.5, x + r * (a + dx), t), arc(y, y + r * (b + dy) * 0.6, y + r * (b + dy), t)] };
   });
+  ink(ctx, pal.soft, few(near), () => {
+    // From afar: their stems, what they bear, and the ground they stand on.
+    const young = eye.see(r, 7, 12);
+    stems.forEach(({ at, size }, i) => {
+      const grown = i < 3 ? 1 : young;
+      if (!grown) return;
+      flick(ctx, ...at(0), ...at(mix(0.2, 1, grown)), 0.62 * size * eye.pen * grown, 0.06 * Math.sign(at(1)[0] - x));
+      if (grown > 0.5) sketch(ctx, at, size * (2 * grown - 1), eye);
+    });
+    lash(ctx, x - r * 0.24, y + 0.05, x + r * 0.5, y + 0.1, 0.4 * eye.pen);
+  });
+  if (!near) return;
+  ctx.strokeStyle = pal.soft;
+  ctx.lineWidth = eye.px * 0.49;
+  ctx.globalAlpha = near;
+  ctx.beginPath();
+  for (const { at } of stems.slice(0, 3)) {
+    const [[a, b], [c, d], [e, f]] = [at(0), at(0.5), at(1)];
+    ctx.moveTo(a, b);
+    ctx.quadraticCurveTo(2 * c - (a + e) / 2, 2 * d - (b + f) / 2, e, f);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
   scratch(ctx, pal.soft, near, eye, () => rungs(0.45, 2, eye, (t, much, v) => dash(ctx, x - r * 0.12 + 1.8 * v, y + v, x + r * (0.25 + 0.3 * speck(seed, v)) * much, y + v)));
   ink(ctx, pal.soft, near, () => {
     for (const { at } of stems.slice(3)) swell(ctx, [...at(0), ...at(0.35), ...at(0.7), ...at(1)], 0.36 * eye.pen, { taper: 0.4 });
@@ -1374,6 +1872,56 @@ function wild(ctx, { x, y, r, seed, near }, pal, eye) {
   const [luck, top] = [speck(seed, 12), stems[1].at(1)];
   if (luck < 0.22) put(ctx, 'finch', top[0] - 0.02, top[1] + 0.04, pal, eye, { size: 0.5, turn: luck < 0.11 ? 1 : -1, shadow: false });
   else if (luck < 0.36) web(ctx, stems[1].at(0.62), stems[2].at(0.86), stems[2].at(0.3), near, pal, eye);
+}
+
+// What a stem bears, from afar: grain that hangs down, flat white flowers, burs,
+// bells on both sides, heads as round as the sun, or leaves.
+function nodding(ctx, at, size, eye) {
+  for (let i = 0; i < 4; i++) {
+    const [a, b] = at(0.58 + 0.13 * i);
+    const s = i % 2 ? 1 : -1;
+    flick(ctx, a + s * 0.3 * size, b + 0.2 * size, a, b - 0.06, 0.16 * size + 0.3 * eye.pen, 0.2 * s);
+  }
+}
+function umbels(ctx, at, size, eye) {
+  const [[a, b], [c, d]] = [at(1), at(0.78)];
+  for (const s of [-1, 0, 1]) flick(ctx, c, d, a + 0.3 * s * size, b + 0.04 * s * s, 0.3 * eye.pen, 0.1 * s);
+  lash(ctx, a - 0.44 * size, b + 0.1, a + 0.46 * size, b + 0.08, 0.12 * size + 0.3 * eye.pen, 0.16);
+}
+function burs(ctx, at, size) {
+  const [a, b] = at(1);
+  ctx.moveTo(a + 0.17 * size, b);
+  ctx.ellipse(a, b, 0.17 * size, 0.18 * size, 0, 0, TAU);
+  for (const s of [-1, 0, 1]) flick(ctx, a + 0.05 * s, b - 0.1 * size, a + 0.24 * s * size, b - 0.42 * size, 0.12 * size);
+  for (const [t, s] of [[0.3, -1], [0.45, 1], [0.6, -1]]) {
+    const [c, d] = at(t);
+    flick(ctx, c, d, c + s * 0.42 * size, d - 0.22 * size, 0.14 * size, 0.16 * s);
+  }
+}
+function bells(ctx, at, size) {
+  for (let i = 0; i < 6; i++) {
+    const [a, b] = at(0.42 + 0.11 * i);
+    const s = i % 2 ? 1 : -1;
+    flick(ctx, a + s * size * (0.28 - 0.035 * i), b + 0.12 * size, a, b, size * (0.2 - 0.02 * i));
+  }
+}
+function suns(ctx, at, size) {
+  const [a, b] = at(1);
+  ctx.moveTo(a + 0.18 * size, b);
+  ctx.arc(a, b, 0.18 * size, 0, TAU);
+  for (let i = 0; i < 9; i++) {
+    const [c, s] = [Math.cos((i * TAU) / 9), Math.sin((i * TAU) / 9)];
+    flick(ctx, a + c * 0.2 * size, b + s * 0.2 * size, a + c * 0.42 * size, b + s * 0.4 * size, 0.1 * size);
+  }
+  const [c, d] = at(0.45);
+  lash(ctx, c, d, c + 0.4 * size, d - 0.08, 0.14 * size, 0.2);
+}
+function twigs(ctx, at, size) {
+  for (let i = 0; i < 6; i++) {
+    const [a, b] = at(0.34 + 0.13 * i);
+    const s = i % 2 ? 1 : -1;
+    lash(ctx, a, b, a + s * 0.36 * size, b - 0.2 * size, 0.13 * size, 0.14 * s);
+  }
 }
 
 // Which way a stem points at some height.
@@ -1714,53 +2262,216 @@ function thatch(ctx, at, seed, near, pal, eye) {
   });
 }
 
-// A windmill, of stone or of wood. Its sails stand still.
+// A windmill, of stone or of wood, or a small one that turns on a post as a whole.
+// Its sails stand still.
 export function mill(ctx, { x, y, w, seed }, pal, eye) {
-  const { pen } = eye;
-  const r = w / 2;
   const near = eye.see(w, 30, 50);
-  const m = { x, y, r, seed, near, wooden: speck(seed, 1) < 0.5, luck: (i) => speck(seed, i) };
+  const m = { x, y, r: w / 2, seed, near, far: few(near), wooden: speck(seed, 1) < 0.5, luck: (i) => speck(seed, i) };
+  (m.luck(2) < 0.3 ? postMill : towerMill)(ctx, m, pal, eye);
+  const turn = (seed % 90) * (Math.PI / 180);
+  sails(ctx, m, turn, pal, eye);
+  if (!near) return;
+  sailBeams(ctx, m, turn, pal, eye);
+  millYard(ctx, m, pal, eye);
+}
+
+// The shade on the ground, as it is from afar.
+function cast(ctx, { x, y, r, far }, from, pal, eye) {
+  ink(ctx, pal.soft, far, () => {
+    for (let i = 0; i < 3; i++) lash(ctx, x - r * (0.5 - 0.2 * i), y + 0.1 + 0.34 * i, x + r * (from + 0.5 - 0.14 * i), y + 0.04 + 0.34 * i, (0.6 - 0.12 * i) * eye.pen);
+  });
+}
+
+function towerMill(ctx, m, pal, eye) {
+  const { x, y, r, near, far, luck } = m;
+  const { pen } = eye;
+  const at = (s, t) => onTower(m, s, t);
+  cast(ctx, m, 0.6, pal, eye);
+  ink(ctx, pal.ink, far * eye.see(r, 6, 10), () => lash(ctx, x + r * 0.2, y - r * 1.24, x + r * 0.78, y - r * 0.02, 0.4 * pen, 0.03));
   if (near) behindMill(ctx, m, pal, eye);
-  ctx.lineWidth = 0.6 * pen;
+  const wall = [x - r * 0.42, y, x - r * 0.26, y - r * 1.2, x + r * 0.26, y - r * 1.2, x + r * 0.42, y];
+  ink(ctx, pal.card, 1, () => trace(ctx, wall));
+  if (far) {
+    // The round wall turns from the light, in strokes that follow it.
+    ink(ctx, pal.shade, far, () => trace(ctx, [...at(0.3, 0), ...at(1, 0), ...at(1, 1), ...at(0.3, 1)]));
+    ink(ctx, pal.ink, far, () => {
+      rungs(r * 1.2, 1.7, eye, (t, much) => {
+        const from = 1 - (0.45 + 0.6 * luck(t * 100)) * much;
+        lash(ctx, ...at(from, t), ...at(1, t), 0.34 * pen * much, -0.06);
+      });
+      // A door and two windows, where they will be.
+      const open = (s, t, wide, high) => {
+        const [a, b] = at(s, t);
+        trace(ctx, [a - wide / 2, b, a - wide / 2, b - high * 0.8, a, b - high, a + wide / 2, b - high * 0.8, a + wide / 2, b]);
+      };
+      open(-0.22, 0.055, 0.86, 1.36);
+      const seen = eye.see(0.68, 0.8, 1.5);
+      if (seen) for (const [s, t] of m.wooden ? [[0.02, 0.44], [0, 0.7]] : [[0.16, 0.36], [-0.3, 0.6]]) open(s, t, 0.46 * seen, 0.68 * seen);
+      swell(ctx, [...at(1, 0), ...at(1, 0.5), ...at(1, 1)], 0.9 * pen, { taper: 0.5 });
+    });
+  }
+  ctx.lineWidth = mix(0.42, 0.6, near) * pen;
   ctx.strokeStyle = pal.ink;
-  ctx.fillStyle = pal.card;
   ctx.beginPath();
-  ctx.moveTo(x - r * 0.42, y);
-  ctx.lineTo(x - r * 0.26, y - r * 1.2);
-  ctx.lineTo(x + r * 0.26, y - r * 1.2);
-  ctx.lineTo(x + r * 0.42, y);
+  trace(ctx, wall);
   ctx.closePath();
-  ctx.fill();
   ctx.stroke();
   if (near) millTower(ctx, m, pal, eye);
-  ctx.lineWidth = 0.6 * pen;
+  ctx.lineWidth = mix(0.42, 0.6, near) * pen;
   ctx.strokeStyle = pal.ink;
   ctx.beginPath();
   ctx.moveTo(x - r * 0.34, y - r * 1.2);
   ctx.quadraticCurveTo(x, y - r * 1.85, x + r * 0.34, y - r * 1.2);
   ctx.closePath();
-  ctx.fillStyle = near ? tinted(pal.red, pal.land, Math.round((1 - 0.42 * near) * 20) / 20) : pal.red;
+  ctx.fillStyle = roofed(near, pal);
   ctx.fill();
   ctx.stroke();
+  ink(ctx, pal.ink, far, () => {
+    for (let i = 0; i < 3; i++) lash(ctx, x + r * (0.06 + 0.07 * i), y - r * (1.49 - 0.06 * i), x + r * (0.12 + 0.08 * i), y - r * 1.21, 0.4 * pen, 0.1);
+    flick(ctx, x, y - r * 1.5, x, y - r * 1.68, 0.5 * pen);
+  });
   if (near) millCap(ctx, m, pal, eye);
-  const turn = (seed % 90) * (Math.PI / 180);
-  for (let i = 0; i < 4; i++) {
-    const a = turn + (i * Math.PI) / 2;
-    const [c, s] = [Math.cos(a) * r, Math.sin(a) * r];
-    const top = y - r * 1.25;
+}
+
+// Roofs are brighter up close, where they are more than a spot of color.
+const roofed = (near, pal) => (near ? tinted(pal.red, pal.land, Math.round((1 - 0.42 * near) * 20) / 20) : pal.red);
+
+// The frames of the sails, with a few of their bars.
+function sails(ctx, m, turn, pal, eye) {
+  const { x, y, r, near, far } = m;
+  const arms = [0, 1, 2, 3].map((i) => turn + (i * Math.PI) / 2);
+  const long = 0.9 * r;
+  arms.forEach((a, i) => {
+    const at = onSail(m, a);
+    const frame = [...at(r * 1.15, 0), ...at(r * 1.15, r * 0.26), ...at(r * 0.25, r * 0.26)];
+    ink(ctx, pal.card, 0.8 * far, () => trace(ctx, [...at(r * 0.25, 0), ...frame]));
     if (near) cloth(ctx, m, a, i, pal, eye);
-    ctx.lineWidth = 0.6 * pen;
+    ctx.lineWidth = mix(0.36, 0.6, near) * eye.pen;
     ctx.strokeStyle = pal.ink;
     ctx.beginPath();
-    ctx.moveTo(x, top);
-    ctx.lineTo(x + c * 1.15, top + s * 1.15);
-    ctx.lineTo(x + c * 1.15 - s * 0.26, top + s * 1.15 + c * 0.26);
-    ctx.lineTo(x + c * 0.25 - s * 0.26, top + s * 0.25 + c * 0.26);
+    trace(ctx, [x, y - r * 1.25, ...frame]);
     ctx.stroke();
+  });
+  ink(ctx, pal.ink, far, () => {
+    for (const a of arms) {
+      const at = onSail(m, a);
+      swell(ctx, [...at(0, 0), ...at(r * 0.6, 0), ...at(r * 1.18, 0)], 0.8 * eye.pen, { taper: 0.5, from: 0.5 });
+      for (let i = 1; i < 13; i++) {
+        const much = room(i, long / 13, 1.7, eye);
+        if (much > 0.05) lash(ctx, ...at(r * 0.25 + (i * long) / 13, -0.1), ...at(r * 0.25 + (i * long) / 13, r * 0.26 * much), 0.3 * eye.pen * much);
+      }
+      const seen = eye.see(r * 0.13, 1.6, 2.4);
+      if (seen) lash(ctx, ...at(r * 0.25, r * 0.13), ...at(r * (0.25 + 0.9 * seen), r * 0.13), 0.26 * eye.pen);
+    }
+    ctx.moveTo(x + 0.36, y - r * 1.25);
+    ctx.arc(x, y - r * 1.25, 0.36, 0, TAU);
+  });
+}
+
+// A wooden house on a post, with the stairs by which it is turned into the wind.
+function postMill(ctx, m, pal, eye) {
+  const { x, y, r, seed, near, luck } = m;
+  const { pen } = eye;
+  const at = (u, v) => [x + u * r, y - v * r];
+  const fine = eye.see(r * 0.06, 1.2, 2.4);
+  cast(ctx, m, 0.75, pal, eye);
+  scratch(ctx, pal.soft, near, eye, () => rungs(1.3, 2.3, eye, (t, much, v) => {
+    const [k, l] = [luck(v + 60), luck(v + 80)];
+    const [from, to] = [x - r * 0.34 * k, x + r * (1 - 0.34 * t - 0.3 * l)];
+    const gap = mix(from, to, 0.3 + 0.5 * k);
+    dash(ctx, from, y + v - 0.2, gap, y + v - 0.2);
+    dash(ctx, gap + 0.4, y + v - 0.2, mix(gap + 0.4, to, much), y + v - 0.2);
+  }));
+  const beam = (a, b, wide) => {
+    ink(ctx, pal.ink, 1, () => swell(ctx, [...a, ...b], wide + 0.5 * pen, { taper: 0 }));
+    ink(ctx, pal.card, 1, () => swell(ctx, [...a, ...b], Math.max(0, wide - 0.1 * pen), { taper: 0 }));
+  };
+  // The stairs hang from the back of the house and trail on the ground.
+  const step = (t, s) => at(mix(0.4, 0.98, t) + 0.05 * s, mix(0.58, 0.01, t) + 0.05 * s);
+  for (const s of [1, -1]) beam(step(0, s), step(1, s), 0.11);
+  scratch(ctx, pal.ink, 1, eye, () => {
+    for (let i = 1; i < 12; i++) {
+      const much = room(i, r * 0.07, 1.6, eye);
+      if (much < 0.05) continue;
+      dash(ctx, ...step(i / 12, -1), ...step(i / 12, mix(-1, 1, much)));
+      if (fine) dash(ctx, ...step(i / 12 + 0.016 * fine, -1), ...step(i / 12 + 0.016 * fine, 1));
+    }
+  });
+  // Four legs hold the post, each on a heap of stones.
+  for (const [u, v] of [[-0.3, 0.1], [0.3, 0.1]]) beam(at(u, v), at(u * 0.2, 0.44), 0.26);
+  beam(at(0, 0.04), at(0, 0.56), 0.5);
+  for (const u of [-0.46, 0.46]) beam(at(u, 0.05), at(u * 0.16, 0.42), 0.3);
+  beam(at(-0.52, 0.06), at(0.52, 0.06), 0.24);
+  for (const u of [-0.48, 0.48]) {
+    const pier = [...at(u - 0.09, 0), ...at(u - 0.075, 0.055), ...at(u + 0.07, 0.06), ...at(u + 0.09, 0)];
+    ink(ctx, pal.card, 1, () => trace(ctx, pier));
+    ink(ctx, pal.ink, 1, () => swell(ctx, [...pier, pier[0], pier[1]], 0.4 * pen, { taper: 0.3 }));
+    scratch(ctx, pal.ink, fine, eye, () => {
+      for (const [a, b, c, d] of [[-0.08, 0.028, 0.08, 0.03], [-0.03, 0.028, -0.03, 0], [0.04, 0.03, 0.04, 0], [0, 0.03, 0.005, 0.057], [0.055, 0.028, 0.07, 0.002]]) dash(ctx, ...at(u + a, b), ...at(u + c, d));
+    });
   }
-  if (!near) return;
-  sailBeams(ctx, m, turn, pal, eye);
-  millYard(ctx, m, pal, eye);
+  // The post is round.
+  scratch(ctx, pal.ink, 0.8 * near, eye, () => rungs(0.34 * r, 2, eye, (t, much, v) => dash(ctx, x + 0.25, y - r * 0.1 - v, x + 0.25 - (0.12 + 0.2 * speck(seed, v)) * much, y - r * 0.1 - v - 0.02)));
+  ink(ctx, pal.ink, 1, () => {
+    // Under the house it is dark.
+    swell(ctx, [...at(0.05, 0.05), ...at(0.05, 0.5)], 0.5 * pen, { taper: 0.3 });
+    for (const [u, v] of [[0.46, 0.05], [-0.46, 0.05]]) lash(ctx, ...at(u + 0.03, v), ...at(u * 0.16 + 0.03, 0.42), 0.5 * pen);
+  });
+
+  const [front, side] = [[...at(-0.3, 0.5), ...at(-0.3, 1.42), ...at(-0.03, 1.72), ...at(0.24, 1.42), ...at(0.24, 0.46)], [...at(0.24, 0.46), ...at(0.24, 1.42), ...at(0.5, 1.46), ...at(0.5, 0.53)]];
+  const roof = [...at(-0.03, 1.76), ...at(0.23, 1.79), ...at(0.55, 1.42), ...at(0.28, 1.37)];
+  for (const face of [front, side]) ink(ctx, pal.card, 1, () => trace(ctx, face));
+  ink(ctx, pal.shade, 1, () => trace(ctx, side));
+  ink(ctx, pal.shade, 1, () => trace(ctx, side));
+  // Upright boards in front, and level ones on the dark side, one over the other.
+  const gable = (u) => (u < -0.03 ? 1.42 + (u + 0.3) * 1.11 : 1.42 + (0.24 - u) * 1.11);
+  scratch(ctx, pal.ink, 0.8, eye, () => {
+    rungs(0.54 * r, 2.4, eye, (t, much, v) => {
+      const [u, k, l] = [-0.3 + 0.54 * t, speck(seed, v), speck(v, seed)];
+      const [low, high] = [0.5 - 0.04 * t, gable(-0.3 + 0.54 * t)];
+      if (k < 0.8) dash(ctx, ...at(u, low), ...at(u, mix(low, high, (0.14 + 0.44 * l) * much)));
+      if (k > 0.2) dash(ctx, ...at(u, high), ...at(u, mix(high, low, (0.12 + 0.36 * k) * much)));
+      if (t > 0.8) dash(ctx, ...at(u, low), ...at(u, mix(low, high, 0.9 * much)));
+      if (fine && l > 0.4) dash(ctx, ...at(u - 0.018, mix(low, high, 0.56)), ...at(u, mix(low, high, 0.56)));
+    });
+    rungs(0.92 * r, 1.7, eye, (t, much, v) => {
+      const k = speck(seed + 2, v);
+      const [a, b] = [mix(0.46, 1.42, t), mix(0.53, 1.46, t)];
+      const from = 0.34 * k * (1 - near);
+      dash(ctx, ...at(mix(0.24, 0.5, from), mix(a, b, from)), ...at(mix(0.24, 0.5, mix(from, 1, much)), mix(a, b, mix(from, 1, much))));
+      if (fine && k > 0.5) dash(ctx, ...at(0.24 + 0.24 * k, mix(a, b, 0.9 * k)), ...at(0.24 + 0.24 * k, mix(a, b, 0.9 * k) + 0.03));
+    });
+  });
+  const shut = luck(4) < 0.5;
+  hatchway(ctx, ...at(-0.17, 0.72), 0.6, 0.8, 1, pal, eye, shut);
+  hatchway(ctx, ...at(0.1, 0.94), 0.5, 0.64, 1, pal, eye, false);
+  // The door at the head of the stairs.
+  const door = [...at(0.34, 0.5), ...at(0.34, 0.8), ...at(0.45, 0.82), ...at(0.45, 0.53)];
+  ink(ctx, black(pal), 0.82, () => trace(ctx, door));
+  ink(ctx, roofed(near, pal), 1, () => trace(ctx, roof));
+  ink(ctx, pal.shade, near, () => trace(ctx, roof));
+  scratch(ctx, pal.ink, 0.85, eye, () => rungs(0.5 * r, 2, eye, (t, much, v) => {
+    // Shingles, row under row.
+    const k = speck(seed + 4, v);
+    const row = (s) => at(mix(-0.03, 0.28, t) + s * mix(0.26, 0.27, t), mix(1.76, 1.37, t) + s * mix(0.03, 0.05, t));
+    dash(ctx, ...row(0.1 * k), ...row(mix(0.1 * k, 1, much)));
+    if (!fine) return;
+    for (let i = 0; i < 7; i++) {
+      const s = (i + k) / 7;
+      const [[a, b], [c, d]] = [row(s), at(mix(-0.03, 0.28, t + 0.06) + s * 0.27, mix(1.76, 1.37, t + 0.06) + s * 0.05)];
+      if (t < 0.93) dash(ctx, a, b, mix(a, c, fine), mix(b, d, fine));
+    }
+  }));
+  ink(ctx, pal.ink, 1, () => {
+    swell(ctx, [...front, ...at(-0.3, 0.5)], 0.5 * pen, { taper: 0.3 });
+    swell(ctx, [...at(0.24, 0.46), ...at(0.5, 0.53)], 0.66 * pen, { taper: 0.3 });
+    swell(ctx, [...at(0.5, 0.53), ...at(0.5, 1), ...at(0.5, 1.44)], 0.8 * pen, { taper: 0.4 });
+    // The roof stands over on all sides.
+    swell(ctx, [...at(-0.35, 1.37), ...at(-0.03, 1.76), ...at(0.28, 1.37)], 0.72 * pen, { taper: 0.4 });
+    swell(ctx, [...at(-0.03, 1.76), ...at(0.23, 1.79), ...at(0.55, 1.42), ...at(0.28, 1.37)], 0.6 * pen, { taper: 0.4 });
+    flick(ctx, ...at(-0.03, 1.74), ...at(-0.03, 1.9), 0.5 * pen);
+  });
+  if (luck(5) < 0.5 && near) put(ctx, luck(6) < 0.5 ? 'crow' : 'stork', ...at(0.15, 1.78), pal, eye, { size: luck(6) < 0.5 ? 0.5 : 1, turn: -1, shadow: false });
 }
 
 // A spot on the round wall: from the left edge to the right one, and up. The
@@ -2164,36 +2875,47 @@ function millYard(ctx, m, pal, eye) {
 
 // Reeds on the moor, by a pool that one sees from up close.
 export function tuft(ctx, { x, y, w, seed }, pal, eye) {
-  const { pen } = eye;
   const roll = dice(seed);
   const r = Math.min(5, w * 0.3);
   const near = eye.see(r * 2.1, 17, 30);
   const luck = (i) => speck(seed, i);
   const scene = near && eye.near(x, y - r * 0.3, r * 1.9);
   if (scene) moor(ctx, { x, y, r, seed, near, luck }, pal, eye);
-  ctx.strokeStyle = pal.soft;
-  ctx.lineWidth = 0.5 * pen;
-  ctx.beginPath();
   const reeds = [];
   for (let i = -2; i <= 2; i++) {
     const high = r * (1.15 - 0.18 * Math.abs(i)) * (0.8 + 0.4 * roll());
     reeds.push([x + i * r * 0.18, y, x + i * r * 0.2, y - r * 0.6, x + i * r * 0.46, y - high]);
-    ctx.moveTo(x + i * r * 0.18, y);
-    ctx.quadraticCurveTo(x + i * r * 0.2, y - r * 0.6, x + i * r * 0.46, y - high);
   }
-  if (!near) {
-    ctx.moveTo(x - r, y + r * 0.2);
-    ctx.lineTo(x + r * 1.1, y + r * 0.2);
-  }
-  ctx.stroke();
+  if (near < 1) bogAfar(ctx, { x, y, r, seed, near, luck, reeds }, pal, eye);
   if (!near) return;
-  // The ground under them turns out to be the far side of a pool.
+  ctx.strokeStyle = pal.soft;
+  ctx.lineWidth = 0.5 * eye.pen;
+  ctx.globalAlpha = near;
   ctx.beginPath();
-  dash(ctx, x - r, y + r * 0.2, x + r * 1.1, y + r * 0.2);
-  ctx.globalAlpha = 1 - near;
+  for (const [a, b, c, d, e, f] of reeds) {
+    ctx.moveTo(a, b);
+    ctx.quadraticCurveTo(c, d, e, f);
+  }
   ctx.stroke();
   ctx.globalAlpha = 1;
   if (scene) rushes(ctx, { x, y, r, seed, near, luck, reeds }, pal, eye);
+}
+
+// The same reeds in a few strokes, some with brown heads, and still water at their
+// feet.
+function bogAfar(ctx, { x, y, r, seed, near, luck, reeds }, pal, eye) {
+  const headed = luck(141) < 0.72;
+  ink(ctx, pal.soft, few(near), () => {
+    reeds.forEach(([a, b, c, d, e, f], i) => {
+      flick(ctx, a, b, e, f, 0.95 * eye.pen, 0.07 * (i - 2));
+      if (headed && i !== 2) lash(ctx, e, f - 0.1 * r, mix(e, c, 0.3), mix(f, d, 0.55), 0.09 * r + 0.3 * eye.pen);
+    });
+    blades(ctx, x, y + 0.06 * r, r * 0.62, 4 + 6 * eye.see(r, 4, 9), seed, eye, { root: 0.8, fan: 0.8 });
+    for (let i = 0; i < 3; i++) {
+      const [k, v] = [luck(150 + i), y + r * (0.14 + 0.15 * i)];
+      lash(ctx, x - r * (1.05 - 0.34 * i - 0.2 * k), v, x + r * (1.25 - 0.3 * i - 0.3 * k), v, (0.55 - 0.1 * i) * eye.pen);
+    }
+  });
 }
 
 // What stands behind the reeds.
@@ -2534,46 +3256,60 @@ const COURSES = 36;
 
 // A pyramid, with a bright side and a dark one.
 export function pyramid(ctx, { x, y, w, seed }, pal, eye) {
-  const { pen } = eye;
   const roll = dice(seed);
   const [h, foot] = [w * 0.72, x + w * (0.12 + 0.1 * roll())];
   const near = eye.see(w, 30, 46);
-  if (near < 1) {
-    // From afar a few lines are enough.
-    ctx.globalAlpha = 1 - near;
-    ctx.fillStyle = pal.land;
-    ctx.beginPath();
-    ctx.moveTo(x - w / 2, y);
-    ctx.lineTo(x, y - h);
-    ctx.lineTo(x + w / 2, y - w * 0.05);
-    ctx.lineTo(foot, y + w * 0.05);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.75 * pen;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x, y - h);
-    ctx.lineTo(foot, y + w * 0.05);
-    ctx.lineTo(x + w / 2, y - w * 0.05);
-    ctx.closePath();
-    ctx.fillStyle = pal.shade;
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    for (let i = 1; i < 6; i++) {
-      const t = i / 6;
-      const [ax, ay] = [x - (w / 2) * t, y - h * (1 - t)];
-      const [bx, by] = [x + (foot - x) * t, y - h + (h + w * 0.05) * t];
-      ctx.moveTo(ax + (bx - ax) * 0.08 * roll(), ay);
-      ctx.lineTo(bx, by);
-      ctx.lineTo(x + (w / 2) * t, y - h + (h - w * 0.05) * t);
+  const p = { x, y, w, h, seed, near, top: y - h, sides: [[x - w / 2, y, foot, y + w * 0.05], [foot, y + w * 0.05, x + w / 2, y - w * 0.05]], rows: courses(seed) };
+  if (near < 1) hewnAfar(ctx, p, pal, eye);
+  if (near) oldStones(ctx, p, pal, eye);
+  deepShade(ctx, p, pal, eye);
+}
+
+// From afar every fourth course or so is enough, and no edge is quite straight.
+function hewnAfar(ctx, p, pal, eye) {
+  const { x, w, seed, near, top, sides: [[lx, ly, fx, fy], [, , rx, ry]] } = p;
+  const { pen } = eye;
+  const alpha = few(near);
+  ink(ctx, pal.soft, alpha, () => {
+    // Its shade, and sand that lies against it.
+    for (let i = 0; i < 4; i++) lash(ctx, mix(rx, fx, i / 4), mix(ry, fy, i / 4) + 0.3, rx + w * (0.2 - 0.05 * i), mix(ry, fy, i / 4) + 0.5, 0.5 * pen);
+  });
+  ink(ctx, pal.land, alpha, () => trace(ctx, [lx, ly, x, top, rx, ry, fx, fy]));
+  ink(ctx, pal.shade, alpha, () => trace(ctx, [x, top, fx, fy, rx, ry]));
+  const edge = (line) => rough(line, 3.4 * eye.px, 0.02);
+  ink(ctx, pal.ink, alpha, () => {
+    swell(ctx, edge([lx, ly, x, top]), 0.62 * pen, { taper: 0.4 });
+    swell(ctx, edge([x, top, fx, fy]), 0.7 * pen, { taper: 0.5 });
+    swell(ctx, edge([x, top, rx, ry]), 1.1 * pen, { taper: 0.4 });
+    swell(ctx, [lx, ly, fx, fy, rx, ry], 0.7 * pen, { taper: 0.3 });
+    for (let i = 1; i < 9; i++) {
+      const much = room(i, p.h / 9, 1.9, eye);
+      if (much < 0.05) continue;
+      const t = p.rows[4 * i];
+      const [k, l] = [speck(seed, 40 + i), speck(40 + i, seed)];
+      // Where the sun is brightest the line is broken.
+      const gap = 0.12 + 0.5 * k;
+      for (const [from, to] of [[0.02, gap], [gap + 0.1 + 0.16 * l, 1]]) lash(ctx, ...on(p, 0, from, t), ...on(p, 0, mix(from, to, much), t), 0.4 * pen * much);
+      lash(ctx, ...on(p, 1, 0, t), ...on(p, 1, much, t), 0.4 * pen * much);
     }
-    ctx.lineWidth = 0.32 * pen;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  if (near) oldStones(ctx, { x, y, w, h, seed, near, top: y - h, sides: [[x - w / 2, y, foot, y + w * 0.05], [foot, y + w * 0.05, x + w / 2, y - w * 0.05]], rows: courses(seed) }, pal, eye);
+    for (const [from, to, far] of [[-0.12, 0.3, 0.25], [0.5, 0.8, 0.5]]) lash(ctx, ...on(p, 0, from, 1 + 0.012 * far), ...on(p, 0, to, 1.02), 0.5 * pen, 0.03);
+  });
+}
+
+// Strokes up the dark side, close together at its foot and ever fewer towards the
+// top. They go when one can see the stones.
+function deepShade(ctx, p, pal, eye) {
+  const alpha = 0.85 * (1 - eye.see(p.w, 66, 120));
+  const wide = p.w * 0.36;
+  ink(ctx, pal.ink, alpha, () => {
+    for (let i = 1; i < 32; i++) {
+      const apart = ((i & -i) * wide) / 32;
+      const from = (1.7 * eye.dim * eye.px) / apart;
+      const k = speck(p.seed, i);
+      const to = 1 - 0.3 * (i / 32) * k;
+      if (from + 0.1 * k < to) lash(ctx, ...on(p, 1, i / 32, from + 0.1 * k), ...on(p, 1, i / 32, to), 0.42 * eye.pen);
+    }
+  });
 }
 
 // The same from up close: every course of it, and what lies at its foot.
@@ -3069,20 +3805,48 @@ function obelisk(ctx, x, y, seed, pal, eye) {
 
 // Broken walls, where a folder used to be.
 export function ruin(ctx, { x, y, w }, pal, eye) {
-  const { pen } = eye;
   const near = eye.see(w, 30, 52);
   const piers = [[-0.45, 0.5], [-0.15, 0.8], [0.2, 0.35], [0.45, 0.65]];
-  ctx.strokeStyle = pal.soft;
-  ctx.lineWidth = 0.8 * pen;
-  ctx.globalAlpha = 1 - near;
-  ctx.beginPath();
-  for (const [a, h] of piers) ctx.rect(x + a * w, y - h * w, w * 0.12, h * w);
-  ctx.moveTo(x - w * 0.7, y);
-  ctx.lineTo(x + w * 0.8, y);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
   // What is gone has no name any more, but it has a place.
-  if (near) abbey(ctx, { x, y, w, near, seed: Math.floor(speck(x, y) * 1e6), piers }, pal, eye);
+  const r = { x, y, w, near, seed: Math.floor(speck(x, y) * 1e6), piers };
+  if (near < 1) wrecked(ctx, r, pal, eye);
+  if (near) abbey(ctx, r, pal, eye);
+}
+
+// From afar: what is left of the piers, one arch, and the low walls beside them.
+function wrecked(ctx, { x, y, w, seed, near, piers }, pal, eye) {
+  const { pen } = eye;
+  const alpha = few(near);
+  const at = (u, v) => [x + u * w, y - v * w];
+  const luck = (i) => speck(seed, i);
+  ink(ctx, pal.soft, alpha, () => {
+    for (let i = 0; i < 3; i++) lash(ctx, ...at(-0.5 + 0.2 * i, -0.02 - 0.03 * i), ...at(0.95 - 0.14 * i, -0.02 - 0.03 * i), 0.5 * pen);
+  });
+  const walls = [[-0.7, 0.03, -0.45, 0.16], [0.56, 0.2, 0.8, 0.02], [0.31, 0.19, 0.46, 0.25]].map(([a, h, b, g], i) => {
+    const line = [...at(a, 0)];
+    for (let j = 0; j < 4; j++) for (const u of [j / 4, (j + 1) / 4]) line.push(...at(mix(a, b, u), Math.max(0.03, mix(h, g, (j + 0.5) / 4) + 0.04 * (luck(10 * i + j) - 0.5))));
+    return [...line, ...at(b, 0)];
+  });
+  const towers = piers.map(([u, h], i) => {
+    const k = 0.04 + 0.05 * luck(40 + i);
+    return [...at(u, 0), ...at(u, h - k), ...at(u + 0.035, h - k * 0.9), ...at(u + 0.04, h), ...at(u + 0.08, h - 0.01), ...at(u + 0.085, h - 0.05), ...at(u + 0.12, h - 0.06), ...at(u + 0.12, 0)];
+  });
+  // Of some arches only one half has stayed up.
+  const arch = (k) => smooth([...at(-0.33, 0.25), ...at(-0.325, 0.34 + k), ...at(-0.24, 0.41 + k), ...at(-0.155, 0.34 + k), ...at(-0.15, 0.25)], 2);
+  const line = luck(1) < 0.62 ? arch(0) : arch(0).slice(0, 18);
+  const upper = luck(1) < 0.62 ? arch(0.045) : arch(0.045).slice(0, 18);
+  for (const shape of [...walls, [...line, ...back(upper)], ...towers]) {
+    ink(ctx, pal.land, alpha, () => trace(ctx, shape));
+    ink(ctx, pal.ink, alpha, () => swell(ctx, shape, 0.6 * pen, { taper: 0.4 }));
+  }
+  const fine = eye.see(w * 0.04, 0.7, 1.4);
+  ink(ctx, pal.shade, alpha, () => piers.forEach(([u, h]) => trace(ctx, [...at(u + 0.07, 0), ...at(u + 0.07, h - 0.03), ...at(u + 0.12, h - 0.06), ...at(u + 0.12, 0)])));
+  ink(ctx, pal.ink, alpha, () => piers.forEach(([u, h], i) => {
+    lash(ctx, ...at(u + 0.12, h - 0.06), ...at(u + 0.12, 0), 0.7 * pen);
+    rungs(h * w * 0.86, 1.7, eye, (t, much) => lash(ctx, ...at(u + 0.12 - (0.03 + 0.05 * speck(seed + i, t * 90)) * much, 0.86 * h * t), ...at(u + 0.12, 0.86 * h * t), 0.34 * pen * much));
+    // A few stones on the bright side.
+    if (fine) for (let j = 0; j < 4; j++) lash(ctx, ...at(u + 0.05 * luck(j + 9 * i), h * (0.16 + 0.2 * j)), ...at(u + 0.05 * luck(j + 9 * i) + 0.035 * fine, h * (0.16 + 0.2 * j)), 0.34 * pen);
+  }));
 }
 
 // From up close it was a great house: piers, the arches between them, and all
