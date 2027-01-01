@@ -7,5 +7,5 @@
   "most": 60,
   "fade": 36,
   "ignore": ["main", "master", "develop", "dev", "staging", "production", "gh-pages"],
-  "port": 4322
+  "port": 28527
 }

@@ -2,12 +2,14 @@
 
 A git repo as a hand-inked map, with the work on it as armies, camps and battles.
 
+![This repo as a map: an island with the mountains of Public in the north, the castle of main in the middle, the Forest of Test in the east and the Src Fells in the south](docs/map.webp)
+
 ```bash
 npm start -- /path/to/repo
 npm start -- owner/name      # straight from GitHub, without a clone
 ```
 
-Then open http://localhost:4322. It needs Node 22 or later and git 2.38 or later. There is nothing to install.
+Then press Enter to open the map in your browser, or go to http://localhost:28527. It needs Node 22 or later and git 2.38 or later. There is nothing to install.
 
 ## The land
 
@@ -71,7 +73,7 @@ Scroll to zoom, drag to move, and point at anything to see what it really is. Cl
 | `r` | Replay how it came to be, or return to today |
 | `Space`, `←` `→` | In the replay: pause, and a month back or on |
 
-The address remembers the last two looks: http://localhost:4322/#moon+bare
+The address remembers the last two looks: http://localhost:28527/#moon+bare
 
 ## How fresh it is
 
@@ -93,7 +95,7 @@ Copy `realm.example.json` to `realm.json` to change anything:
 | `most` | Most branches shown at once |
 | `fade` | Hours for the color of work to fade by half |
 | `ignore` | Long-lived branches that are not work |
-| `port` | Where the page is served, on this computer only. `PORT=4323 npm start -- /other/repo` shows a second map |
+| `port` | Where the page is served, on this computer only. `PORT=28528 npm start -- /other/repo` shows a second map |
 
 Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete that folder to have the land surveyed again.
 
@@ -113,5 +115,3 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `npm test` runs the tests
 
 The lettering is IM Fell English by Igino Marini and Uncial Antiqua by Astigmatic, both under the SIL Open Font License in `public/fonts/`.
-
-The four quiet prints this began as are in commit `0f16faa`.

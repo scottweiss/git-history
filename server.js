@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -20,7 +21,7 @@ const DEFAULTS = {
   most: 60,
   fade: 36,
   ignore: ['main', 'master', 'develop', 'dev', 'staging', 'production', 'gh-pages'],
-  port: 4322,
+  port: 28527, // ATLAS on the keys of a phone
 };
 
 function quit(message) {
@@ -191,9 +192,24 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// Shows a page in the browser this computer uses.
+function browse(url) {
+  const [command, ...args] = { darwin: ['open'], win32: ['cmd', '/c', 'start', '""'] }[process.platform] ?? ['xdg-open'];
+  const failed = () => console.error(`Could not open the browser. Go to ${url}`);
+  spawn(command, [...args, url], { stdio: 'ignore' })
+    .on('error', failed)
+    .on('exit', (code) => code && failed());
+}
+
 server.on('error', (error) => quit(error.code === 'EADDRINUSE' ? `Port ${config.port} is already in use.` : error.message));
 server.listen(config.port, '127.0.0.1', () => {
-  console.log(`Surveying ${config.repo}\nOpen http://localhost:${config.port}`);
+  const url = `http://localhost:${config.port}`;
+  console.log(`Surveying ${config.repo}\nThe map is at ${url}`);
+  // Only where someone can press it.
+  if (process.stdin.isTTY) {
+    console.log('Press Enter to open it in the browser.');
+    process.stdin.on('data', () => browse(url));
+  }
   refresh();
   if (afar && config.fetch > 0) listen();
 });
