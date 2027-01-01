@@ -5,11 +5,12 @@ A git repo as a hand-inked map, with the work on it as armies, camps and battles
 ![This repo as a map: an island with the mountains of Public in the north, the castle of main in the middle, the Forest of Test in the east and the Src Fells in the south](docs/map.webp)
 
 ```bash
+npm install                  # once, for the way down
 npm start -- /path/to/repo
 npm start -- owner/name      # straight from GitHub, without a clone
 ```
 
-Then press Enter to open the map in your browser, or go to http://localhost:28527. It needs Node 22 or later and git 2.38 or later. There is nothing to install.
+Then press Enter to open the map in your browser, or go to http://localhost:28527. It needs Node 22 or later and git 2.38 or later. The map works without `npm install`. Stepping down into it does not.
 
 ## The land
 
@@ -64,6 +65,32 @@ Press `r`, or the last line of the chronicle, and the map goes back to the first
 
 You can zoom, move, point at lands and pick a house as usual. Point at a land to compare it with today. Armies and battles are not shown, because git doesn't record which branches were open at the time or whether they were in conflict.
 
+## Stepping down
+
+A little one in a hood stands in the top right corner of the map. Pick them up, drop them anywhere on land, and that is where you wake up, as them. With the keys alone, go to them with `Tab` and press `Enter` to land in the middle of what you see.
+
+It is the same land, seen from the ground. The trees, peaks and houses are the files and folders they were on the map, and look at one to read its name. The people are the ones you have been watching, and some of them have noticed.
+
+- **Battles:** step between two branches in conflict, and both turn on you. Once they are on their knees you read the lines they really quarrel about, and say whose word stands. That settles it in the realm only. Your files and branches are never touched.
+- **The castle:** you can go in, through the hall to the library, and up the great tower.
+- **The tale:** somebody in the library knows who the Watcher is. The rest is for you to find. It ends in one of three ways.
+
+| Key | |
+| --- | --- |
+| `W` `A` `S` `D` or arrows | Walk, and run with `Shift` |
+| `Space` | Jump |
+| Mouse | Look around |
+| `E` | Talk, or take what is there |
+| Click | Strike |
+| Right click or `Q` | Guard. Just in time it is a parry |
+| `V` or the wheel | Through your own eyes, or from behind |
+| `U` | All sound, no music, or none |
+| `Esc` | Rest, or go back up to the map |
+
+Every place sounds like itself, and there is one tune that each of them plays in its own way.
+
+How far you have come is remembered in your browser. Where the computer does not keep up, the realm is drawn with fewer dots.
+
 ## Looking around
 
 Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one. Click a rider, a traveller or the dragon to go along with them, until you move the map yourself. Press `/` and type part of a name to find any file, folder or branch. Click twice on open land to come closer there.
@@ -117,6 +144,13 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `public/letters.js` writes the names, and `paper.js` makes the parchment, the water and the color
 - `public/muster.js` is what moves on the land, drawn by `camps.js`, `works.js`, `travellers.js` and `wyrm.js` with the people in `figures.js`. `seek.js` finds places by name
 - `public/past.js` works out the land of any day, `scribe.js` draws it in a worker and `replay.js` plays it
+- `public/watcher.js` is the little one in the corner, who takes you down. Nothing of the realm is loaded before that
+- `public/realm/realm.js` is the realm you walk in, and `hero.js` is you. `relief.js` makes the map's land into hills, `keep.js` is the plan of the castle, and `body.js` makes it all solid
+- `public/realm/land.js` shows the land, with the houses from `masonry.js`, the trees and people cut out of the map's own drawings by `cutouts.js`, and the pen in `ink.js`
+- `public/realm/places.js` finds room for the battles, camps and stones. `folk.js` is the people, `strife.js` the duels and `hollow.js` what is below the castle
+- `public/realm/tale.ink` is the tale, told by `tale.js`. `hud.js` is what is written on the screen, and `sounds.js` what one hears, with the music in `music.js`
 - `npm test` runs the tests
+
+The realm is built with [three.js](https://threejs.org), [Rapier](https://rapier.rs), [Yuka](https://mugen87.github.io/yuka/), [inkjs](https://github.com/y-lohse/inkjs) and [Tone.js](https://tonejs.github.io).
 
 The lettering is IM Fell English by Igino Marini and Uncial Antiqua by Astigmatic, both under the SIL Open Font License in `public/fonts/`.

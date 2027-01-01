@@ -228,10 +228,27 @@ export function watch(repo, config, afar = null) {
     };
     // Forget answers about commits that have moved on.
     if (known.size > 6000) for (const key of [...known.keys()].slice(0, 3000)) known.delete(key);
-    before = { mark, provinces, life };
+    before = { mark, provinces, life, heads: found.map(({ id, head, house }) => ({ id, head, house })) };
     return life;
   }
+  // What the sides of a battle quarrel about in one of its files: the lines of either side.
+  async function quarrel(path) {
+    const battle = before?.life.battles.find((b) => b.paths.includes(path));
+    const sides = before?.heads.filter((c) => battle?.sides.includes(c.id)) ?? [];
+    for (const [i, a] of sides.entries()) {
+      for (const b of sides.slice(i + 1)) {
+        const fought = await once([a.head, b.head].sort().join(' '), async () => (await merge(a.head, b.head))?.files ?? []);
+        if (!fought.includes(path)) continue;
+        const text = await repo.torn(a.head, b.head, path);
+        const hunks = text && !text.includes('\0') ? quarrels(text) : [];
+        return { path, ours: { branch: a.id, house: a.house }, theirs: { branch: b.id, house: b.house }, hunks: hunks.slice(0, 3), more: Math.max(0, hunks.length - 3) };
+      }
+    }
+    return null;
+  }
+
   return Object.assign(look, {
+    quarrel,
     tips: async () => new Map((await refs()).map((r) => [r.oid, r.name])),
     trunk: async () => (await trunkOf(await refs())).oid,
   });
@@ -317,3 +334,20 @@ export function roads(deeds, provinces) {
   return list.map(([key, n]) => [...key.split('\0'), Math.round(100 * Math.sqrt(n / most)) / 100]);
 }
 
+// The places where git could not decide, as the lines of one side and of the other.
+const LONGEST = 12; // lines of a quarrel that are worth reading
+export function quarrels(text) {
+  const out = [];
+  let now = null;
+  let side = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^<{7}( |$)/.test(line)) [now, side] = [{ ours: [], theirs: [] }, 'ours'];
+    else if (now && /^\|{7}( |$)/.test(line)) side = 'base';
+    else if (now && /^={7}$/.test(line)) side = 'theirs';
+    else if (now && /^>{7}( |$)/.test(line)) {
+      out.push(now);
+      now = null;
+    } else if (now && side !== 'base') now[side].push(line.slice(0, 160));
+  }
+  return out.map((q) => Object.fromEntries(Object.entries(q).map(([who, lines]) => [who, lines.length > LONGEST ? [...lines.slice(0, LONGEST), `… and ${lines.length - LONGEST} more`] : lines])));
+}

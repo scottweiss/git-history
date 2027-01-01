@@ -1184,7 +1184,7 @@ function blow(t) {
 }
 
 // A sword, from the hand along its blade.
-function sword(ctx, [x, y], turn, pal, eye) {
+export function sword(ctx, [x, y], turn, pal, eye) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(turn);
@@ -1201,7 +1201,7 @@ function sword(ctx, [x, y], turn, pal, eye) {
 const KNIGHTS = [{ hat: 'helm' }, { hat: 'nasal', beard: 'soft' }, { hat: 'mail' }, { hat: 'kettle', beard: 'grey' }];
 
 // A shield on the arm, striped or barred in the color of its house.
-function targe(ctx, [x, y], bars, color, pal, eye) {
+export function targe(ctx, [x, y], bars, color, pal, eye) {
   const p = path(soft, SHIELD);
   ctx.save();
   ctx.translate(x, y);

@@ -6,6 +6,13 @@
 <title>mini-git-viz</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/map.css">
+<link rel="stylesheet" href="/realm.css">
+<script type="importmap">
+{ "imports": {
+  "three": "/lib/three/three.module.js", "three/addons/": "/lib/addons/",
+  "@dimforge/rapier3d-compat": "/lib/rapier.js", "yuka": "/lib/yuka.js", "inkjs/full": "/lib/ink.js"
+} }
+</script>
 </head>
 <body>
 <canvas id="land"></canvas>
@@ -26,6 +33,7 @@
   <button id="today">Today</button>
 </section>
 <aside id="card" hidden></aside>
+<button id="watcher" aria-label="Step down into the realm" hidden></button>
 <search id="seek" hidden>
   <input type="text" role="combobox" aria-label="Find a place" aria-controls="places" aria-expanded="false" placeholder="Where to? A file, a folder or a branch" autocomplete="off" spellcheck="false">
   <ul id="places" role="listbox"></ul>

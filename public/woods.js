@@ -1201,6 +1201,7 @@ export function screen(path, f) {
   path.rect(x + 0.1 * r, y - low, -0.2 * r, low);
 }
 
+// `cut` is for one that is cut out and stood up, so nothing around its foot is drawn.
 export function tree(ctx, f, pal, eye) {
   const { pen, zoom } = eye;
   const { x, y, r, seed, kind, turn, roll } = grow(f);
@@ -1219,9 +1220,9 @@ export function tree(ctx, f, pal, eye) {
   ctx.strokeStyle = pal.ink;
   if (far) foot(ctx, t, pen);
   if (near) {
-    shadow(ctx, t, pal, eye);
+    if (!f.cut) shadow(ctx, t, pal, eye);
     tufts(ctx, t, pal, eye);
-    litter(ctx, t, pal, eye);
+    if (!f.cut) litter(ctx, t, pal, eye);
   }
   ctx.globalAlpha = 1;
   ctx.fillStyle = pal.land;

@@ -50,6 +50,13 @@ export async function open(path, also = null) {
       const [tree, ...files] = out.split('\0').filter(Boolean);
       return { tree, files: code === 1 ? [...new Set(files)] : [] };
     },
+    // What merging them would leave in one file, with git's marks around every quarrel.
+    async torn(a, b, file) {
+      const tried = await this.merge(a, b);
+      if (!tried?.files.includes(file)) return null;
+      const { code, out } = await run(['-C', path, 'cat-file', 'blob', `${tried.tree}:${file}`], apart);
+      return code ? null : out;
+    },
     // How large objects are, a row for each. Those that are missing stay so.
     async sizes(oids) {
       const { code, out, err } = await run(['-C', path, 'cat-file', '--batch-check=%(objectname) %(objectsize)'], { ...known, GIT_NO_LAZY_FETCH: '1' }, 60000, oids.join('\n'));

@@ -1,5 +1,5 @@
 import { sigil } from './camps.js';
-import { HIGH, WIDE, node } from './grid.js';
+import { HIGH, WIDE, level, node } from './grid.js';
 import { CLOSEST } from './letters.js';
 import { HOUR, Muster } from './muster.js';
 import { dated, name as nameOf, plain } from './names.js';
@@ -9,6 +9,7 @@ import { Replay } from './replay.js';
 import { Seeker, places } from './seek.js';
 import { Sheets, density } from './sheets.js';
 import { HAMLETS, castle, covers, crowded, within } from './standing.js';
+import { Watcher } from './watcher.js';
 import { TRADES } from './world.js';
 
 const POLL = 4000;
@@ -33,6 +34,8 @@ let pointer = null;
 let flight = null;
 let sought = null; // the place one asked for
 let ride = null; // who one travels along with
+let below = false; // whether one has stepped down into the realm
+let realm = null;
 const chronicle = [];
 
 const pal = () => PALETTES[moon ? 'moon' : 'day'];
@@ -71,6 +74,7 @@ function hold(v) {
 const land = new Sheets($('land'), worker, {
   onready() {
     $('wait')?.remove();
+    $('watcher').hidden = false;
     if (!still.matches) for (const c of [$('land'), lifeCanvas]) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1600, easing: 'ease' });
   },
   onfail: () => fail('There is nobody left to draw the land'),
@@ -83,7 +87,7 @@ function fail(why) {
 
 // What the recent work says about each place: which peaks burn, which towns have
 // their lamps lit, and how busy each province has been.
-let signs = { fires: new Set(), files: new Map(), lands: new Map() };
+let signs = { fires: new Set(), files: new Map(), lands: new Map(), lit: new Set() };
 function read() {
   const files = new Map(life.heat.map((h) => [h[0], h]));
   const lands = new Map();
@@ -106,7 +110,7 @@ function read() {
     .sort((a, b) => files.get(b.path)[5] - files.get(a.path)[5])
     .slice(0, 4);
   muster.fires = burning;
-  signs = { fires: new Set(burning.map((f) => f.path)), files, lands };
+  signs = { fires: new Set(burning.map((f) => f.path)), files, lands, lit };
   land.dress({ fires: burning, lit: [...lit].map((path) => towns.get(path)), made: made(), trunk: life.trunk.name });
 }
 
@@ -203,6 +207,7 @@ let running = false;
 let before = 0;
 let busy = false; // whether the land is still being drawn
 function frame(now) {
+  if (below) return (running = false);
   if (!flight && !ride && !busy && !muster.active && !replay.playing && now - stirred > 200 && now - before < CALM) return requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - before) / 1000));
   before = now;
@@ -238,7 +243,7 @@ function frame(now) {
   if (['traveller', 'rider', 'dragon'].includes(over?.type) && under(...spot)?.of !== over.of) look();
 }
 function wake() {
-  if (running) return;
+  if (running || below) return;
   running = true;
   before = performance.now();
   requestAnimationFrame(frame);
@@ -789,6 +794,7 @@ function choose() {
   document.documentElement.classList.toggle('moon', moon);
   document.body.classList.toggle('bare', !names);
   land.dress({ look: moon ? 'moon' : 'day', bare: !names });
+  watcher.dress();
   if (life && world) legend();
   if (replay.on) {
     replay.dress();
@@ -818,6 +824,47 @@ addEventListener('resize', () => {
   letter();
   if (replay.on) replay.refresh();
   wake();
+});
+
+// ---- The way down ----
+
+// The map stays just as it is while one is away, and only what moves on it rests.
+async function descend(x, y) {
+  hush();
+  flight = ride = sought = null;
+  below = true;
+  const at = [(x - view.x) / view.k, (y - view.y) / view.k];
+  document.body.classList.add('falling');
+  try {
+    const { Realm } = await import('./realm/realm.js');
+    realm = await Realm.begin({
+      world, life, muster, roads: muster.roads, lit: signs.lit, heat: signs.files, look: moon ? 'moon' : 'day', still: still.matches, surveyor: worker, at, view: { ...view },
+      onleave: { view: hold, done: surface },
+    });
+    // Nobody sees the map from down there.
+    setTimeout(() => realm && document.body.classList.add('below'), 800);
+  } catch (error) {
+    surface(view);
+    console.error(error);
+    // Without the libraries the map still works, but there is nothing below it.
+    const there = await fetch('/lib/three/three.module.js', { method: 'HEAD' }).then((r) => r.ok, () => false);
+    watcher.tell(there ? 'The way down is blocked. The console says why.' : 'The way down needs its libraries. Run npm install.');
+  }
+  document.body.classList.remove('falling');
+}
+function surface(at) {
+  below = false;
+  realm = null;
+  document.body.classList.remove('below');
+  view = hold(at);
+  stirred = performance.now();
+  repaint();
+  wake();
+}
+const watcher = new Watcher($('watcher'), {
+  pal, down: descend,
+  may: () => Boolean(world && life && land.shown) && !below && !replay.on && !replay.opening,
+  dry: (x, y) => level(world, (x - view.x) / view.k, (y - view.y) / view.k) > 0,
 });
 
 let idle;
@@ -922,4 +969,4 @@ poll();
 wake();
 
 // For looking around from the console.
-window.map = { land, muster, replay, visit, get view() { return view; }, get world() { return world; }, get busy() { return busy || Boolean(flight); }, HOUR };
+window.map = { land, muster, replay, visit, get realm() { return realm; }, get view() { return view; }, get world() { return world; }, get busy() { return busy || Boolean(flight); }, HOUR };

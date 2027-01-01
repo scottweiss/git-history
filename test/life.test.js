@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { open } from '../src/git.js';
 import { houses, mergedBranch } from '../src/houses.js';
-import { gather, heat, roads, watch } from '../src/life.js';
+import { gather, heat, quarrels, roads, watch } from '../src/life.js';
 import { repo } from './helpers.js';
 
 const config = { trunk: null, days: 2, most: 60, fade: 36, ignore: [], author: 'Ada Lovelace' };
@@ -164,4 +164,31 @@ test('heat fades with time and roads join what changes together', () => {
   assert.ok(met.get('a')[1] > met.get('b')[1]);
   assert.equal(met.get('b')[2], 'Ada');
   assert.deepEqual(roads([deed('Pip', 0, 'app/a', 'docs/b')], provinces), [['app', 'docs', 1]]);
+});
+
+test('one can read what a battle is about', async (t) => {
+  const r = repo(t);
+  r.commit('start', { 'app/a.js': text('a') });
+  for (const [branch, change] of [['pip/one', 'ONE'], ['ann/two', 'TWO']]) {
+    r.git('switch', '-q', '-c', branch, 'main');
+    r.commit(branch, { 'app/a.js': text('a').replace('a 5', change) });
+  }
+  r.git('switch', '-q', 'main');
+  const watching = await look(t, r);
+  assert.equal(await watching.quarrel('app/a.js'), null);
+  await watching(provinces);
+  const told = await watching.quarrel('app/a.js');
+  assert.deepEqual([told.ours.branch, told.theirs.branch].sort(), ['ann/two', 'pip/one']);
+  assert.equal(told.hunks.length, 1);
+  const [{ ours, theirs }] = told.hunks;
+  assert.deepEqual([ours, theirs].flat().sort(), ['ONE', 'TWO']);
+  assert.equal(await watching.quarrel('app/b.js'), null);
+  assert.equal(await watching.quarrel('../../etc/passwd'), null);
+});
+
+test('marks in the text are told apart from a quarrel', () => {
+  const told = quarrels(['a', '<<<<<<< one', 'mine', '||||||| base', 'old', '=======', 'yours', '>>>>>>> two', '=======', 'b'].join('\n'));
+  assert.deepEqual(told, [{ ours: ['mine'], theirs: ['yours'] }]);
+  const long = Array.from({ length: 30 }, (_, i) => `l${i}`).join('\n');
+  assert.equal(quarrels(`<<<<<<< a\n${long}\n=======\n>>>>>>> b`)[0].ours.length, 13);
 });

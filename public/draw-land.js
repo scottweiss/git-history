@@ -62,7 +62,7 @@ export function upright(world, ways, eye, hidden) {
 
 // `names` tells how large the small ones are. Without it there are none, as the page
 // writes its own. The answer is what was written.
-export function drawLand(ctx, world, view, { width, height, pal, paper, stains, labels, roads: ways, bare, names, fit, made, fires, lit, quick = false }) {
+export function drawLand(ctx, world, view, { width, height, pal, paper, stains, labels, roads: ways, bare, names, fit, made, fires, lit, quick = false, flat = false }) {
   const box = { left: -view.x / view.k, top: -view.y / view.k, right: (width - view.x) / view.k, low: (height - view.y) / view.k };
   const eye = new Eye(view.k, fit, { box, dim: quick ? 1.4 : 1 });
   const { zoom } = eye;
@@ -110,7 +110,8 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, stains, 
   const gates = ways.flatMap((r) => r.gates ?? []);
   // Whether there is land below something so wide, and around it.
   const dry = (x, y, wide) => [[-wide - 1, 0], [wide + 1, 0], [0, -1], [0, 1]].every(([a, b]) => level(world, x + a, y + b) > 0);
-  const all = upright(world, ways, eye, hidden);
+  // One who walks on it needs the ground alone, as all else stands up around them.
+  const all = flat ? within(world, box).filter((f) => f.type === 'field' && !hidden.has(f)) : upright(world, ways, eye, hidden);
   for (const f of all) {
     if (f.type === 'town' || f.type === 'hamlet') Object.assign(f, { lit: lit.has(f.path), dry });
     if (f.type === 'peak') Object.assign(f, { fire: fires.has(f.path), gates: gates.filter((g) => g.peak === f.path) });
@@ -131,6 +132,11 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, stains, 
     }
     wash(ctx, stains, eye, pal, { coarse: quick ? 4 : 2 });
     ctx.restore();
+  }
+  if (flat) {
+    lay(ctx, paper, box, over);
+    ctx.restore();
+    return [];
   }
   capital(ctx, world.capital, pal, eye);
   for (const l of labels.list) if (DRAW[l.type] && eye.near(l.x, l.y, l.size * 1.6)) DRAW[l.type](ctx, l, pal, eye);

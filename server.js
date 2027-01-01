@@ -162,7 +162,22 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.ttf': 'font/ttf',
+  '.ink': 'text/plain; charset=utf-8',
 };
+
+// The libraries that the realm is built with, for one who steps down into it.
+const LIBRARIES = {
+  'rapier.js': '@dimforge/rapier3d-compat/dist/rapier.mjs',
+  'yuka.js': 'yuka/build/yuka.module.js',
+  'ink.js': 'inkjs/dist/ink-full.mjs',
+  'tone.js': 'tone/build/Tone.js',
+};
+function library(pathname) {
+  const [, name] = /^\/lib\/((?:[\w-]+\/)*[\w.-]+\.js)$/.exec(pathname) ?? [];
+  if (!name) return null;
+  const path = LIBRARIES[name] ?? name.replace(/^three\//, 'three/build/').replace(/^addons\//, 'three/examples/jsm/');
+  return LIBRARIES[name] || path !== name ? here(`node_modules/${path}`) : null;
+}
 
 const server = createServer(async (req, res) => {
   const host = (req.headers.host ?? '').replace(/:\d+$/, '');
@@ -183,8 +198,14 @@ const server = createServer(async (req, res) => {
     if (!life) return news(null);
     return history().then((told) => send(200, 'application/json', told), (error) => send(500, 'application/json', JSON.stringify({ trouble: error.message })));
   }
+  // What a battle is about, for somebody who stands on its field.
+  if (pathname === '/api/quarrel') {
+    return look.quarrel(searchParams.get('path') ?? '').then((told) => send(200, 'application/json', JSON.stringify(told)), (error) => send(500, 'application/json', JSON.stringify({ trouble: error.message })));
+  }
+  const borrowed = library(pathname);
+  if (borrowed) return readFile(borrowed).then((body) => send(200, TYPES['.js'], body), () => send(404, 'text/plain', 'Not found'));
   const file = pathname === '/' ? 'index.html' : pathname.slice(1);
-  if (!/^(fonts\/)?[\w-]+\.\w+$/.test(file) || !TYPES[extname(file)]) return send(404, 'text/plain', 'Not found');
+  if (!/^((fonts|realm)\/)?[\w-]+\.\w+$/.test(file) || !TYPES[extname(file)]) return send(404, 'text/plain', 'Not found');
   try {
     send(200, TYPES[extname(file)], await readFile(here(`public/${file}`)));
   } catch {

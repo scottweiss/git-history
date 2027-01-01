@@ -1,0 +1,67 @@
+#realm { position: fixed; inset: 0; z-index: 10; overflow: hidden; color: var(--ink); user-select: none; }
+#realm [hidden] { display: none; }
+#realm canvas.view { width: 100%; height: 100%; }
+#realm kbd { display: inline-block; min-width: 1.1em; padding: 0 5px; border: 1px solid currentColor; border-radius: 3px; font: 15px/1.35 'Fell Caps'; text-align: center; }
+#realm .bearing { position: absolute; top: 18px; left: 50%; width: min(620px, 74vw); height: 30px; transform: translateX(-50%); border-bottom: 1px solid var(--ink); mask: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+#realm .bearing span { position: absolute; bottom: 3px; transform: translateX(-50%); font: 17px 'Fell Caps'; white-space: nowrap; text-shadow: 0 0 4px var(--sheet), 0 0 7px var(--sheet), 0 0 10px var(--sheet); }
+#realm .bearing span.wind { font: 16px 'Uncial'; color: var(--soft); }
+#realm .bearing span.goal { color: var(--red); }
+#realm .bearing span.battle { color: var(--blood); }
+#realm .goal { position: absolute; top: 54px; left: 50%; margin: 0; transform: translateX(-50%); font: 17px 'Fell Italic'; text-shadow: 0 0 4px var(--sheet), 0 0 6px var(--sheet), 0 0 9px var(--sheet), 0 0 14px var(--sheet); }
+#realm .bearing .goal { top: auto; transform: translateX(-50%); font: 17px 'Fell Caps'; }
+#realm .cross { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -3px; border: 1px solid var(--ink); border-radius: 50%; background: var(--card); opacity: 0.7; }
+#realm .seen { position: absolute; top: calc(50% + 9px); left: calc(50% + 15px); display: grid; gap: 1px; max-width: 40vw; text-shadow: 0 0 5px var(--sheet), 0 0 5px var(--sheet), 0 0 9px var(--sheet); pointer-events: none; }
+#realm .seen b { font: 17px 'Fell Caps'; }
+#realm .seen code { overflow: hidden; font: 12px ui-monospace, Menlo, monospace; text-overflow: ellipsis; }
+#realm .seen em { font: 16px 'Fell Italic'; color: var(--soft); }
+#realm .hint { position: absolute; bottom: 21%; left: 50%; margin: 0; padding: 5px 13px 6px; transform: translateX(-50%); background: var(--card); border: 1px solid var(--ink); font: 18px 'Fell'; }
+#realm .news { position: absolute; top: 27%; left: 50%; margin: 0; transform: translateX(-50%); font: 24px 'Fell Italic'; text-align: center; text-shadow: 0 0 8px var(--sheet), 0 0 8px var(--sheet); opacity: 0; pointer-events: none; }
+#realm .big { position: absolute; top: 15%; width: 100%; text-align: center; text-shadow: 0 0 14px var(--sheet), 0 0 14px var(--sheet); opacity: 0; pointer-events: none; }
+#realm .big h2 { margin: 0; font: 44px 'Uncial'; color: var(--red); }
+#realm .big p { margin: 4px 0 0; font: 21px 'Fell Italic'; }
+#realm .drops { position: absolute; bottom: 30px; left: 34px; display: flex; gap: 9px; opacity: 0; transition: opacity 0.5s; }
+#realm .drops.on { opacity: 1; }
+#realm .drops i { width: 17px; height: 17px; border: 1.5px solid var(--ink); border-radius: 2px 50% 50% 50%; transform: rotate(45deg); }
+#realm .drops i.full { background: var(--ink); }
+#realm .speech { position: absolute; bottom: 7%; left: 50%; box-sizing: border-box; width: min(680px, 88vw); padding: 15px 22px 17px; transform: translateX(-50%); background: var(--card); border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 3px; box-shadow: 0 6px 26px rgb(40 20 0 / 0.34); }
+#realm .speech h3 { margin: 0 0 3px; font: 18px 'Fell Caps'; color: var(--red); }
+#realm .speech h3:empty { display: none; }
+#realm .speech p { margin: 0; font: 22px/1.32 'Fell'; }
+#realm .speech.you p { font-family: 'Fell Italic'; }
+#realm .speech small { position: absolute; right: 13px; bottom: 7px; font: 14px 'Fell Caps'; color: var(--soft); }
+#realm button { display: block; width: 100%; margin-top: 7px; padding: 4px 8px; border: 0; background: none; color: inherit; font: 20px 'Fell'; text-align: left; cursor: pointer; }
+#realm button:hover, #realm button:focus-visible { color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); outline: none; }
+#realm .tome, #realm .rest { position: absolute; top: 50%; left: 50%; box-sizing: border-box; max-height: 88vh; padding: 20px 26px; overflow: auto; transform: translate(-50%, -50%); background: var(--card); border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 3px; box-shadow: 0 8px 40px rgb(40 20 0 / 0.42); }
+#realm .tome { width: min(1060px, 92vw); }
+#realm .tome h2, #realm .rest h2 { margin: 0 0 4px; font: 25px 'Uncial'; color: var(--red); }
+#realm .tome > code { font: 13px ui-monospace, Menlo, monospace; color: var(--soft); }
+#realm .tome .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 13px 0 6px; }
+#realm .tome .pair > div { min-width: 0; padding: 9px 13px; border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: color-mix(in srgb, var(--sheet) 50%, transparent); }
+#realm .tome h3 { margin: 0; overflow-wrap: anywhere; font: 18px 'Fell Caps'; }
+#realm .tome small, #realm .rest small { display: block; margin-top: 5px; font: 15px 'Fell Italic'; color: var(--soft); }
+#realm .tome pre { margin: 9px 0 0; overflow-x: auto; font: 12.5px/1.5 ui-monospace, Menlo, monospace; tab-size: 2; }
+#realm .rest dl { display: grid; grid-template-columns: auto auto; gap: 3px 22px; margin: 12px 0; }
+#realm .rest dt { font: 17px 'Fell Caps'; }
+#realm .rest dd { margin: 0; }
+
+/* The one who waits in the corner of the map to be put down somewhere. */
+#watcher { position: absolute; right: 38px; top: 34px; width: 58px; height: 76px; padding: 0; border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; background: color-mix(in srgb, var(--card) 88%, transparent); box-shadow: 0 2px 14px rgb(40 20 0 / 0.22); cursor: grab; touch-action: none; }
+#watcher canvas { position: static; display: block; width: 100%; height: 100%; transition: transform 0.2s ease; transform-origin: 50% 100%; }
+#watcher:hover canvas, #watcher:focus-visible canvas { transform: translateY(-3px) rotate(-3deg); }
+#watcher:focus-visible { outline: 2px solid var(--red); }
+#watcher::after { content: 'Step down'; position: absolute; top: calc(100% + 7px); right: 0; font: 15px 'Fell Italic'; color: var(--ink); white-space: nowrap; opacity: 0; transition: opacity 0.2s; }
+#watcher:hover::after, #watcher:focus-visible::after { opacity: 1; }
+#watcher.out canvas { opacity: 0; }
+#dangling { position: fixed; z-index: 9; width: 72px; height: 94px; margin: -14px 0 0 -36px; transform-origin: 50% 10%; pointer-events: none; filter: drop-shadow(0 20px 5px rgb(40 20 0 / 0.3)); }
+#landing { position: fixed; z-index: 8; width: 34px; height: 13px; margin: -6px 0 0 -17px; border: 1.5px solid var(--red); border-radius: 50%; pointer-events: none; }
+#landing.no { border-style: dashed; opacity: 0.4; }
+body.bare #watcher, body.past #watcher { display: none; }
+#watcher[hidden] { display: none; }
+body.falling, body.falling #life { cursor: progress; }
+body.below > :not(#realm) { visibility: hidden; }
+#realm .bearing, #realm .goal { transition: opacity 0.6s; }
+#realm.falls .bearing, #realm.falls .goal { opacity: 0; }
+#landing.opens { animation: opens 1.1s ease-in-out infinite alternate; }
+@keyframes opens { to { scale: 1.9; opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { #landing.opens { animation: none; } }
+#watcher[data-why]::after { content: attr(data-why); width: 170px; padding: 5px 9px; border: 1px solid var(--ink); background: var(--card); color: var(--red); white-space: normal; opacity: 1; }
