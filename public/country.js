@@ -2,7 +2,7 @@
 // generated. The deserts around these are in desert.js.
 
 import { dice } from './noise.js';
-import { TAU, mix } from './numbers.js';
+import { TAU, clamp, mix } from './numbers.js';
 import { back, black, down, flick, lash, rough, smooth, speck, spread, swell, tinted, trace } from './pen.js';
 
 export const arc = (a, b, c, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
@@ -592,8 +592,7 @@ export function field(ctx, { x, y, w, seed }, pal, eye) {
   const near = eye.see(Math.min(r, 4.4) * 1.7, 17, 30);
   const at = (u, v) => [x + u * r * 0.85 + v * r * 0.6 * lean, y + v * r * 0.55 + u * r * lean * 0.14];
   const plot = laidOut({ x, y, r, seed, near, at, kind: roll() });
-  if (near < 1) fromAfar(ctx, plot, pal, eye);
-  if (near) farm(ctx, plot, pal, eye);
+  farm(ctx, plot, pal, eye);
   if (plot.kind > 0.88) {
     // Haystacks. The one in front hides the other, as soon as one can tell
     // which is which. From up close one sees that no two are of one size.
@@ -666,24 +665,6 @@ function rick(ctx, [[a, b], wide, high], alpha, pal, eye) {
 // The four sides of a plot, by the corners they run between.
 const [NORTH, WEST, EAST, SOUTH] = [[[-1, -1], [1, -1]], [[-1, -1], [-1, 1]], [[1, -1], [1, 1]], [[-1, 1], [1, 1]]];
 
-// A plot from up close, drawn from the back to the front.
-function farm(ctx, plot, pal, eye) {
-  const { x, y, r, near, row, last, edge, crop, oak } = plot;
-  if (!eye.near(x, y, r * 1.6)) return;
-  if (crop !== pasture) scratch(ctx, pal.soft, near, eye, () => {
-    for (let i = 0; i < 5; i++) {
-      const v = (i / 4) * 1.5 - 0.75;
-      const [[a, b], [c, d], [e, f]] = [row(v, 0), row(v, 0.5), row(v, 1)];
-      ctx.moveTo(a, b);
-      ctx.quadraticCurveTo(2 * c - (a + e) / 2, 2 * d - (b + f) / 2, e, f);
-    }
-  });
-  edge(ctx, plot, ...NORTH, pal, eye);
-  if (oak) fruitTrees(ctx, [oak], near, pal, eye);
-  for (let i = 0; i <= last; i++) crop(ctx, plot, (1.5 * i) / last - 0.75, i, pal, eye);
-  for (const side of [WEST, EAST, SOUTH]) edge(ctx, plot, ...side, pal, eye);
-}
-
 // How much there still is of the few strokes that stand for a drawing from afar,
 // while what they stand for comes up.
 const few = (near) => Math.min(1, 2 * (1 - near));
@@ -692,21 +673,25 @@ const few = (near) => Math.min(1, 2 * (1 - near));
 // there is room for only every second, fourth or eighth of them.
 const room = (i, gap, pixels, eye) => (i ? eye.see(gap * (i & -i), pixels * 0.75, pixels * 1.25) : 1);
 
-// The same plot in a few strokes. Each of them is where a plant, a post or a bush
-// will be, and they only give way when one can see what it is.
-function fromAfar(ctx, plot, pal, eye) {
-  const { r, near, large, dense, gap, sketch, row, oak } = plot;
-  const alpha = few(near);
+// A plot, drawn from the back to the front. From afar all of it is a few strokes, each
+// where a plant, a post or a bush will be. Two faint pictures over each other would be
+// hard to read, so the rows and the sides turn into real ones one by one, each of them
+// in its own time and soon.
+function farm(ctx, plot, pal, eye) {
+  const { x, y, r, seed, near, large, dense, gap, sketch, crop, row, last, edge, oak } = plot;
+  const border = BORDERS.get(edge);
+  const here = eye.near(x, y, r * 1.6);
   // Marks that only just have room are faint. All that are equally faint are drawn at
   // once, so there are never more than a few sets of them.
   const sets = [];
+  let alpha = few(near);
   const pick = (much) => {
-    const n = Math.round(much * 20);
+    const n = Math.round(much * alpha * 20);
     return n ? (sets[n] ??= { line: new Path2D(), dark: new Path2D(), cover: new Path2D() }) : null;
   };
   const draw = () => {
     sets.forEach(({ line, dark, cover }, n) => {
-      ctx.globalAlpha = (alpha * n) / 20;
+      ctx.globalAlpha = n / 20;
       ctx.fillStyle = pal.land;
       ctx.fill(cover);
       ctx.strokeStyle = ctx.fillStyle = pal.soft;
@@ -717,16 +702,37 @@ function fromAfar(ctx, plot, pal, eye) {
     sets.length = 0;
     ctx.globalAlpha = 1;
   };
-  const border = BORDERS.get(plot.edge);
+  const part = (i, afar, close) => {
+    const own = clamp(3 * near - 2 * speck(seed, 70 + i));
+    alpha = few(own);
+    if (alpha > 0.03) afar();
+    if (!own || !here) return;
+    draw();
+    close({ ...plot, near: own });
+  };
+  const side = (i, ends) => part(i, () => border(pick, plot, ...ends, eye), (own) => edge(ctx, own, ...ends, pal, eye));
+
   // Bare earth is dark.
   if (sketch === furrows) ink(ctx, pal.shade, alpha, () => trace(ctx, [...row(-0.84, 0), ...row(-0.84, 0.5), ...row(-0.84, 1), ...row(0.84, 1), ...row(0.84, 0.5), ...row(0.84, 0)]));
-  border(pick, plot, ...NORTH, eye);
-  if (oak) crown(pick(1), oak, eye);
-  for (let i = 0; i <= 4 * large; i++) {
-    const grown = room(i, gap, 1.5, eye);
-    if (grown) sketch(pick, plot, (1.5 * i) / (4 * large) - 0.75, i * dense, grown, eye);
-  }
-  const scare = guarded(plot);
+  if (here && crop !== pasture) scratch(ctx, pal.soft, near, eye, () => {
+    for (let i = 0; i < 5; i++) {
+      const v = (i / 4) * 1.5 - 0.75;
+      const [[a, b], [c, d], [e, f]] = [row(v, 0), row(v, 0.5), row(v, 1)];
+      ctx.moveTo(a, b);
+      ctx.quadraticCurveTo(2 * c - (a + e) / 2, 2 * d - (b + f) / 2, e, f);
+    }
+  });
+  side(0, NORTH);
+  if (oak) part(1, () => crown(pick(1), oak, eye), (own) => fruitTrees(ctx, [oak], own.near, pal, eye));
+  const across = (i) => (1.5 * i) / last - 0.75;
+  for (let i = 0; i <= last; i += dense) part(5 + i, () => {
+    const grown = room(i / dense, gap, 1.5, eye);
+    if (grown) sketch(pick, plot, across(i), i, grown, eye);
+  }, (own) => {
+    for (let j = i; j < i + dense && j <= last; j++) crop(ctx, own, across(j), j, pal, eye);
+  });
+  alpha = few(near);
+  const scare = alpha > 0.03 && guarded(plot);
   if (scare) {
     const [[a, b], { dark }] = [scare, pick(1)];
     flick(dark, a, b, a, b - 1.5, 0.6 * eye.pen);
@@ -735,7 +741,7 @@ function fromAfar(ctx, plot, pal, eye) {
   }
   // The near side hides what is behind it, as soon as that can be seen at all.
   if (eye.see(r, 5)) draw();
-  for (const side of [WEST, EAST, SOUTH]) border(pick, plot, ...side, eye);
+  [WEST, EAST, SOUTH].forEach((ends, i) => side(2 + i, ends));
   draw();
 }
 
@@ -753,6 +759,7 @@ function ears(pick, plot, v, i, grown, eye) {
     const much = t < cut ? 1 : 0.4;
     flick(pens.dark, a + 0.24, b - (0.5 + 0.24 * k) * much, a, b + 0.05, 0.55 * eye.pen * much, 0.12);
   }
+  for (const o of bound(plot, v, i)) sheaf(pick(grown)?.dark, o, eye);
 }
 
 // Cabbages: rings in a line, dark below.
@@ -836,12 +843,14 @@ function crown({ line, dark, cover }, [x, y, h, own], eye) {
 // Sheaves that lean together, and the stalks that are left.
 function sheaves(pick, plot, v, i, grown, eye) {
   if (i % 2) return straws(pick, plot, v, i, grown, eye);
-  const pens = pick(grown);
-  if (pens) for (const [x, y, h] of stooks(plot, v, i)) {
-    for (const s of [-1, 1]) lash(pens.dark, x + s * h * 0.42, y, x - s * h * 0.34, y - h, 0.55 * eye.pen, s * 0.1);
-    flick(pens.dark, x, y, x, y - h * 1.04, 0.5 * eye.pen);
-    lash(pens.dark, x, y + 0.08, x + h * 1.05, y + 0.04, 0.3 * eye.pen);
-  }
+  for (const o of stooks(plot, v, i)) sheaf(pick(grown)?.dark, o, eye);
+}
+
+function sheaf(dark, [x, y, h], eye) {
+  if (!dark) return;
+  for (const s of [-1, 1]) lash(dark, x + s * h * 0.42, y, x - s * h * 0.34, y - h, 0.55 * eye.pen, s * 0.1);
+  flick(dark, x, y, x, y - h * 1.04, 0.5 * eye.pen);
+  lash(dark, x, y + 0.08, x + h * 1.05, y + 0.04, 0.3 * eye.pen);
 }
 
 function straws(pick, { long, row, seed }, v, i, grown, eye) {
@@ -893,7 +902,7 @@ function fleeces(pick, plot, v, i, grown, eye) {
 // Hops: tall poles, green up to the top.
 function bines(pick, plot, v, i, grown, eye) {
   for (const [j, [x, y, h, own]] of poles(plot, v, i).entries()) {
-    const pens = pick(grown * room(j, 1.25, 2, eye));
+    const pens = pick(grown * room(j, 1.25, 2.9, eye));
     if (!pens) continue;
     const { line, dark, cover } = pens;
     const wide = 0.34;
@@ -904,7 +913,7 @@ function bines(pick, plot, v, i, grown, eye) {
     }
     flick(dark, x, y - h * 0.9, x + 0.04, y - h * 1.14, 0.4 * eye.pen);
     lash(dark, x + wide * 0.62, y - h * 0.75, x + wide * 0.5, y - 0.1, 0.34 * eye.pen, -0.06);
-    for (const t of [0.3, 0.52]) lash(dark, x - wide * 0.2, y - h * (t + 0.05), x + wide * 0.7, y - h * t, 0.3 * eye.pen, -0.2);
+    if (eye.see(h, 7, 7.1)) for (const t of [0.3, 0.52]) lash(dark, x - wide * 0.2, y - h * (t + 0.05), x + wide * 0.7, y - h * t, 0.3 * eye.pen, -0.2);
     lash(dark, x, y + 0.08, x + 1.2, y + 0.05, 0.3 * eye.pen);
   }
 }
@@ -986,10 +995,25 @@ function hideBehind(ctx, { near, row }, v, high, end, pal) {
 // Here and there somebody has begun to cut the wheat: how much of a row still stands.
 const reaped = ({ last, luck }, i) => (luck(1) < 0.45 && i > last * (0.2 + 0.5 * luck(4)) ? 0.5 + 0.4 * luck(5) - 0.2 * (i / last) : 1);
 
+// Behind those who cut it the wheat is bound, and stands in sheaves to dry.
+function bound(plot, v, i) {
+  const { seed, long, row } = plot;
+  const from = reaped(plot, i) + 0.3;
+  if (i % 3 || from > 0.95) return [];
+  const n = Math.max(1, Math.round(((0.97 - from) * long) / 1.5));
+  return Array.from({ length: n }, (_, j) => {
+    const own = seed + i * 29 + j;
+    const [a, b] = row(v, mix(from, 0.97, (j + 0.25 + 0.5 * speck(own, 4)) / n));
+    return [a, b + 0.05, 1.05 + 0.2 * speck(own, 5), own];
+  });
+}
+
 // Wheat, so thick that of most rows one sees only the ears.
 function wheat(ctx, plot, v, i, pal, eye) {
   const { seed, long, near, row, last, luck } = plot;
   const cut = reaped(plot, i);
+  // It has to look thick long before one can tell an ear from the next.
+  const large = eye.see(0.3, 2.2, 4.4);
   if (cut < 1) straw(ctx, plot, v, i, cut + 0.03, pal, eye);
   const gust = (t) => Math.sin(t * long * 0.8 - i * 0.35 + seed);
   const spot = (t, up, k) => {
@@ -1000,7 +1024,7 @@ function wheat(ctx, plot, v, i, pal, eye) {
   // Each row begins somewhere else, or they would stand like soldiers.
   const ears = [];
   const first = 0.4 * speck(seed + 3, i);
-  rungs(long * cut, 2.2, eye, (t, much, u) => {
+  rungs(long * cut, mix(1.2, 2.2, large), eye, (t, much, u) => {
     if (u + first < long * cut) ears.push([(u + first) / long, much, speck(u, seed + i)]);
   });
   // Only of the last row does one see the stalks down to the ground.
@@ -1011,6 +1035,10 @@ function wheat(ctx, plot, v, i, pal, eye) {
       const [[a, b], [c, d]] = [spot(t, from, k), spot(t, 0.75, k)];
       dash(ctx, c + (a - c) * much, d + (b - d) * much, c, d);
     }
+  });
+  // From afar each of them is one touch of the pen.
+  ink(ctx, pal.soft, near * (1 - large), () => {
+    for (const [t, much, k] of ears) if (much > 0.05) flick(ctx, ...spot(t, 1, k), ...spot(t, mix(1, 0.3, much), k), 1.1 * eye.px * much);
   });
   // An ear is as wide as three lines of the finest pen, or two from afar.
   const wide = Math.min(0.03, eye.px * 0.42);
@@ -1040,6 +1068,7 @@ function wheat(ctx, plot, v, i, pal, eye) {
     ctx.moveTo(a + 0.07, b);
     ctx.ellipse(a, b, 0.075, 0.05, 0, 0, TAU);
   });
+  for (const [a, b, h, own] of bound(plot, v, i)) stook(ctx, a, b, h, own, near, pal, eye);
   if (cut === 1 || i !== Math.round(last * (0.72 + 0.2 * luck(6)))) return;
   // At noon they sleep in the shade, and some have gone home.
   const [who, much, stoop] = [['reaper', 1.1, -1], ['picker', 1.05, -1], ['sleeper', 1.1, 1], ['basket', 0.5, 1], ['fork', 1.2, 1]][Math.floor(7 * luck(3))] ?? [];
@@ -1048,10 +1077,11 @@ function wheat(ctx, plot, v, i, pal, eye) {
 
 // Short stalks, from some way along a row to its end.
 function straw(ctx, { seed, long, near, row }, v, i, from, pal, eye) {
-  scratch(ctx, pal.soft, 0.9 * near, eye, () => rungs(long * (1 - from), 2.6, eye, (t, much, u) => {
+  const large = eye.see(0.3, 2.2, 4.4);
+  scratch(ctx, pal.soft, 0.9 * near, eye, () => rungs(long * (1 - from), mix(1.7, 2.6, large), eye, (t, much, u) => {
     const k = speck(seed + i, u);
     const [a, b] = row(v, from + t * (1 - from));
-    if (k > 0.15) dash(ctx, a, b + 0.02, a + 0.08 * (k - 0.4), b + 0.02 - (0.1 + 0.14 * k) * much);
+    if (k > 0.15) dash(ctx, a, b + 0.02, a + 0.08 * (k - 0.4), b + 0.02 - (0.1 + 0.14 * k) * mix(1.7, 1, large) * much);
   }));
 }
 
@@ -1304,8 +1334,13 @@ function stook(ctx, x, y, h, seed, near, pal, eye) {
     ctx.lineTo(x + h * 0.36, y - h * 0.96);
     ctx.quadraticCurveTo(x + h * 0.16, y - h * 0.5, x + h * 0.46, y);
   });
-  scratch(ctx, pal.soft, near, eye, () => {
+  // The few bold strokes of it stay until there is room for all the thin ones.
+  const fine = eye.see(h, 9, 15);
+  ink(ctx, pal.soft, near * (1 - fine), () => sheaf(ctx, [x, y, h], eye));
+  scratch(ctx, pal.soft, near * fine, eye, () => {
     for (let n = 0; n < 5; n++) dash(ctx, x + h * 0.1, y + 0.05 * n, x + h * (0.6 + 0.35 * speck(seed, n)), y + 0.05 * n);
+  });
+  scratch(ctx, pal.soft, near, eye, () => {
     // Stalks, through the rope and out into the ears.
     rungs(h * 0.9, 1.6, eye, (t, much, u) => {
       const k = speck(seed, u);
@@ -3805,7 +3840,7 @@ function obelisk(ctx, x, y, seed, pal, eye) {
 
 // Broken walls, where a folder used to be.
 export function ruin(ctx, { x, y, w }, pal, eye) {
-  const near = eye.see(w, 30, 52);
+  const near = eye.see(w, 35, 47);
   const piers = [[-0.45, 0.5], [-0.15, 0.8], [0.2, 0.35], [0.45, 0.65]];
   // What is gone has no name any more, but it has a place.
   const r = { x, y, w, near, seed: Math.floor(speck(x, y) * 1e6), piers };
@@ -3864,13 +3899,20 @@ function abbey(ctx, { x, y, w, seed, near, piers }, pal, eye) {
   low(ctx, brokenWall(four.right - 0.2, x + w * 0.8, y, slope(4.6, 0.3, 140), seed + 3), near, pal, eye);
   const between = brokenWall(three.right - 0.2, four.left + 0.2, y, slope(4.2, 5.4, 180), seed + 2);
   low(ctx, between, near, pal, eye);
-  lancet(ctx, (between.left + between.right) / 2, y - 0.9, 1.05, 2.2, near, pal, eye);
+  // A window is only where the wall around it still stands.
+  const window = (wall, u, up, wide, high) => {
+    const room = Math.min(...[-0.67, 0, 0.67].map((k) => wall.top(u + k * wide))) - 0.45;
+    const tall = Math.min(high, room - 0.9);
+    if (tall > 1.6 * wide && wall.right - wall.left > 1.7 * wide) lancet(ctx, u, y - Math.min(up, room - tall), wide, tall, near, pal, eye);
+  };
+  window(between, (between.left + between.right) / 2, 0.9, 1.05, 2.2);
   const whole = luck(1) < 0.62;
-  span(ctx, one.right, two.left, y - 5.6, whole ? 1 : 0.8, whole ? 1 : 0.2, seed + 4, near, pal, eye);
-  span(ctx, two.right, three.left, y - 3.4, 0.74, whole ? 0.22 : 1, seed + 5, near, pal, eye);
+  const spring = (a, b, up) => y - Math.min(up, a.high - 0.6, b.high - 0.6);
+  span(ctx, one.right, two.left, spring(one, two, 5.6), whole ? 1 : 0.8, whole ? 1 : 0.2, seed + 4, near, pal, eye);
+  span(ctx, two.right, three.left, spring(two, three, 3.4), 0.74, whole ? 0.22 : 1, seed + 5, near, pal, eye);
   for (const [i, p] of [one, two, three, four].entries()) pier(ctx, p, seed + 10 * i, near, pal, eye);
-  lancet(ctx, two.left + wide * 0.4, y - 10.9, 0.95, 3.4, near, pal, eye);
-  lancet(ctx, four.left + wide * 0.4, y - 8.9, 0.95, 2.6, near, pal, eye);
+  window(two, two.left + wide * 0.4, 10.9, 0.95, 3.4);
+  window(four, four.left + wide * 0.4, 8.9, 0.95, 2.6);
   // On the lowest one something has settled.
   const [perch, up] = [three.left + wide * 0.45, y - three.top(three.left + wide * 0.45)];
   if (luck(8) < 0.5) put(ctx, 'stork', perch, up - 0.05, pal, eye, { size: 1.05, shadow: false });

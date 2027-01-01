@@ -6,14 +6,38 @@ import { clamp, mix, TAU } from './numbers.js';
 import { back, black, down, flick, lash, moonlit, smooth, speck, swell, tinted, white } from './pen.js';
 import { block, boulder, comb, crag, drift, edge, evenly, figure, hatch, level, menhir, on, opening, outline, part, place, shade, show, side, sorted, spans, stones, turf } from './stone.js';
 
+// Small things are a bit larger than life at first, and mere dark shapes. They open up
+// as soon as there is room for lines in them.
+const grown = (eye) => mix(1.5, 1, eye.see(1, 5, 13));
+const filled = (pal, eye) => tinted(pal.ink, pal.land, 1 - Math.round(20 * eye.see(1, 5.5, 9)) / 20);
+
+// Keeps the lines of the rock away from what stands before it.
+function halo(ctx, line, pal, eye) {
+  ctx.beginPath();
+  outline(ctx, line);
+  ctx.closePath();
+  ctx.strokeStyle = pal.land;
+  ctx.lineWidth = 2.6 * eye.px;
+  ctx.stroke();
+}
+
+// Draws a small thing from so many pixels on. It is there almost at once.
+export function arrive(ctx, size, from, eye, draw) {
+  ctx.globalAlpha = eye.see(size, from, from * 1.15);
+  if (ctx.globalAlpha) draw();
+  ctx.globalAlpha = 1;
+}
+
 function goat(ctx, x, y, way, pal, eye) {
-  const at = place(x, y, way, 1);
+  const at = place(x, y, way, grown(eye));
+  const body = at([-0.36, 0.56, -0.1, 0.57, 0.16, 0.64, 0.28, 0.8, 0.36, 0.88, 0.47, 0.81, 0.58, 0.69, 0.51, 0.64, 0.38, 0.64, 0.34, 0.42, 0.18, 0.31, -0.1, 0.33, -0.28, 0.32, -0.4, 0.44]);
+  halo(ctx, body, pal, eye);
   const thin = 0.3 * eye.pen;
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
   for (const leg of [[0.25, 0.4, 0.31, 0], [0.15, 0.36, 0.13, 0.03], [-0.32, 0.45, -0.24, 0.2, -0.33, 0], [-0.24, 0.4, -0.15, 0.2, -0.19, 0.02]]) swell(ctx, at(leg), 0.075, { taper: 0.4 });
   ctx.fill();
-  figure(ctx, at([-0.36, 0.56, -0.1, 0.57, 0.16, 0.64, 0.28, 0.8, 0.36, 0.88, 0.47, 0.81, 0.58, 0.69, 0.51, 0.64, 0.38, 0.64, 0.34, 0.42, 0.18, 0.31, -0.1, 0.33, -0.28, 0.32, -0.4, 0.44]), thin, pal);
+  figure(ctx, body, thin, pal, filled(pal, eye));
   // Horns, a beard, a tail, and shade under the belly.
   for (const [a, b, c, d, wide, bend] of [[0.36, 0.87, 0.1, 1, 0.06, 0.25], [0.51, 0.64, 0.47, 0.5, 0.05, 0], [-0.36, 0.55, -0.46, 0.63, 0.06, 0], [-0.2, 0.44, -0.24, 0.34, 0.03, 0], [-0.08, 0.42, -0.12, 0.34, 0.03, 0], [0.04, 0.42, 0, 0.33, 0.03, 0], [0.16, 0.44, 0.12, 0.33, 0.03, 0]]) flick(ctx, ...at([a, b, c, d]), wide, bend * way);
   ctx.fill();
@@ -21,36 +45,43 @@ function goat(ctx, x, y, way, pal, eye) {
 
 // A heap of flat stones that shows the way.
 function cairn(ctx, x, y, seed, pal, eye) {
+  const size = grown(eye);
+  halo(ctx, place(x, y, 1, size)([-0.5, 0, -0.34, 0.6, -0.16, 1.15, 0.16, 1.15, 0.34, 0.6, 0.5, 0]), pal, eye);
   let high = 0;
   for (let i = 0; i < 6; i++) {
     const luck = speck(i, seed);
     const [r, tall] = [0.5 - 0.07 * i, 0.16 + 0.08 * luck];
-    const at = place(x + (luck - 0.5) * 0.14, y - high, 1, 1);
+    const at = place(x + (luck - 0.5) * 0.14 * size, y - high, 1, size);
     figure(ctx, at([-r, 0.03, -r * 0.9, tall * 0.8, -r * 0.2, tall * 1.05, r * 0.7, tall, r, tall * 0.45, r * 0.8, 0]), 0.28 * eye.pen, pal);
     for (let j = 0; j < 4; j++) flick(ctx, ...at([r * (0.9 - 0.2 * j), tall * 0.7, r * (0.8 - 0.2 * j), 0.02]), 0.03);
     ctx.fill();
-    high += tall * 0.93;
+    high += tall * 0.93 * size;
   }
 }
 
 // A pine that the west wind has bent for a hundred years.
 function pine(ctx, x, y, seed, pal, eye) {
-  const at = place(x, y, 1, 0.9 + 0.35 * speck(seed, 1));
+  const at = place(x, y, 1, (0.9 + 0.35 * speck(seed, 1)) * mix(1.25, 1, eye.see(1, 5, 13)));
   const trunk = at([-0.05, -0.1, 0.05, 0.5, 0.3, 1.1, 0.42, 1.7, 0.8, 2.3]);
-  ctx.fillStyle = pal.ink;
-  ctx.beginPath();
-  swell(ctx, smooth(trunk), 0.2, { taper: 0.75, from: 0.45 });
-  for (const [a, b, c, d] of [[0.28, 1.05, 1, 1.35], [0.36, 1.4, -0.25, 1.62], [0.45, 1.75, 1.35, 2.05], [-0.05, 0, -0.4, -0.12], [0, 0, 0.35, -0.1]]) flick(ctx, ...at([a, b, c, d]), 0.08, 0.1);
-  ctx.fill();
+  const bare = new Path2D();
+  swell(bare, smooth(trunk), 0.2, { taper: 0.75, from: 0.45 });
+  for (const [a, b, c, d] of [[0.28, 1.05, 1, 1.35], [0.36, 1.4, -0.25, 1.62], [0.45, 1.75, 1.35, 2.05], [-0.05, 0, -0.4, -0.12], [0, 0, 0.35, -0.1]]) flick(bare, ...at([a, b, c, d]), 0.08, 0.1);
   // The needles lie in flat clouds, dark below.
-  for (const [i, [a, b, r]] of [[1.15, 1.35, 0.45], [-0.3, 1.66, 0.4], [1.4, 2.05, 0.5], [0.85, 2.42, 0.6]].entries()) {
+  const thick = mix(1.3, 1, eye.see(1, 5, 13));
+  const clouds = [[1.15, 1.35, 0.45], [-0.3, 1.66, 0.4], [1.4, 2.05, 0.5], [0.85, 2.42, 0.6]].map(([a, b, r], i) => {
     const cloud = [];
     for (let j = 0; j < 12; j++) {
       const angle = (j / 12) * Math.PI * 2;
-      const k = r * (0.85 + 0.35 * speck(i * 12 + j, seed));
+      const k = r * thick * (0.85 + 0.35 * speck(i * 12 + j, seed));
       cloud.push(a + Math.cos(angle) * k, b + Math.max(-0.12, Math.sin(angle) * k * 0.45));
     }
-    figure(ctx, at(smooth([...cloud, cloud[0], cloud[1]])), 0.26 * eye.pen, pal);
+    return [a, b, r, at(smooth([...cloud, cloud[0], cloud[1]]))];
+  });
+  for (const [, , , line] of clouds) halo(ctx, line, pal, eye);
+  ctx.fillStyle = pal.ink;
+  ctx.fill(bare);
+  for (const [i, [a, b, r, line]] of clouds.entries()) {
+    figure(ctx, line, 0.26 * eye.pen, pal, filled(pal, eye));
     for (let j = 0; j < 13; j++) {
       const [c, luck] = [a - r * 0.8 + (r * 1.7 * j) / 12, speck(i * 20 + j, seed + 1)];
       flick(ctx, ...at([c, b - 0.1, c + 0.06, b - 0.08 + r * (0.12 + 0.35 * luck) * (0.6 + (0.8 * j) / 12)]), 0.055);
@@ -61,8 +92,9 @@ function pine(ctx, x, y, seed, pal, eye) {
 
 // An old man in a cloak, on his way over the mountains.
 function wanderer(ctx, x, y, way, pal, eye) {
-  const at = place(x, y, way, 1);
-  figure(ctx, at([-0.24, 0, -0.2, 0.4, -0.12, 0.74, 0, 0.84, 0.1, 0.74, 0.12, 0.5, 0.16, 0.2, 0.18, 0]), 0.28 * eye.pen, pal);
+  const at = place(x, y, way, grown(eye));
+  halo(ctx, at([-0.24, 0, -0.2, 0.9, -0.1, 1.22, 0.2, 0.9, 0.18, 0]), pal, eye);
+  figure(ctx, at([-0.24, 0, -0.2, 0.4, -0.12, 0.74, 0, 0.84, 0.1, 0.74, 0.12, 0.5, 0.16, 0.2, 0.18, 0]), 0.28 * eye.pen, pal, filled(pal, eye));
   for (let i = 0; i < 5; i++) flick(ctx, ...at([-0.1 + 0.03 * i, 0.7 - 0.05 * i, -0.2 + 0.05 * i, 0.03]), 0.04);
   flick(ctx, ...at([0.02, 0.56, 0.27, 0.6]), 0.09);
   lash(ctx, ...at([0.32, 0, 0.26, 1.12]), 0.045);
@@ -75,6 +107,7 @@ function wanderer(ctx, x, y, way, pal, eye) {
 function hut(ctx, x, y, seed, pal, eye) {
   const at = place(x, y, 1, 1);
   const thin = 0.32 * eye.pen;
+  halo(ctx, at([-1, 0, -1.2, 0.88, -0.78, 1.72, 0.7, 1.76, 1.16, 0.86, 0.95, 0.02]), pal, eye);
   figure(ctx, at([-1, 0, -0.95, 1, 0.9, 1, 0.95, 0.02]), thin, pal, pal.card);
   for (let i = 0; i < 18; i++) {
     const [a, b] = [-0.85 + 1.65 * speck(i, seed), 0.1 + 0.8 * speck(i, seed + 1)];
@@ -112,11 +145,13 @@ function cave(ctx, x, y, seed, pal, eye) {
   edge(ctx, mouth, 0.3 * eye.pen, { taper: 0.4 });
   edge(ctx, brow, 0.42 * eye.pen, { taper: 0.6, weigh: 0.4 });
   for (let i = 0; i < 26; i++) {
+    const room = i % 4 ? eye.see(r, ...(i % 2 ? [13, 18] : [6, 9])) : 1;
+    if (!room) continue;
     const t = 0.06 + (0.88 * (i + 0.6 * speck(i, seed + 2))) / 26;
     const [a, b] = on(brow, t);
     const [c, d] = on(mouth, t);
     const k = (0.3 + 0.6 * speck(Math.floor(i / 4), seed + 7)) * (0.7 + 0.4 * speck(i, seed + 8)) * (0.6 + 0.5 * t);
-    flick(ctx, a, b, mix(a, c, k), mix(b, d, k), eye.px * 0.85);
+    flick(ctx, a, b, mix(a, c, k), mix(b, d, k), eye.px * 0.85 * room);
   }
   ctx.fill();
   stones(ctx, Array.from({ length: 8 }, (_, i) => [x + r * (2.6 * speck(i, seed + 3) - 1.3), y + r * (0.12 + 0.3 * speck(i, seed + 4)), 0.1 + 0.14 * speck(i, seed + 5), seed + i]), pal, eye);
@@ -394,7 +429,7 @@ export function gate(ctx, m, { x, half, worn }, pal, eye) {
   const hole = [-wide - 0.1, low, ...(stony ? [...arc(-1), ...arc(1)] : [-wide - 0.1, tall, wide + 0.1, tall]), wide + 0.1, low];
   const it = { at, wide, half, tall, low, hole, seed, luck };
 
-  ctx.globalAlpha = eye.see(5, 12, 26);
+  ctx.globalAlpha = eye.see(5, 13, 16);
   const wall = bluff(ctx, m, it, pal, eye);
   dusk(ctx, it, pal);
   if (stony) arch(ctx, at, low, form, seed, pal, eye);
@@ -460,7 +495,11 @@ function waterfall(ctx, { rock, gap, bed }, x, y, long, seed, pal, eye) {
     return [mix(c, d, k) + a * mix(h, g, k), v];
   };
   const bank = (rows, s, id) => crag(at(rows.flatMap(([v, c, h], i) => [c + s * h * (1 + 0.3 * (luck(id + i) - 0.5)), v])), seed + id, eye, { much: 0.34, least: 4, lean: bed, steep: 1.5 });
-  const edges = FALLS.map((rows, i) => [bank(rows, -1, 20 + 9 * i), bank(rows, 1, 60 + 9 * i)]);
+  // From afar it is a few white strokes between dark rock. What is small in it comes
+  // when it can be made out.
+  const falls = FALLS.map((rows) => rows.map(([v, c, h]) => [v, c, Math.max(h, (0.9 * eye.px) / size)]));
+  const seen = (r, from) => eye.see(r, from, from * 1.3);
+  const edges = falls.map((rows, i) => [bank(rows, -1, 20 + 9 * i), bank(rows, 1, 60 + 9 * i)]);
 
   // The rock on both sides of it is wet and dark, and darkest close to the water.
   for (const [far, tone] of [[1.25, 0.72], [0.5, 0.95]]) {
@@ -502,7 +541,7 @@ function waterfall(ctx, { rock, gap, bed }, x, y, long, seed, pal, eye) {
 
   // Lines hang from every ledge, and thin out below.
   for (const [a, b, v] of [[-0.24, 1.14, 2.95], [-0.48, 1.46, 4.6]]) fill(pale, () => swell(ctx, at([a, v, mix(a, b, 0.4), v + 0.05, b, v]), 0.3 * size, { taper: 0.5 }));
-  for (const [i, rows] of FALLS.entries()) {
+  for (const [i, rows] of falls.entries()) {
     const [left, right] = edges[i];
     fill(pale, () => outline(ctx, [...left.line, ...back(right.line)]));
     const [last, tall] = [rows[rows.length - 1], rows[rows.length - 1][0] - rows[0][0]];
@@ -524,7 +563,11 @@ function waterfall(ctx, { rock, gap, bed }, x, y, long, seed, pal, eye) {
   }
   // Rocks lie on the ledges, part the lowest fall, and lie around the pool.
   const rocks = [[0.62, 0.4, 0.34], [-0.62, 3.12, 0.46], [1.95, 4.95, 0.58], [1.3, 5.15, 0.3], [0.45 - 0.5 * luck(5), 6.5 + 0.5 * luck(6), 0.36], [-0.3 + 0.9 * luck(7), 7.7, 0.22], [-1.35, 8.75, 0.5], [2.45, 8.95, 0.74], [1.75, 9.5, 0.4], [0.3, 9.6, 0.3], [3.3, 9.4, 0.32]];
-  for (const [i, [u, v, k]] of rocks.entries()) boulder(ctx, ...at([u, v]), k * size * (0.85 + 0.35 * luck(300 + i)), seed + 310 + i, pal, eye);
+  for (const [i, [u, v, k]] of rocks.entries()) {
+    ctx.globalAlpha = much * seen(k * size, 1.4);
+    if (ctx.globalAlpha) boulder(ctx, ...at([u, v]), k * size * (0.85 + 0.35 * luck(300 + i)), seed + 310 + i, pal, eye);
+  }
+  ctx.globalAlpha = much;
   // Mist and foam where it strikes, and drops that fly off.
   for (const [u, v, wide, n] of [[0.3, 2.95, 0.55, 3], [0.75, 4.6, 0.75, 4], [0.45, 8.82, 1.3, 9]]) {
     const puffs = Array.from({ length: n }, (_, i) => [...at([u + wide * ((2 * (i + 0.3 + 0.4 * luck(200 + i + n))) / n - 1), v + 0.16 * (luck(210 + i + n) - 0.5)]), size * (0.1 + 0.17 * luck(220 + i + n)) * (n > 5 ? 1.5 : 1)]);
@@ -537,50 +580,53 @@ function waterfall(ctx, { rock, gap, bed }, x, y, long, seed, pal, eye) {
       const from = Math.PI * (1.02 + 0.3 * luck(240 + i));
       swell(ctx, Array.from({ length: 7 }, (_, k) => from + Math.PI * 0.65 * (k / 6)).flatMap((q) => [a + r * Math.cos(q), b + r * Math.sin(q)]), eye.px * 0.7 * drawn, { taper: 0.7 });
     }));
-    fill(lines, () => {
+    const drops = seen(size, 4);
+    if (drops) fill(lines, () => {
       for (let i = 0; i < 2 * n; i++) {
         const [a, b] = at([u + wide * 1.5 * (2 * luck(260 + i + n) - 1), v - 0.2 - 0.9 * luck(280 + i + n) ** 2]);
         const r = Math.max(eye.px * 0.4, 0.025 * size);
         ctx.moveTo(a + r, b);
         ctx.arc(a, b, r, 0, TAU);
       }
-    });
+    }, drops);
   }
-  stones(ctx, Array.from({ length: 24 }, (_, i) => {
+  const small = seen(size, 3.6);
+  ctx.globalAlpha = much * small;
+  if (small) stones(ctx, Array.from({ length: 24 }, (_, i) => {
     const [a, b] = down(brook, 0.06 + 0.94 * luck(320 + i));
     return [a + (i % 2 ? 1 : -1) * size * (0.32 + 0.8 * luck(350 + i) ** 2), b + 0.3 * size * (luck(380 + i) - 0.3), size * (0.06 + 0.15 * luck(410 + i) ** 2), seed + i];
   }), pal, eye);
-  fill(pal.ink, () => {
+  ctx.globalAlpha = much;
+  if (small) fill(pal.ink, () => {
     for (const [i, [u, v]] of [[-2.05, 8.95], [3.8, 9.55], [0.95, 9.8], [1.05, 0.35], [-1.25, 3.1], [2.6, 4.95], [-2.2, 10.4], [-1.1, 12.1]].entries()) turf(ctx, ...at([u, v]), size * (0.45 + 0.4 * luck(440 + i)), seed + 450 + i, eye);
-  });
+  }, small);
   // An old pine leans over it, and now and then somebody comes to drink.
   if (luck(8) < 0.7) pine(ctx, x - 1.75 * size, y + 0.5 * size, seed + 470, pal, eye);
   if (luck(9) < 0.5) goat(ctx, ...at([3.1, 9.05]), -way, pal, eye);
 }
 
 // A rope bridge over a gully, with a board missing.
-function bridge(ctx, ax, ay, bx, by, seed, pal) {
+function bridge(ctx, ax, ay, bx, by, seed, pal, eye) {
   const sag = (bx - ax) * 0.13;
   const rope = (up, t) => [mix(ax, bx, t), mix(ay, by, t) + sag * 4 * t * (1 - t) - up * (0.75 + 0.25 * Math.abs(2 * t - 1))];
   const line = (up) => Array.from({ length: 13 }, (_, i) => rope(up, i / 12)).flat();
   ctx.beginPath();
   outline(ctx, [...line(0.75), ...back(line(-0.12))]);
   ctx.fillStyle = pal.land;
-  ctx.globalAlpha *= 0.75;
   ctx.fill();
-  ctx.globalAlpha /= 0.75;
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
-  for (const up of [0.72, 0.04]) swell(ctx, line(up), 0.07, { taper: 0.2 });
+  for (const [up, least] of [[0.72, 0.75], [0.04, 1.3]]) swell(ctx, line(up), Math.max(0.07, least * eye.px), { taper: 0.2 });
   const boards = Math.round((bx - ax) / 0.3);
   const gone = 2 + Math.floor(speck(seed, 4) * (boards - 4));
   for (let i = 0; i <= boards; i++) {
     const t = i / boards;
     const [a, b] = rope(0, t);
     if (i !== gone) flick(ctx, a - 0.09, b + 0.02, a + 0.13, b + 0.1, 0.12);
-    if (i % 2 === 0) lash(ctx, a, b, ...rope(0.72, t), 0.03);
+    const hangs = i % 2 ? 0 : i % 4 ? eye.see(0.6, 3, 4.5) : 1;
+    if (hangs) lash(ctx, a, b, ...rope(0.72, t), Math.max(0.03, 0.55 * eye.px) * hangs);
   }
-  for (const [a, b] of [[ax, ay], [bx, by]]) for (const k of [-0.05, 0.13]) swell(ctx, [a + k, b + 0.2 + k, a + k * 0.9, b - 0.4 + k, a + k * 0.7, b - 0.98 + k], 0.11, { taper: 0.25 });
+  for (const [a, b] of [[ax, ay], [bx, by]]) for (const k of [-0.05, 0.13]) swell(ctx, [a + k, b + 0.2 + k, a + k * 0.9, b - 0.4 + k, a + k * 0.7, b - 0.98 + k], Math.max(0.11, eye.px), { taper: 0.25 });
   ctx.fill();
 }
 
@@ -632,7 +678,7 @@ export function finds(ctx, m, pal, eye) {
   if (home.wide) {
     // A ledge on the bright side, wide enough to stand on.
     const { wide } = home;
-    if (eye.near(a, b, wide * 2 + 4)) show(ctx, wide * 0.6, eye, () => {
+    if (eye.near(a, b, wide * 2 + 4)) arrive(ctx, what === 'pine' ? 1.3 : 1, 3.3, eye, () => {
       const lip = crag([a - wide / 2, b - 0.05, a + wide * 0.1, b + 0.08, a + wide / 2, b], seed + 600, eye, { much: 0.4 });
       ctx.fillStyle = pal.ink;
       ctx.beginPath();
@@ -649,15 +695,15 @@ export function finds(ctx, m, pal, eye) {
     });
   } else if (home.size) {
     const { size } = home;
-    if (eye.near(a, b, size * 3) && !gated(m, a, 2 + size)) show(ctx, size * 0.5, eye, () => {
+    if (eye.near(a, b, size * 3) && !gated(m, a, 2 + size)) arrive(ctx, size, 8, eye, () => {
       if (what === 'cave') cave(ctx, a, b, seed + 613, pal, eye);
       else door(ctx, a, b, pal, eye);
     });
   } else if (what === 'waterfall') {
-    if (eye.near(a, b + h * 0.18, h * 0.32)) show(ctx, 3, eye, () => waterfall(ctx, m, a, b, home.long, seed + 614, pal, eye));
+    if (eye.near(a, b + h * 0.18, h * 0.32)) arrive(ctx, home.long, 17, eye, () => waterfall(ctx, m, a, b, home.long, seed + 614, pal, eye));
   } else {
     const { from, to } = home;
-    if (to - from > 3 && to - from < 12 && eye.near(from, b, 12)) show(ctx, 3, eye, () => bridge(ctx, from, b + 0.2, to + 0.1, b, seed + 615, pal));
+    if (to - from > 3 && to - from < 12 && eye.near(from, b, 12)) arrive(ctx, to - from, 11, eye, () => bridge(ctx, from, b + 0.2, to + 0.1, b, seed + 615, pal, eye));
   }
 }
 
@@ -971,7 +1017,7 @@ export function wear(ctx, m, hollows, pal, eye) {
 // Eagles that circle the summit.
 export function eagles(ctx, { w, h, tip, top, seed }, pal, eye) {
   const luck = (i) => speck(seed, 700 + i);
-  show(ctx, 1.6, eye, () => {
+  arrive(ctx, 1.6, 5, eye, () => {
     for (let i = 0; i < 1 + Math.round(luck(3)); i++) eagle(ctx, tip - w * (0.16 + 0.1 * luck(4 + i)) - i * 2.4, top + h * (0.04 + 0.12 * luck(6 + i)) + i * 1.6, 1.15 - 0.25 * i, (luck(8 + i) - 0.5) * 0.9, pal);
   });
 }

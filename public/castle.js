@@ -781,7 +781,7 @@ function gallery(ctx, t, pal, eye) {
 
 // Where the king shows himself.
 function balcony(ctx, t, pal, eye) {
-  const seen = eye.see(1, 1.6, 4);
+  const seen = eye.see(1, 1.9, 2.6);
   const [low, high, half] = [9.3, 10.2, 1.75];
   if (!seen || !eye.near(t.x, -low, 3)) return;
   const at = flat(t, 0.7);
@@ -817,7 +817,7 @@ function stairs(ctx, t, pal, eye) {
 
 function east(ctx, t, pal, eye) {
   const at = flat(t);
-  const seen = eye.see(2, 5, 10);
+  const seen = eye.see(2, 5.4, 7);
   // The keep takes some of its light.
   cast(ctx, [...at(-3.9, 15.6), ...at(-1.7, 14.3), ...at(-0.6, 12.9), ...at(-0.6, 4.6), ...at(-3.9, 4.6)], pal, eye, seen);
   crossing(ctx, pal, eye);
@@ -829,7 +829,7 @@ function east(ctx, t, pal, eye) {
 
 // A covered way from the keep to the next tower.
 function crossing(ctx, pal, eye) {
-  const seen = eye.see(1.4, 2, 6);
+  const seen = eye.see(1.4, 2.5, 3.4);
   if (!seen || !eye.near(4, -13, 2)) return;
   solid(ctx, pal.card, pal, seen, eye, () => {
     close(ctx, [3.3, -12.1, 3.3, -13.9, 4.9, -13.9, 4.9, -12.1]);
@@ -846,7 +846,7 @@ function crossing(ctx, pal, eye) {
 
 // A bay with a roof of its own, that hangs on the tower.
 function oriel(ctx, t, pal, eye) {
-  const seen = eye.see(2, 2.2, 7);
+  const seen = eye.see(2, 2.4, 3.4);
   const [u, half, low, high] = [-0.35, 1.1, 9, 11.2];
   if (!seen || !eye.near(t.x, -low - 1, 4)) return;
   const at = flat(t, 0.6);
@@ -985,23 +985,27 @@ function foliage(ctx, heaps, seed, pal, eye) {
         bow(ctx, [(a[0] + b[0]) / 2 + (b[1] - a[1]) * 0.5, (a[1] + b[1]) / 2 - (b[0] - a[0]) * 0.5], b);
       }
     };
-    solid(ctx, pal.card, pal, seen, eye, edge);
-    ink(ctx, pal.ink, 0.17 * seen, () => {
+    // Leaves are not as bright as walls are.
+    solid(ctx, mixed(pal.land, pal.soft, 0.1), pal, seen, eye, edge);
+    ink(ctx, pal.ink, (0.17 + 0.12 * eye.small) * seen, () => {
       ctx.arc(x, y, r * 0.95, -0.45, 2.35);
       ctx.quadraticCurveTo(x + r * 0.25, y + r * 0.3, x + r * 0.95 * Math.cos(0.45), y - r * 0.95 * Math.sin(0.45));
     });
     const many = Math.min(300, ((r * r) / (leaf * leaf)) * (1 + 1.2 * Math.sqrt(eye.small)));
-    scratch(ctx, pal.ink, 0.85 * seen, eye, () => {
+    const leaves = () => {
       for (let i = 0; i < many; i++) {
         const [a, far] = [speck(i, seed + x) * TAU, Math.sqrt(speck(seed + y, i)) * 0.9];
         const [u, v] = [Math.cos(a) * far, Math.sin(a) * far];
-        if (speck(i, x) > Math.max(0.07, 0.45 + 0.25 * eye.small + 0.75 * (0.6 * u + v))) continue;
+        if (speck(i, x) > Math.max(0.07, 0.45 + 0.4 * eye.small + 0.75 * (0.6 * u + v))) continue;
         const [p, q, size] = [x + u * r, y + v * r, leaf * (0.7 + 0.7 * speck(y, i))];
         ctx.moveTo(p - size, q);
         ctx.quadraticCurveTo(p - size * 0.6, q + size, p, q + size * 0.1);
         ctx.quadraticCurveTo(p + size * 0.5, q + size * 1.1, p + size, q - size * 0.1);
       }
-    });
+    };
+    scratch(ctx, pal.ink, 0.85 * seen, eye, leaves);
+    // From afar each is a touch of the pen, as on the trees of the woods.
+    ink(ctx, pal.ink, seen * eye.small, leaves);
   }
 }
 
@@ -1096,7 +1100,7 @@ function tooth(ctx, u, i, near, pal, eye) {
 
 // A small door to the water, for those who would rather not be seen.
 function postern(ctx, pal, eye) {
-  const seen = eye.see(1.2, 1.6, 5);
+  const seen = eye.see(1.2, 2.3, 3);
   const x = -15.4;
   const y = foot(x);
   if (!seen || !eye.near(x, y, 4)) return;
@@ -1120,24 +1124,26 @@ function postern(ctx, pal, eye) {
 
 // Ivy climbs the shaded end of the wall, and one arm of it has got to the top.
 function ivy(ctx, pal, eye) {
-  const seen = eye.see(4, 7, 20);
+  const seen = eye.see(4, 9, 11.5);
   if (!seen || !eye.near(17.5, 0, 6.5)) return;
   const tall = (t) => 11 * (0.2 + 0.8 * Math.abs(Math.sin(t * 8.4 + 0.9)) ** 1.5) * Math.min(1, 5 * t, 9 * (1 - t));
   const at = (t, v) => front(13.4 + 7.4 * t + 0.35 * Math.sin(v * 1.3 + t * 9), v);
   scratch(ctx, pal.ink, 0.8 * seen, eye, () => {
     for (let t = 0.07; t < 1; t += 0.095) for (let v = 0; v < tall(t); v += 0.8) dash(ctx, at(t, v), at(t, v + 0.8));
   });
+  // It is dark below the leaves.
+  ink(ctx, pal.soft, 0.3 * seen * (0.4 + 0.6 * eye.small), () => close(ctx, [...at(0.02, 0), ...curve(40, (k) => at(mix(0.02, 0.98, k), 0.86 * tall(mix(0.02, 0.98, k)))), ...at(0.98, 0)]));
   const layers = [[], [], [], [], []];
   for (let i = 0; i < Math.min(300, 7 * eye.k + 110); i++) {
     const t = spread(i);
-    const size = 0.19 + 0.09 * speck(i, 4);
+    const size = (0.19 + 0.09 * speck(i, 4)) * (1 + 0.9 * eye.small);
     const a = 0.5 + 2.2 * speck(i, 2);
     layers[i % 5].push([...at(t, tall(t) * speck(5, i) ** 1.4), Math.cos(a) * size, Math.sin(a) * size, i]);
   }
   const leaf = ([x, y, c, d], off = 0) => lash(ctx, x - c + off, y - d + off, x + c + off, y + d + off, 1.35 * Math.hypot(c, d));
   // They hang over each other. Those in front have most of the light and throw
   // a shadow on the others.
-  const tones = [mixed(pal.card, pal.ink, 0.74), mixed(pal.card, pal.soft, 0.5), mixed(pal.card, pal.soft, 0.14)];
+  const tones = [mixed(pal.card, pal.ink, 0.74), mixed(pal.card, pal.soft, 0.5 + 0.4 * eye.small), mixed(pal.card, pal.soft, 0.14 + 0.3 * eye.small)];
   const near = eye.see(0.2, 2.2, 4) * seen;
   layers.forEach((leaves, layer) => {
     if (layer > 1) scatter(ctx, pal.ink, 0.6 * seen, leaves, (l) => leaf(l, 0.07));
@@ -1270,7 +1276,7 @@ function frame(ctx, pal, eye) {
 
 // Two half towers guard the gate.
 function turret(ctx, x, pal, eye) {
-  const seen = eye.see(3, 2, 6);
+  const seen = eye.see(3, 2, 3.6);
   if (!seen) return;
   const [r, top, low] = [1.5, -3.62, foot(x)];
   // It gets wider at its foot.
@@ -1300,7 +1306,7 @@ function turret(ctx, x, pal, eye) {
 
 // The arms of the realm, over the gate.
 function arms(ctx, pal, eye) {
-  const seen = eye.see(2, 1.8, 6);
+  const seen = eye.see(2, 2.3, 3.3);
   if (!seen) return;
   const y = -5.15;
   const shield = (k) => {
@@ -1516,7 +1522,7 @@ function rock(ctx, x, y, w, seed, pal, eye) {
 
 // Rushes with their brown heads.
 function rushes(ctx, x, y, many, seed, pal, eye) {
-  const seen = eye.see(1.5, 5, 10);
+  const seen = eye.see(1.5, 5, 6.5);
   if (!seen || !eye.near(x, y - 1, 2)) return;
   const stems = Array.from({ length: many }, (_, i) => {
     const [a, tall] = [x + (spread(i) - 0.5) * 1.5, 1 + 0.9 * speck(i, seed)];
@@ -1530,7 +1536,7 @@ function rushes(ctx, x, y, many, seed, pal, eye) {
 
 // A boat at the small door.
 function boat(ctx, x, y, pal, eye) {
-  const seen = eye.see(2, 6, 12);
+  const seen = eye.see(2, 6, 7.8);
   if (!seen || !eye.near(x, y, 2)) return;
   const hull = [x - 1.15, y - 0.42, x - 0.85, y + 0.08, x + 0.8, y + 0.08, x + 1.2, y - 0.5];
   ink(ctx, pal.water, 0.6 * seen, () => ctx.ellipse(x + 0.1, y + 0.1, 1.2, 0.17, 0, 0, TAU));
@@ -1559,16 +1565,16 @@ function boat(ctx, x, y, pal, eye) {
 
 // The castle is never finished: a crane lifts one more stone.
 function crane(ctx, pal, eye) {
-  const seen = eye.see(4, 7, 18);
+  const seen = eye.see(4, 8, 10);
   if (!seen || !eye.near(21.5, -5.5, 7)) return;
   const [x, y] = [22.7, -10.5];
-  bars(ctx, 0.17, pal, seen, eye, () => {
+  bars(ctx, Math.max(0.17, 0.95 * eye.px), pal, seen, eye, () => {
     for (const beam of [[19.9, -5.45, 19.9, -9.9], [19.3, -9.15, x + 0.2, y], [19.9, -7.6, 21.5, -10.05], [19.3, -5.45, 19.9, -7]]) trace(ctx, beam);
   });
   // A wheel that two men tread, and the rope that it winds.
-  bars(ctx, 0.12, pal, seen, eye, () => {
+  bars(ctx, Math.max(0.12, 0.7 * eye.px), pal, seen, eye, () => {
     ball(ctx, 19.9, -6.75, 0.85);
-    for (let i = 0; i < 4; i++) dash(ctx, [19.9 - 0.8 * Math.cos((i * Math.PI) / 4), -6.75 - 0.8 * Math.sin((i * Math.PI) / 4)], [19.9 + 0.8 * Math.cos((i * Math.PI) / 4), -6.75 + 0.8 * Math.sin((i * Math.PI) / 4)]);
+    if (eye.see(0.85, 2.6, 2.7)) for (let i = 0; i < 4; i++) dash(ctx, [19.9 - 0.8 * Math.cos((i * Math.PI) / 4), -6.75 - 0.8 * Math.sin((i * Math.PI) / 4)], [19.9 + 0.8 * Math.cos((i * Math.PI) / 4), -6.75 + 0.8 * Math.sin((i * Math.PI) / 4)]);
   });
   scratch(ctx, pal.ink, seen, eye, () => {
     trace(ctx, [20.1, -7.55, 19.7, -9.4, x, y - 0.1, x, -3.5]);
@@ -1580,7 +1586,7 @@ function crane(ctx, pal, eye) {
 
 // Cut stones that wait for it.
 function blocks(ctx, x, y, pal, eye) {
-  const seen = eye.see(0.8, 1.6, 5);
+  const seen = eye.see(0.8, 2.2, 2.8);
   if (!seen || !eye.near(x, y, 2)) return;
   solid(ctx, pal.card, pal, seen, eye, () => {
     for (const [u, v] of [[-0.95, 0], [0, 0], [-0.5, 0.52]]) ctx.rect(x + u, y - 0.52 - v, 0.92, 0.5);
