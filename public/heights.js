@@ -101,7 +101,8 @@ function bones({ x, y, w, h, seed, fire }) {
     const t = i / 7;
     ridge.push(tip + (foot - tip) * t + (i % 2 ? 1 : -1) * w * 0.04 * (0.6 + 0.6 * roll()) * (1 - t * 0.3), top + mouth + (h * 0.88 - mouth) * t);
   }
-  const snow = !fire && w > 40 ? 0.26 + 0.08 * roll() : 0;
+  const cold = speck(seed, 723);
+  const snow = fire || w < 34 || (w < 40 && cold < 0.7) ? 0 : 0.12 + (w < 40 ? 0 : 0.22 * cold) + 0.08 * roll();
   const rays = [];
   const many = Math.round((4 + w / 6) * 1.25);
   for (let i = 0; i < many; i++) {
@@ -136,6 +137,25 @@ function bones({ x, y, w, h, seed, fire }) {
   return { tip, top, l, r, mouth, west, east, ridge, snow, rays, spurs, ticks, drift, stones, streams };
 }
 
+// What mountains are made of, and how many in a hundred there are of each: ribs side by
+// side, beds that lie on each other, smooth slabs, or rock that is broken all over.
+// `ribs` and `towers` tell how many of those it has, and `falls` which way the ribs run,
+// by how much that differs, and how long they are. `tier` is how far the strokes of its
+// shade run down before a ledge ends them, as a part of its height, `loose` how uneven
+// those ledges are, `dark` how much of the shade is ink, and `bunch` how far strokes come
+// down from the skyline into the light.
+const ROCK = {
+  ribbed: { many: 38, ribs: 1, falls: [1.55, 0.25, 1], towers: 1, tier: 0.34, loose: 0.7, dark: 0.06, bunch: 0.3 },
+  bedded: { many: 22, ribs: 0.6, falls: [1.5, 0.3, 0.7], towers: 0.7, tier: 0.15, loose: 0.15, dark: 0, bunch: 0.12 },
+  slabby: { many: 20, ribs: 1.3, falls: [1.02, 0.1, 1.5], towers: 0.6, tier: 0.46, loose: 0.9, dark: -0.1, bunch: 0.08 },
+  broken: { many: 20, ribs: 1.7, falls: [1.05, 0.9, 0.7], towers: 1.7, tier: 0.2, loose: 1, dark: 0.04, bunch: 0.3 },
+};
+function made(seed) {
+  let left = speck(seed, 720) * 100;
+  const kind = Object.keys(ROCK).find((k) => (left -= ROCK[k].many) < 0) ?? 'ribbed';
+  return { ...ROCK[kind], kind, rubble: 0.5 + speck(seed, 721), wooded: !find(seed) && speck(seed, 722) < 0.5 };
+}
+
 const crossed = (a, b, c, d, p, q, r, s) => {
   const [one, two] = [(c - a) * (q - b) - (d - b) * (p - a), (c - a) * (s - b) - (d - b) * (r - a)];
   const [three, four] = [(r - p) * (b - q) - (s - q) * (a - p), (r - p) * (d - q) - (s - q) * (c - p)];
@@ -149,9 +169,11 @@ const meets = (line, a, b, c, d) => {
 
 // Ribs that come down the bright side, from the skyline and from the ridge, with
 // smaller ones that part from them, and a few low cliffs in between.
-function ribs({ y, w, h, seed, west, ridge, spurs }) {
+function ribs({ y, w, h, seed, west, ridge, spurs, stuff }) {
   const roll = dice(seed + 101);
   const out = [];
+  // No part of a rib is farther than its length from where it starts.
+  const close = ({ line, long }, a, b, more) => Math.abs(line[0] - a) < long + more && Math.abs(line[1] - b) < long + more;
   const add = (sx, sy, lean, long, deep, reach = 0.2) => {
     const line = [sx, sy];
     const n = 3 + Math.round(long / 9);
@@ -162,7 +184,7 @@ function ribs({ y, w, h, seed, west, ridge, spurs }) {
       const [a, b] = [sx + Math.cos(lean) * k - Math.sin(lean) * off, sy + Math.sin(lean) * k + Math.cos(lean) * off];
       // It ends where it would leave the face or run into another.
       if (b > y || a < level(west, b) + w * 0.015 || a > level(ridge, b) - w * 0.03) break;
-      if (i > 1 && out.some((rib) => meets(rib.line, ...line.slice(-2), a, b))) break;
+      if (i > 1 && out.some((rib) => close(rib, a, b, (2 * long) / n) && meets(rib.line, line[line.length - 2], line[line.length - 1], a, b))) break;
       line.push(a, b);
     }
     if (line.length < 6) return;
@@ -177,11 +199,12 @@ function ribs({ y, w, h, seed, west, ridge, spurs }) {
     }
   };
   out.push({ line: spurs[0], long: length(spurs[0]), deep: 0, reach: length(spurs[0]) * 0.2 });
-  const many = 3 + Math.round(w / 18);
+  const [lean, loose, size] = stuff.falls;
+  const many = Math.round((3 + w / 18) * stuff.ribs);
   for (let i = 0; i < many; i++) {
     const t = 0.12 + (0.74 * (i + 0.2 + 0.6 * roll())) / many;
     const [sx, sy] = down(west, 1 - t);
-    add(sx + w * 0.004, sy, 1.55 + 0.25 * roll(), Math.min((y - sy) * 0.8, h * (0.16 + 0.2 * roll())), 1);
+    add(sx + w * 0.004, sy, lean + loose * roll(), Math.min((y - sy) * 0.8, h * (0.16 + 0.2 * roll()) * size), 1);
   }
   for (const t of [0.14 + 0.1 * roll(), 0.6 + 0.15 * roll()]) {
     const [sx, sy] = down(ridge, t);
@@ -239,17 +262,18 @@ function snowcap(m, eye) {
 
 // Rubble that came down a gully in a fan, the largest stones farthest.
 function scree(list, ax, ay, long, lean, seed, eye) {
-  if (!eye.near(ax, ay + long / 2, long)) return;
+  const grown = eye.see(0.25, 0.6, 0.9);
+  if (!grown || !eye.near(ax, ay + long / 2, long)) return;
   const n = Math.round(long * long * 1.7);
   for (let i = 0; i < n; i++) {
     const t = Math.sqrt(0.02 + 0.98 * spread(i));
+    const luck = speck(i, seed + 2);
+    const r = 0.05 + 0.05 * t + 0.5 * t * luck ** 14 + (i < long * 5 ? 0.13 * t : 0);
+    const seen = eye.see(r, 0.8, 1.6) * grown;
+    if (!seen) continue;
     // They lie in streaks, as they ran.
     const streak = Math.floor(speck(i, seed) * 9);
     const across = ((streak + 0.5 + (speck(i, seed + 1) - 0.5) * (0.3 + 0.9 * t) + 0.5 * Math.sin(t * 5 + streak)) / 9 - 0.5) * (0.1 + 0.85 * t);
-    const luck = speck(i, seed + 2);
-    const r = 0.05 + 0.05 * t + 0.5 * t * luck ** 14;
-    const seen = eye.see(r, 0.8, 1.6);
-    if (!seen) continue;
     const [a, b] = [ax + (Math.cos(lean) * t - Math.sin(lean) * across) * long, ay + (Math.sin(lean) * t + Math.cos(lean) * across * 0.35) * long];
     if (eye.near(a, b, r * 3)) list.push([a, b, r * seen, seed + i]);
   }
@@ -284,7 +308,7 @@ function towers({ line, at }, { seed, count, tall, long, dark }, eye) {
     const from = Math.max(last, (dark ? 0.08 : 0.03) + (0.82 * (n + speck(n, seed + 1))) / count);
     const to = from + wide;
     last = to;
-    const seen = eye.see(size, 6, 20);
+    const seen = eye.see(size, 4.5, 16);
     if (!seen || luck < 0.25) continue;
     go(from);
     while (i < at.length && at[i] < to) i++;
@@ -596,10 +620,11 @@ function survey(it, eye) {
   // From close by the ridge stays well inside the slopes.
   for (let i = 2; near && i < it.ridge.length; i += 2) it.ridge[i] = mix(it.ridge[i], Math.min(it.ridge[i], mix(it.tip, level(it.east, it.ridge[i + 1]), 0.6)), near);
   const rocky = (line, id, much, options) => crag(line, seed + id, eye, { much: much * near, lean: bed, ...options });
-  const count = 3 + Math.round(w / 9);
+  const count = Math.round((3 + w / 9) * it.stuff.towers);
+  const crowned = (rib, options) => (near ? towers(rib, { count, ...options }, eye) : rib);
   const crest = {
-    west: towers(rocky(it.west, 1, 0.36, { steep: -1.3 }), { seed: seed + 130, count, tall: w * 0.04, long: length(it.west) }, eye),
-    east: towers(rocky(it.east, 2, 0.36, { steep: 1.3 }), { seed: seed + 131, count, tall: w * 0.042, long: length(it.east), dark: true }, eye),
+    west: crowned(rocky(it.west, 1, 0.36, { steep: -1.3 }), { seed: seed + 130, tall: w * 0.04, long: length(it.west) }),
+    east: crowned(rocky(it.east, 2, 0.36, { steep: 1.3 }), { seed: seed + 131, tall: w * 0.042, long: length(it.east), dark: true }),
     ridge: rocky(it.ridge, 3, 0.4, { steep: 1.6, calm: 0.2 }),
     far: fire && rocky(rim(it, mix(1.7, 0.35, near)), 90, 0.7, { steep: -1.4 }),
   };
@@ -617,7 +642,8 @@ function survey(it, eye) {
   const m = {
     ...it, bed, fall, rocky, crest, dark, fx, fy,
     ground: (at) => sole(it, at),
-    shown: eye.see(h, 60, 130),
+    shown: eye.see(h, 40, 90),
+    close: eye.see(h, 170, 360),
     gap: eye.gap(2.8),
     rock: new Rock({ x: it.tip, y: it.top, size: h * 1.3, lean: fall, bed, seed }).view(eye),
   };
@@ -660,11 +686,79 @@ const dry = (ctx, { near }) => {
   ctx.beginPath();
 };
 
+// The strokes an engraver lays down the fall of the rock. Lines that lie this close keep
+// their places as one comes closer, and new ones grow in between. They leave one by one
+// as `close` goes to 1.
+const FINE = 2.3;
+function strokes(ctx, rock, rows, wide, run, eye, close = 0) {
+  const gap = eye.gap(FINE);
+  const fresh = Math.min(1, ((gap * eye.k) / (FINE * eye.dim) - 1) * 1.5);
+  for (const [j, row] of rows) {
+    const v = j * gap;
+    const w = (j % 2 ? fresh : 1) * wide * eye.px * clamp(2 - 2 * close - speck(v, rock.seed));
+    if (w < 0.1 * eye.px) continue;
+    for (let i = 1; i < row.length; i += 2) {
+      for (const [from, to, k = 1] of run(v, row[i - 1], row[i])) {
+        if (to - from < 1.6 * eye.px) continue;
+        const [a, b] = rock.at(v, from);
+        const [c, d] = rock.at(v, to);
+        if (eye.near((a + c) / 2, (b + d) / 2, to - from)) hatch(ctx, a, b, c, d, w * k, -0.03);
+      }
+    }
+  }
+}
+
+// How dark each place of the shaded side is: most of all in the gully above a rib, and
+// hardly at all right below one. Ledges cut the strokes into tiers.
+function gullies({ rock, h, seed, ribs, stuff }) {
+  const banks = ribs.map(({ line }) => (line[1] - rock.y) * rock.c - (line[0] - rock.x) * rock.s).sort((a, b) => a - b);
+  const tall = h * stuff.tier;
+  return (v, from, to) => {
+    const next = banks.findIndex((b) => b > v);
+    const [low, high] = [banks[next - 1], banks[next]];
+    const deep = low === undefined || high === undefined ? 0.5 : ((v - low) / (high - low || 1)) ** 1.3;
+    const out = [];
+    const drop = rock.drop(v);
+    for (let n = Math.floor((from - drop) / tall) - 1; n * tall + drop < to; n++) {
+      const ledge = drop + tall * (n + stuff.loose * drift(v / (h * 0.06), seed + 500 + n));
+      const a = Math.max(from, ledge);
+      const far = (a - from) / (to - from);
+      const k = stuff.dark + 0.32 + 0.62 * deep + 0.5 * (drift(v / (h * 0.035), seed + 520 + n) - 0.5) + (ledge < from ? 0.25 : 0) - 0.3 * far;
+      const luck = speck(v, seed + n);
+      if (k < 0.2 + 0.25 * luck) continue;
+      out.push([a, Math.min(to, a + tall * clamp(k, 0.45) * (0.75 + 0.4 * luck)), 0.55 + 0.65 * Math.min(1, k)]);
+    }
+    return out;
+  };
+}
+
+// The same beds on the dark side: a line along the top of every tier of strokes.
+function ledges(ctx, { rock, h, seed, stuff, shown, close }, face, eye) {
+  const tall = h * stuff.tier;
+  const gap = eye.gap(FINE);
+  const rows = [...face.keys()].sort((a, b) => a - b);
+  for (let n = 0; n * tall < h * 2; n++) {
+    let line = [];
+    const end = () => {
+      if (line.length > 6) edge(ctx, { line, at: evenly(line) }, 0.36 * eye.pen * shown * (1 - close), { taper: 0.8 });
+      line = [];
+    };
+    for (const j of rows) {
+      const v = j * gap;
+      const row = face.get(j);
+      const d = rock.drop(v) + tall * (n + stuff.loose * drift(v / (h * 0.06), seed + 500 + n));
+      if (d > row[0] && d < row[row.length - 1] && drift(v / (h * 0.11), seed + 530 + n) > 0.36) line.push(...rock.at(v, d));
+      else end();
+    }
+    end();
+  }
+}
+
 // The side away from the light. Every third ray that leaves the ridge is a rib
 // with a bright side of its own, and the shade is deepest above it and right
 // under the ridge.
 function darkside(ctx, m, pal, eye) {
-  const { y, w, seed, near, shown, rock, gap, dark, cap, rocky } = m;
+  const { y, w, seed, near, shown, close, rock, gap, dark, cap, rocky } = m;
   const { c, s } = rock;
   const rays = [];
   for (const [i, ray] of m.rays.entries()) {
@@ -689,26 +783,72 @@ function darkside(ctx, m, pal, eye) {
     dry(ctx, m);
   }
   edge(ctx, rocky(m.spurs[1], 11, 0.4, { steep: 1.3 }), 0.6 * eye.pen, { taper: 0.75, weigh: 0.5 * near });
-  if (shown) {
+  if (shown && close < 1) {
+    const fine = eye.gap(FINE);
+    const face = spans(dark, rock, fine);
+    if (cap) spans(cap.dark, rock, fine, face);
+    sorted(face);
+    if (m.stuff.kind === 'bedded') ledges(ctx, m, face, eye);
+    strokes(ctx, rock, face, 1.05 * shown, gullies({ ...m, ribs }), eye, close);
+  }
+  if (close) {
     const face = spans(dark, rock, gap);
     if (cap) spans(cap.dark, rock, gap, face);
     const open = spans(dark, rock, gap);
     for (const shape of bright) spans(shape, rock, gap, open);
-    shade(ctx, rock, both(sorted(face), sorted(open)), gap, { wide: 0.7 * shown, tone: 0.3, first: 0, cracks: 0.45 }, eye);
+    shade(ctx, rock, both(sorted(face), sorted(open)), gap, { wide: 0.7 * close, tone: 0.3, first: 0, cracks: 0.45 }, eye);
     const deep = [side(m.crest.ridge, c * w * 0.13, s * w * 0.13, seed + 9, eye, { from: 0.12, to: 0.92, uneven: 0.9, steps: 24 })];
     for (const { i, line } of ribs) deep.push(side(line, s * w * 0.06, -c * w * 0.06, seed + 70 + i / 3, eye, { from: 0.05, to: 0.95 }));
-    for (const shape of deep) shade(ctx, rock, both(sorted(spans(shape, rock, gap)), face), gap, { wide: 0.95 * shown, tone: 0.75, cracks: 0 }, eye);
+    for (const shape of deep) shade(ctx, rock, both(sorted(spans(shape, rock, gap)), face), gap, { wide: 0.95 * close, tone: 0.75, cracks: 0 }, eye);
   }
   ctx.fill();
+}
+
+// Short strokes on the bright side: down from the skyline, where they gather in bunches,
+// and in the shade of its ribs.
+function hachures(ctx, m, open, lit, eye) {
+  const { h, seed, shown, close, rock, stuff } = m;
+  const gap = eye.gap(FINE);
+  const face = sorted(spans(open, rock, gap));
+  strokes(ctx, rock, face, 0.85 * shown, (v, from, to) => {
+    const bunch = drift(v / (h * 0.06), seed + 540) - 0.42;
+    return [[from, Math.min(to, from + h * stuff.bunch * bunch * (0.6 + 0.6 * speck(v, seed + 541)))]];
+  }, eye, close);
+  for (const { shape, long } of lit) {
+    const wide = eye.see(long, 13, 34);
+    if (wide) strokes(ctx, rock, both(sorted(spans(shape, rock, gap)), face), wide, (v, from, to) => [[from, mix(from, to, 0.45 + 0.6 * speck(v, seed + 542))]], eye, close);
+  }
+}
+
+// Beds of rock that come out on the bright side as low cliffs, one above the other.
+function beds(ctx, m, eye) {
+  const { tip, top, h, w, seed, west, ridge, bed, rock, rocky, close } = m;
+  for (let i = 0; i < 7; i++) {
+    const sy = top + h * (0.2 + (0.7 * (i + 0.7 * speck(i, seed + 550))) / 7);
+    const [a, b] = [level(west, sy), level(ridge, sy)];
+    const spot = (t) => [mix(a, b, t), sy + Math.tan(bed) * 0.6 * (mix(a, b, t) - tip) * (1 - t) + h * 0.035 * t * t];
+    for (let j = 0; j < 2; j++) {
+      const id = i * 2 + j;
+      const from = 0.03 + 0.5 * j + 0.2 * speck(id, seed + 551);
+      const to = Math.min(0.96, from + 0.16 + 0.36 * speck(id, seed + 552));
+      const long = (to - from) * (b - a);
+      const seen = eye.see(long, 13, 32);
+      if (!seen || speck(id, seed + 553) < 0.18) continue;
+      const lip = rocky([...spot(from), ...spot(mix(from, to, 0.5)), ...spot(to)], 560 + id, 0.4, { steep: 1.3 });
+      edge(ctx, lip, 0.42 * eye.pen * seen, { taper: 0.7, weigh: 0.3 });
+      const deep = w * (0.02 + 0.03 * speck(id, seed + 554));
+      strokes(ctx, rock, sorted(spans(side(lip, rock.c * deep, rock.s * deep, seed + 580 + id, eye), rock, eye.gap(FINE))), 0.8 * seen * mix(1, 0.7, close), (v, p, q) => [[p, mix(p, q, 0.5 + 0.6 * speck(v, seed + 555))]], eye);
+    }
+  }
 }
 
 // The side in the light. It stays open, but for the ribs that come down it with
 // their shade on the right, and a few cracks.
 function brightside(ctx, m, pal, eye) {
-  const { w, h, seed, near, shown, rock, gap, crest, rocky } = m;
+  const { w, h, seed, near, shown, close, rock, gap, crest, rocky } = m;
   const lit = near ? [] : [{ line: rocky(m.spurs[0], 200, 0), seen: 1, deep: 0 }];
   for (const [i, rib] of near ? ribs(m).entries() : []) {
-    const seen = i ? eye.see(rib.long, 26, 60) : 1;
+    const seen = i ? eye.see(rib.long, 13, 34) : 1;
     const shifted = rib.line.map((v, j) => v + (j % 2 ? rock.s : rock.c) * rib.reach);
     if (!seen || !shows([...rib.line, ...shifted], rib.long * 0.2 + 0.5, eye)) continue;
     const flat = rib.reach / rib.long > 0.25;
@@ -728,16 +868,22 @@ function brightside(ctx, m, pal, eye) {
   for (const { line, seen, deep } of lit) edge(ctx, line, [0.6, 0.5, 0.4][deep] * eye.pen * seen, { taper: 0.75, weigh: 0.5 * near });
   dry(ctx, m);
   if (near) {
-    const face = sorted(spans([...part(crest.west, 0.12, 1), ...crest.ridge.line], rock, gap));
-    shade(ctx, rock, face, gap, { wide: 0.6 * shown, tone: -0.12, first: 0, cracks: 0.27 }, eye);
-    for (const { shape, long } of lit) shade(ctx, rock, both(sorted(spans(shape, rock, gap)), face), gap, { wide: 0.8 * eye.see(long, 40, 90), tone: 0.6, cracks: 0.3 }, eye);
+    const open = [...part(crest.west, 0.12, 1), ...crest.ridge.line];
+    if (close < 1) hachures(ctx, m, open, lit, eye);
+    const grain = eye.see(h, 100, 220);
+    const face = grain && sorted(spans(open, rock, gap));
+    if (grain) shade(ctx, rock, face, gap, { wide: 0.6 * grain, tone: -0.12, first: 0, cracks: 0.27 }, eye);
+    for (const { shape, long } of lit) if (grain && eye.see(long, 40, 90)) shade(ctx, rock, both(sorted(spans(shape, rock, gap)), face), gap, { wide: 0.8 * eye.see(long, 40, 90), tone: 0.6, cracks: 0.3 }, eye);
   }
-  const crack = (a, b, dx, id, options) => {
-    edge(ctx, rocky([a, b, a + dx, b + h * 0.09], id, 0.6), mix(0.45, 0.32, near) * eye.pen, { taper: 0.75, ...options });
+  const crack = (a, b, dx, id, { thick = 1, ...options }) => {
+    if (!thick) return;
+    edge(ctx, rocky([a, b, a + dx, b + h * 0.09], id, 0.6), mix(0.45, 0.32, near) * eye.pen * thick, { taper: 0.75, ...options });
     dry(ctx, m);
   };
   for (let i = 1; i < 5; i++) crack(...down(m.spurs[0], i / 5), w * 0.05, 300 + i, { from: 0.5 });
-  for (const [i, [a, b]] of m.ticks.entries()) crack(a, b, -w * 0.05, 310 + i);
+  const bedded = m.stuff.kind === 'bedded';
+  if (near && bedded) beds(ctx, m, eye);
+  for (const [i, [a, b]] of m.ticks.entries()) crack(a, b, -w * 0.05, 310 + i, { thick: bedded ? 1 - near : 1 });
   ctx.fill();
   wear(ctx, m, lit.flatMap(({ shape }) => (shape ? [shape] : [])), pal, eye);
 }
@@ -760,9 +906,11 @@ function snowfield(ctx, m, pal, eye) {
   ctx.globalAlpha = 1;
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
-  shade(ctx, rock, sorted(spans(cap.dark, rock, gap)), gap, { wide: 0.55 * shown, tone: 0.06, first: 0.4, cracks: 0.15 }, eye);
-  shade(ctx, rock, sorted(spans(cap.light, rock, gap)), gap, { wide: 0.6 * shown, tone: -0.2, first: 0, cracks: 0.14 }, eye);
-  for (let i = 0; i < 26; i++) {
+  if (m.close < 1) strokes(ctx, rock, sorted(spans(cap.dark, rock, eye.gap(FINE))), 0.7 * shown, (v, from, to) => [[from, Math.min(to, from + h * 0.3 * (drift(v / (h * 0.05), seed + 560) - 0.3))]], eye, m.close);
+  const grain = eye.see(h, 100, 220);
+  if (grain) shade(ctx, rock, sorted(spans(cap.dark, rock, gap)), gap, { wide: 0.55 * mix(0.5, 1, m.close) * grain, tone: 0.06, first: 0.4, cracks: 0.15 }, eye);
+  if (grain) shade(ctx, rock, sorted(spans(cap.light, rock, gap)), gap, { wide: 0.6 * grain, tone: -0.2, first: 0, cracks: 0.14 }, eye);
+  for (let i = 0; i < 26 && eye.see(h * 0.1, 14); i++) {
     const luck = speck(i, seed + 33);
     const sy = mix(top + h * 0.06, cap.low, spread(i));
     const [a, b, c] = [m.west, m.ridge, m.east].map((line) => level(line, sy));
@@ -781,7 +929,7 @@ function snowfield(ctx, m, pal, eye) {
     const [a, b] = on(cap.hem, spread(i));
     const off = speck(i, seed + 6) ** 3 * Math.min(2, 18 * eye.px);
     const [p, q] = [a - off * 0.3 + (speck(i, seed + 7) - 0.5) * eye.px * 4, b - off];
-    if (eye.near(p, q, 1) && p > level(west.line, q)) hatch(ctx, p, q, p + eye.px * 1.2, q + eye.px * 0.7, eye.px);
+    if (eye.near(p, q, 1) && p > level(west.line, q) && p < level(m.crest.east.line, q)) hatch(ctx, p, q, p + eye.px * 1.2, q + eye.px * 0.7, eye.px);
   }
   // The wind has built a lip of snow along the crest, and combed the slope below.
   const step = m.snow / 22;
@@ -800,6 +948,30 @@ function snowfield(ctx, m, pal, eye) {
   ctx.fill();
 }
 
+// A crest. The pen presses now more and now less, lifts for a moment here and there, and
+// runs out at the foot, where `t` is `foot`.
+function profile(ctx, { line, at }, width, { seed, long, near, foot, turn = 1 }) {
+  const press = (t) => {
+    if (!near) return 1;
+    const s = t * long;
+    const lift = clamp((drift(s / 2.6, seed) * 0.45 + drift(s / 0.9, seed + 1) * 0.55 - 0.17) * 6);
+    return lift * (0.5 + 0.85 * drift(s / 4.1, seed + 2)) * clamp(Math.abs(t - foot) / 0.16 + 0.15);
+  };
+  const right = [];
+  for (let i = 0; i < at.length; i++) {
+    const [a, b] = [Math.max(0, i - 1), Math.min(at.length - 1, i + 1)];
+    const [dx, dy] = [line[2 * b] - line[2 * a], line[2 * b + 1] - line[2 * a + 1]];
+    const l = Math.hypot(dx, dy) || 1;
+    const t = at[i];
+    const plain = 0.5 + 0.5 * Math.sin(Math.PI * (foot ? 0.3 + 0.7 * t : 0.1 + 0.9 * t));
+    const w = (width / 2) * mix(plain, press(t) * (1 + (0.6 * (dy * 0.8 - dx * 0.6) * turn) / l), near);
+    const [px, py] = [(dy / l) * w, (dx / l) * w];
+    ctx[i ? 'lineTo' : 'moveTo'](line[2 * i] - px, line[2 * i + 1] + py);
+    right.push(line[2 * i] + px, line[2 * i + 1] - py);
+  }
+  for (let i = right.length - 2; i >= 0; i -= 2) ctx.lineTo(right[i], right[i + 1]);
+}
+
 // The ridge and the crests, drawn last and strongest.
 function skyline(ctx, m, pal, eye) {
   const { w, seed, near, bed, crest: { west, east, ridge } } = m;
@@ -808,9 +980,9 @@ function skyline(ctx, m, pal, eye) {
   ctx.beginPath();
   edge(ctx, ridge, 0.75 * pen, { taper: 0.6, weigh: 0.5 * near });
   dry(ctx, m);
-  edge(ctx, west, 1.05 * pen, { taper: 0.5, from: 0.1, weigh: 0.5 * near, turn: -1 });
+  profile(ctx, west, mix(1.05, 0.8, near) * pen, { seed: seed + 140, long: length(m.west), near, foot: 0, turn: -1 });
   dry(ctx, m);
-  edge(ctx, east, 1.35 * pen, { taper: 0.5, from: 0.3, weigh: 0.5 * near });
+  profile(ctx, east, mix(1.35, 1.1, near) * pen, { seed: seed + 143, long: length(m.east), near, foot: 1 });
   if (near) {
     clefts(ctx, west, { seed: seed + 120, count: 18, long: w * 0.045, bed }, eye);
     clefts(ctx, east, { seed: seed + 121, count: 18, long: w * 0.05, dark: true, bed }, eye);
@@ -818,26 +990,87 @@ function skyline(ctx, m, pal, eye) {
   ctx.fill();
 }
 
-// Where the mountain meets the land: scree below the gullies, grass and stones.
-function foot(ctx, m, pal, eye) {
-  const { y, w, h, l, r, seed, fire, near, fx, fy } = m;
-  if (near) {
-    const list = [];
-    scree(list, fx - w * 0.01, fy - h * 0.04, h * 0.2, 1.62, seed + 40, eye);
-    scree(list, mix(fx, r, 0.4), y - h * 0.14, h * 0.16, 1.4, seed + 42, eye);
-    scree(list, mix(l, fx, 0.62), y - h * 0.24, h * 0.27, 1.8, seed + 44, eye);
-    scree(list, mix(l, fx, 0.26), y - h * 0.15, h * 0.16, 1.8, seed + 45, eye);
-    stones(ctx, list, pal, eye);
-    const seen = eye.see(1.1, 7, 14);
+// Firs that climb the foot of some mountains, in bands that thin out further up.
+function firs(ctx, m, pal, eye) {
+  const { w, h, l, seed, west, east } = m;
+  const seen = eye.see(2.2, 5.5, 8.5);
+  const grown = mix(0.55, 1, seen);
+  const list = [];
+  for (let i = 0; seen && i < w * 1.3; i++) {
+    const t = 0.04 + 0.92 * spread(i);
+    const band = drift(t * 6, seed + 620);
+    if (band < 0.35 || speck(i, seed + 621) > band + 0.2) continue;
+    const a = l + w * t;
+    const b = m.ground(a) - h * (band - 0.2) * 0.34 * speck(i, seed + 622) ** 1.4;
+    const tall = 1.7 + 1.1 * speck(i, seed + 623);
+    if (a < level(west, b) + 0.5 || a > level(east, b) - 0.5 || gated(m, a, 1.2) || !eye.near(a, b - 1, 3)) continue;
+    list.push([a, b, tall, i]);
+  }
+  const open = eye.see(2.2, 16, 30);
+  list.sort((a, b) => a[1] - b[1]);
+  for (const [a, b, tall, i] of list) {
+    ctx.beginPath();
+    outline(ctx, [a, b - tall, a + tall * 0.24, b - tall * 0.12, a - tall * 0.24, b - tall * 0.12]);
+    ctx.fillStyle = pal.land;
+    ctx.globalAlpha = seen;
+    ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.fillStyle = pal.ink;
     ctx.beginPath();
-    for (let i = 0; seen && i < (fire ? 9 : 26); i++) {
-      const [t, luck] = [speck(i, seed + 46), speck(i, seed + 47)];
-      const [a, b] = [l + w * t, y + w * (0.055 * Math.sin(Math.PI * t) + 0.03 * (luck - 0.7))];
-      if (eye.near(a, b, 2) && !gated(m, a, 0.7)) turf(ctx, a, b, (0.7 + 0.5 * speck(i, seed + 48)) * seen, seed + i * 3, eye);
+    hatch(ctx, a, b + tall * 0.03, a, b - tall * 1.05 * grown, Math.min(0.2, Math.max(0.1, eye.px * 0.9)) * seen);
+    const wide = Math.min(tall * 0.11, eye.px * 1.5) * seen;
+    for (let n = 0; n < 12; n++) {
+      const t = (Math.floor(n / 2) + 0.5 + 0.4 * speck(i, n + 20)) / 6;
+      const way = n % 2 ? -1 : 1;
+      const long = tall * (0.06 + 0.28 * t) * (0.7 + 0.55 * speck(i, n)) * grown;
+      const sy = b - tall * (1 - 0.82 * t) * grown;
+      hatch(ctx, a - way * wide * 0.3, sy, a + way * long, sy + long * 0.55, way > 0 ? wide : wide * 0.7, -0.12 * way);
+      // Its twigs hang down.
+      for (let j = 0; open && j < 6; j++) {
+        const k = (j + 0.5 + 0.5 * speck(i * 12 + n, j)) / 6.5;
+        const [c, d] = [a + way * long * k, sy + long * k * (0.3 + 0.25 * k)];
+        hatch(ctx, c, d, c + way * tall * 0.02, d + tall * (0.05 + 0.07 * speck(i * 12 + n, j + 9)) * (1.2 - 0.6 * k), eye.px * (way > 0 ? 1 : 0.7) * open);
+      }
     }
     ctx.fill();
   }
+}
+
+// Where the mountain meets the land: scree below the gullies, grass and stones.
+function foot(ctx, m, pal, eye) {
+  const { y, w, h, l, r, seed, fire, near, fx, fy, stuff } = m;
+  if (near) {
+    const list = [];
+    const fan = h * (0.55 + 0.45 * stuff.rubble);
+    // Pebbles all along, so that no line ends in the air.
+    for (let i = 0; i < w * 2.4 * stuff.rubble && eye.see(0.46, 0.7); i++) {
+      const t = spread(i);
+      const heap = drift(t * 9, seed + 590);
+      if (speck(i, seed + 591) > 0.15 + heap) continue;
+      const size = 0.16 + 0.3 * speck(i, seed + 592) ** 3;
+      const a = l + w * t;
+      const b = m.ground(a) - h * 0.1 * heap * speck(i, seed + 593) ** 2;
+      const seen = eye.see(size, 0.45, 0.9);
+      if (seen && eye.near(a, b, 2) && !gated(m, a, 0.5)) list.push([a, b, size * seen, seed + 600 + i]);
+    }
+    scree(list, fx - w * 0.01, fy - h * 0.04, fan * 0.2, 1.62, seed + 40, eye);
+    scree(list, mix(fx, r, 0.4), y - h * 0.14, fan * 0.16, 1.4, seed + 42, eye);
+    scree(list, mix(l, fx, 0.62), y - h * 0.24, fan * 0.27, 1.8, seed + 44, eye);
+    scree(list, mix(l, fx, 0.26), y - h * 0.15, fan * 0.16, 1.8, seed + 45, eye);
+    stones(ctx, list, pal, eye);
+    const seen = eye.see(1.1, 2.5, 5);
+    ctx.fillStyle = pal.ink;
+    ctx.beginPath();
+    for (let i = 0; seen && i < (fire ? 9 : 26); i++) {
+      const grown = i % 3 ? eye.see(1.1, 7, 14) : seen;
+      if (!grown) continue;
+      const [t, luck] = [speck(i, seed + 46), speck(i, seed + 47)];
+      const [a, b] = [l + w * t, y + w * (0.055 * Math.sin(Math.PI * t) + 0.03 * (luck - 0.7))];
+      if (eye.near(a, b, 2) && !gated(m, a, 0.7)) turf(ctx, a, b, Math.max(0.7 + 0.5 * speck(i, seed + 48), 3.5 * eye.px) * grown, seed + i * 3, eye);
+    }
+    ctx.fill();
+  }
+  if (near && stuff.wooded && !fire) firs(ctx, m, pal, eye);
   // Rubble. From afar a stone is only an arc.
   ctx.strokeStyle = pal.ink;
   ctx.lineWidth = 0.42 * eye.pen;
@@ -854,7 +1087,7 @@ function foot(ctx, m, pal, eye) {
 // A mountain, lit from the left. The tallest have snow. One that is on fire has
 // lost its top.
 export function peak(ctx, f, pal, eye) {
-  const it = { ...f, ...bones(f), near: eye.see(f.w, 46, 110) };
+  const it = { ...f, ...bones(f), near: eye.see(f.w, 46, 110), stuff: made(f.seed) };
   if (it.near && !f.fire && find(f.seed) === 'eagles') eagles(ctx, it, pal, eye);
   if (!reaches(it, eye)) return;
   const m = survey(it, eye);

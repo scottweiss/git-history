@@ -2,17 +2,22 @@
 // Where they stand is in map units. How big they are drawn is up to the screen,
 // and companies of one house that come close together march as one army.
 
-import { arrow, boat, breathe, camp, cart, cross, crossed, fight, glow, numbered, pennant, plume, scout, signed, starry, wyrm } from './camps.js';
-import { along, measured, node, spot } from './grid.js';
+import { arrow, camp, cross, crossed, fight, numbered, pennant, plume, scout, signed, starry } from './camps.js';
+import { glow } from './figures.js';
+import { along, level, measured, node, spot } from './grid.js';
 import { outskirts, smoke } from './heights.js';
 import { covered } from './letters.js';
+import { lay } from './names.js';
 import { hash } from './noise.js';
 import { TAU, clamp } from './numbers.js';
 import { path } from './roads.js';
-import { crowded, shape, within } from './standing.js';
+import { HAMLETS, crowded, shape, within } from './standing.js';
 import { outlines } from './towns.js';
+import { boat, courier, traveller } from './travellers.js';
 import { screen } from './woods.js';
+import { feast, parley, worker } from './works.js';
 import { finder } from './world.js';
+import { breathe, wyrm } from './wyrm.js';
 
 export const HOUR = 36e5;
 const MARCH = 9; // seconds from the capital to wherever they are going
@@ -68,6 +73,28 @@ export function blaze(ctx, f, view, pal, clock) {
   return box;
 }
 
+// What people do on each kind of ground.
+const TOO_LONG = 3.5; // seconds that one may look at somebody
+const TRADE = { tree: 'woodcutter', field: 'farmer', peak: 'miner', mill: 'farmer', hill: 'shepherd', tuft: 'shepherd', dune: 'digger', pyramid: 'digger', town: 'mason', hamlet: 'mason' };
+const RIDERS = 5; // most of them that are on their way at once
+const NEWS = 12 * HOUR; // for how long something that landed is worth a ride
+const FEAST = 4 * HOUR; // and a feast
+
+// Who travels on a road, and how much faster than a cart.
+const PACE = { cart: 1, hay: 0.7, coach: 1.6, mules: 0.8, pilgrims: 0.8, flock: 0.6, camels: 0.8 };
+const USUAL = ['cart', 'coach', 'hay', 'pilgrims', 'cart', 'mules', 'flock'];
+
+// From how close there is so much room, in pixels, around each of a list, when those
+// before it come first. So nobody appears or leaves as one moves, and as one comes closer
+// there are only ever more.
+function thinned(list, room) {
+  list.forEach((a, i) => {
+    a.from = 0;
+    for (const b of list.slice(0, i)) a.from = Math.max(a.from, room / Math.max(1e-3, Math.hypot(a.mx - b.mx, a.my - b.my)));
+  });
+  return list;
+}
+
 // How much larger many are drawn than a single company, and how far their banner flies.
 const sized = ({ list }) => Math.min(1.7, 1 + 0.14 * Math.log2(list.length));
 const flying = (a) => (a.list.length > 9 ? 42 : a.list.length > 1 ? 36 : 24) * sized(a);
@@ -94,6 +121,17 @@ export class Muster {
   large = []; // what hides even a cart that is drawn large
   screens = new Map(); // of all that something passed behind
   stands = new Map(); // where the army of each company camps
+  workers = []; // where files were changed lately
+  riders = []; // who brings word of what has landed
+  rode = 0; // how far riders have come since the page was opened
+  walkers = []; // who is on the roads
+  paved = null; // the roads they were sent out on
+  flight = null; // where the dragon is
+  gaze = null; // where the pointer is, which they can feel
+  mate = null; // whoever one travels along with
+  besides = new Map(); // on which side of a place people work
+  moods = new Map(); // how each of them takes it
+  known = null; // who of those at work, at talks and at a feast was there a moment ago
 
   // `names` are the great ones of the land.
   chart(world, names = []) {
@@ -103,7 +141,43 @@ export class Muster {
     this.large = world.features.filter((f) => f.type === 'peak' || f.type === 'pyramid');
     this.screens.clear();
     this.stands.clear();
+    this.besides.clear();
+    this.moods.clear();
     for (const c of this.companies.values()) [c.x, c.y] = this.find(c.files[0]);
+    this.riders = [];
+    if (this.life) this.hire();
+  }
+
+  // Puts somebody to work wherever a file was changed in the last day, the latest first, and
+  // sends out riders with the news.
+  hire() {
+    const { features, hamlets, towns } = this.world;
+    const things = new Map(features.filter((f) => TRADE[f.type]).map((f) => [f.path, f]));
+    const homes = new Map([...hamlets.map((f) => [f.path, { ...f, type: 'hamlet' }]), ...towns.map((f) => [f.path, { ...f, type: 'town' }])]);
+    const at = new Map();
+    for (const [path, , , when, house] of (this.life.heat ?? []).toSorted((a, b) => b[3] - a[3])) {
+      if (when < Date.now() - 24 * HOUR || (this.only && house !== this.only)) continue;
+      // A file that one cannot see is somewhere in the houses of its folder.
+      const f = things.get(path) ?? homes.get(path.slice(0, path.lastIndexOf('/')));
+      if (!f || at.has(f)) continue;
+      const [half] = shape(f);
+      // Beside it, on whichever side there is land.
+      if (!this.besides.has(f.path)) this.besides.set(f.path, this.beside(f, half + 8));
+      const side = this.besides.get(f.path);
+      if (side) at.set(f, { path, house, at: when, kind: TRADE[f.type], seed: hash(path) % 997, side, half, mx: f.x, my: f.y });
+    }
+    this.workers = thinned([...at.values()], 84);
+
+    const old = new Map(this.riders.map((r) => [r.id, r]));
+    const news = this.life.deeds.filter((d) => d.at > Date.now() - NEWS && (!this.only || d.house === this.only));
+    this.riders = news.slice(0, RIDERS).map((d) => {
+      if (old.has(d.id)) return old.get(d.id);
+      const [x, y] = this.find(d.path);
+      const run = measured(path(this.world, x, y));
+      // Those that were under way before the page was opened are anywhere by now.
+      return { ...d, run, seed: hash(d.id) % 997, since: this.rode - (this.seen?.has(d.id) === false ? 0 : (hash(d.id) % 100) / 100) * run.long };
+    }).filter((r) => r.run.long > 20);
+    this.seen = new Set(this.life.deeds.map((d) => d.id));
   }
 
   color(house, pal) {
@@ -113,6 +187,12 @@ export class Muster {
 
   sigil(house, houses = this.houses) {
     return SIGILS[(houses.get(house) ?? hash(house)) % SIGILS.length];
+  }
+
+  // Shows only the work of one house, or of all of them.
+  show(house) {
+    this.only = house;
+    if (this.life) this.hire();
   }
 
   // Takes in the latest news and returns what is worth telling.
@@ -160,6 +240,7 @@ export class Muster {
     }
     this.life = life;
     this.placed = null;
+    this.hire();
     return news;
   }
 
@@ -184,12 +265,13 @@ export class Muster {
     }
     for (const b of this.bursts) b.t += dt / 2.6;
     this.bursts = this.bursts.filter((b) => b.t < 1);
+    for (const a of [...this.workers, ...this.tense, ...this.flags, ...this.walkers]) if (a.up !== undefined) a.up = clamp(a.up + (a.wanted ? dt : -dt) / 0.35);
     // Whoever has to camp elsewhere walks there.
     for (const { stand } of this.armies) if (stand) stand.lag = Math.hypot(...stand.lag) < 0.2 ? [0, 0] : stand.lag.map((v) => v * Math.exp(-9 * dt));
   }
 
   get active() {
-    return this.bursts.length > 0 || [...this.companies.values()].some((c) => c.t < 1) || this.armies.some(({ stand }) => stand && (stand.lag[0] || stand.lag[1]));
+    return this.bursts.length > 0 || [...this.companies.values()].some((c) => c.t < 1) || this.armies.some(({ stand }) => stand && (stand.lag[0] || stand.lag[1])) || [this.workers, this.tense, this.flags].some((list) => list.some((a) => a.up !== undefined && a.up !== Number(a.wanted)));
   }
 
   where(c) {
@@ -258,8 +340,9 @@ export class Muster {
       const join = this.tense.find((t) => t.path === file);
       const [x, y] = at(...this.find(file));
       if (join) for (const id of sides) join.sides.add(id);
-      else this.tense.push({ x, y, path: file, sides: new Set(sides) });
+      else this.tense.push({ x, y, mx: (x - view.x) / view.k, my: (y - view.y) / view.k, path: file, sides: new Set(sides) });
     }
+    thinned(this.tense, 62);
 
     this.flags = [];
     for (const d of this.life.deeds) {
@@ -269,6 +352,32 @@ export class Muster {
       const join = this.flags.find((f) => f.house === d.house && Math.hypot(f.x - x, f.y - y) < 20 * scale);
       if (join) join.list.push(d);
       else this.flags.push({ x, y, house: d.house, list: [d] });
+    }
+    this.employ(view, scale);
+  }
+
+  // Decides who of those at work, at talks and at a feast can be seen: there has to be room
+  // for them, and they never stand in the way of armies and battles.
+  employ(view, scale) {
+    const close = view.k > HAMLETS * this.whole;
+    const held = [...this.battles.map((b) => [b.x, b.y, 50]), ...this.armies.map((a) => [a.x, a.y - 8 * scale, 27])];
+    const free = (x, y, more = []) => [...held, ...more].every(([a, b, far]) => Math.hypot(a - x, b - y) > far * scale);
+    for (const f of this.flags) f.wanted = close && f.list.some((d) => d.at > Date.now() - FEAST) && free(f.x, f.y);
+    const feasts = this.flags.filter((f) => f.wanted).map((f) => [f.x, f.y, 34]);
+    for (const t of this.tense) t.wanted = view.k > 4.5 * this.whole && view.k / scale > t.from && free(t.x, t.y + 13 * scale, feasts);
+    const talks = this.tense.filter((t) => t.wanted).map((t) => [t.x, t.y + 13 * scale, 32]);
+    for (const w of this.workers) {
+      w.x = w.mx * view.k + view.x + w.side * (w.half * view.k + 8 * scale);
+      w.y = w.my * view.k + view.y + 2 * scale;
+      w.wanted = close && view.k / scale > w.from && free(w.x, w.y, feasts.concat(talks));
+    }
+    // Whoever was there a moment ago, still is.
+    const { known } = this;
+    this.known = new Map();
+    for (const [name, list] of Object.entries({ flag: this.flags, tense: this.tense, worker: this.workers })) for (const a of list) {
+      const key = `${name} ${a.path ?? a.list[0].id}`;
+      a.up = known ? (known.get(key)?.up ?? 0) : Number(a.wanted);
+      this.known.set(key, a);
     }
   }
 
@@ -407,6 +516,8 @@ export class Muster {
 
   // What is under the pointer.
   hit(x, y, scale) {
+    const { flight } = this;
+    if (flight && Math.hypot(flight.x - x, flight.y - y) < flight.far) return { type: 'dragon', of: flight };
     for (const b of this.battles) {
       // The star, and its number.
       const s = starry(b, scale);
@@ -416,7 +527,11 @@ export class Muster {
     for (const a of this.armies) if (x > a.x - 16 * scale * sized(a) && x < a.x + (flying(a) + 3) * scale && y < a.y + 10 * scale && y > a.y - 40 * scale * sized(a)) return { type: 'army', of: a };
     for (const c of this.scouts) if (Math.abs(c.x - x) < 11 * scale && y < c.y + 5 * scale && y > c.y - 24 * scale) return { type: 'scout', of: c };
     for (const f of this.flags) if (Math.abs(f.x + 4 * scale - x) < 9 * scale && y < f.y + 4 && y > f.y - 20 * scale) return { type: 'flag', of: f };
-    for (const t of this.tense) if (Math.hypot(t.x - x, t.y - y) < 8 * scale) return { type: 'tense', of: t };
+    for (const t of this.tense) if (Math.hypot(t.x - x, t.y - y) < 8 * scale || (t.up && Math.abs(t.x - x) < 11 * scale && y > t.y && y < t.y + 15 * scale)) return { type: 'tense', of: t };
+    const on = (a, wide, high) => Math.abs(a.x - x) < wide * scale && y < a.y + 3 * scale && y > a.y - high * scale;
+    for (const r of this.riders) if (r.seen && on(r, 11, 15)) return { type: 'rider', of: r };
+    for (const w of this.workers) if (w.up && on(w, 10, 11)) return { type: 'worker', of: w };
+    for (const w of this.walkers) if (w.seen && on(w, 12, 10)) return { type: 'traveller', of: w };
     return null;
   }
 
@@ -434,10 +549,19 @@ export class Muster {
       const [a, b = a] = this.sides(t).houses.map((h) => this.color(h, pal));
       if (seen(t.x, t.y)) crossed(ctx, t.x, t.y, scale, [a, b], pal, clock);
     }
-    this.traffic(ctx, { at, seen, view, zoom, pal, scale, clock });
+    if (still) for (const a of [...this.workers, ...this.tense, ...this.flags]) a.up = Number(a.wanted);
+    this.traffic(ctx, { at, seen, view, zoom, pal, scale, clock, still });
     const smoke = this.fires.map((f) => blaze(ctx, f, view, pal, clock)).filter(Boolean);
     if (smoke.length) atop(ctx, smoke);
-    for (const f of this.flags) if (seen(f.x, f.y)) pennant(ctx, f, this.color(f.house, pal), pal, scale, clock);
+    for (const f of this.flags) {
+      if (!seen(f.x, f.y)) continue;
+      const color = this.color(f.house, pal);
+      pennant(ctx, f, color, pal, scale, clock);
+      if (!f.up) continue;
+      const seed = hash(f.list[0].id) % 997;
+      const { look } = this.mood(f.list[0].id, f, seed, { scale, clock, still, wide: 20 });
+      feast(ctx, f.x, f.y, scale * f.up, { color, seed, look }, clock, pal);
+    }
 
     // The road home, for the army under the pointer.
     if (over?.type === 'army') {
@@ -470,13 +594,52 @@ export class Muster {
       }
       ctx.globalAlpha = 1;
     }
+    const feel = (key, a, wide) => this.mood(key, a, a.seed ?? hash(key) % 997, { scale, clock, still, wide });
     const all = [
       ...this.scouts.map((c) => [c, () => scout(ctx, c, this.color(c.house, pal), pal, scale, clock, now)]),
-      ...this.armies.map((a) => [a, () => camp(ctx, a, { color: this.color(a.house, pal), mark: this.sigil(a.house), pal, scale, clock, now, zoom })]),
-      ...this.battles.map((b) => [b, () => fight(ctx, b, pal, scale, clock, this.sides(b).houses.map((h) => this.color(h, pal)))]),
+      ...this.armies.map((a) => [a, () => camp(ctx, a, { color: this.color(a.house, pal), mark: this.sigil(a.house), pal, scale, clock, now, zoom, mood: feel(a.list[0].id, a, 26) })]),
+      ...this.battles.map((b) => [b, () => fight(ctx, b, pal, scale, clock, this.sides(b).houses.map((h) => this.color(h, pal)), zoom, (x, y) => clamp(level(this.world, b.mx + x / view.k, b.my + y / view.k) * 0.4), feel([...b.sides][0], b, 34))]),
+      ...this.tense.filter((t) => t.up).map((t) => [t, () => parley(ctx, t.x, t.y + 13 * scale, scale * t.up, this.sides(t).houses.map((h) => this.color(h, pal)), clock, pal, feel(t.path, t, 18).look)]),
+      ...this.workers.filter((w) => w.up).map((w) => [w, () => this.behind(ctx, (w.x - view.x) / view.k, (w.y - view.y) / view.k, view, (15 * scale) / view.k, () => {
+        const { look, lost } = feel(w.path, w);
+        worker(ctx, w.x, w.y, scale * w.up, { kind: w.kind, color: this.color(w.house, pal), seed: w.seed, way: -w.side, look }, clock - lost, pal);
+      })]),
     ];
     for (const [, show] of all.filter(([o]) => seen(o.x, o.y)).sort((a, b) => a[0].y - b[0].y)) show();
-    this.dragon(ctx, pal, scale, clock);
+    this.dragon(ctx, view, pal, scale, clock);
+  }
+
+  // Whoever is looked at for too long feels it: first a glance over the shoulder, and then
+  // they stop and look back. If that does not help, they go on as if nothing was the matter,
+  // but keep an eye on us. `lost` is how long they have stood still in all.
+  mood(key, { x, y }, seed, { scale, clock, still, wide = 13 }) {
+    if (!this.moods.has(key)) this.moods.set(key, { lost: 0, eyed: 0, shy: 0 });
+    const m = this.moods.get(key);
+    const past = clamp(clock - (m.at ?? clock), 0, 0.25);
+    m.at = clock;
+    if (still) return m;
+    const [u, v] = this.gaze ?? [Infinity, 0];
+    const near = key === this.mate || Math.hypot(u - x, v - y + 5 * scale) < wide * scale;
+    m.eyed = near ? m.eyed + past : 0;
+    const t = m.eyed - TOO_LONG - (seed % 10) / 7;
+    const caught = t > 1.7 && t < 9;
+    // Once one looks away, it takes them a moment to go on.
+    m.shy = caught ? 1.6 : Math.max(0, m.shy - past);
+    if (m.shy > 0.9) m.lost += past;
+    if (caught || (t >= 9 && (t - 9) % 6 > 4.8)) m.look = 'us';
+    else m.look = (t > 0 && t < 1.2) || (m.shy && m.shy < 0.8) ? 'back' : undefined;
+    return m;
+  }
+
+  // On which side of `f` one can work: on land, and where less stands before it.
+  beside(f, far) {
+    const dry = (hash(f.path) % 2 ? [1, -1] : [-1, 1]).filter((way) => this.world.high[node(f.x + way * far, f.y)] > 0);
+    if (dry.length < 2) return dry[0];
+    const [a, b] = dry.map((way) => {
+      const x = f.x + way * far;
+      return within(this.world, { left: x - 5, top: f.y, right: x + 5, low: f.y + 16 }).filter((o) => o.path !== f.path && o.y > f.y).length;
+    });
+    return dry[Number(b < a)];
   }
 
   // The largest battle, if it is large enough, has drawn a dragon.
@@ -485,9 +648,9 @@ export class Muster {
     return most;
   }
 
-  dragon(ctx, pal, scale, clock) {
+  dragon(ctx, view, pal, scale, clock) {
     const { prey } = this;
-    if (!prey) return;
+    if (!prey) return (this.flight = null);
     const s = scale * (1.05 + 0.03 * Math.min(12, prey.sides.size));
     const at = (c) => {
       const a = c * 0.42;
@@ -495,17 +658,20 @@ export class Muster {
     };
     const [x, y] = at(clock);
     const [nx, ny] = at(clock + 0.05);
+    Object.assign((this.flight ??= {}), { x, y, mx: (x - view.x) / view.k, my: (y - view.y) / view.k, far: 30 * s, prey });
     const turn = Math.atan2(ny - y, nx - x);
+    const mouth = [x + Math.cos(turn) * 21 * s, y + Math.sin(turn) * 21 * s];
+    const aim = Math.atan2(prey.y - mouth[1], prey.x - mouth[0]);
     const beat = Math.sin(clock * 3.4);
     // Its shadow on the land tells how high it is.
     ctx.save();
     ctx.globalAlpha = 0.17;
-    wyrm(ctx, x + 14 * s, y + 52 * s, turn, s * 0.8, beat, clock, '#000', null);
+    wyrm(ctx, x + 14 * s, y + 52 * s, turn, s * 0.8, beat, clock, '#000', null, aim);
     ctx.restore();
     // Now and then it breathes on the battle.
     const breath = (clock % 8.5) / 1.7;
-    if (breath < 1) breathe(ctx, [x + Math.cos(turn) * 21 * s, y + Math.sin(turn) * 21 * s], [prey.x, prey.y], s, breath, clock, pal);
-    wyrm(ctx, x, y, turn, s, beat, clock, pal.dragon, pal);
+    if (breath < 1) breathe(ctx, mouth, [prey.x, prey.y], s, breath, clock, pal);
+    wyrm(ctx, x, y, turn, s, beat, clock, pal.dragon, pal, aim);
   }
 
   // Arrows from the armies in a battle to where it is fought.
@@ -547,25 +713,67 @@ export class Muster {
     ctx.restore();
   }
 
-  // Carts on the busiest roads and ships on the ferries, going back and forth. They
-  // go as fast as they are large, or up close they would slide along.
-  traffic(ctx, { at, seen, view, zoom, pal, scale, clock }) {
-    this.gone += (clamp(clock - this.since, 0, 0.25) * (3 + 2.2 / zoom) * scale) / view.k;
-    this.since = clock;
-    this.roads.forEach((r, i) => {
-      if (r.worn < 0.42) return;
-      const { long } = (r.run ??= measured(r.line));
-      for (let n = 0; n < (r.worn > 0.8 ? 2 : 1); n++) {
-        const go = this.gone / long + i * 0.37 + n;
-        const there = Math.floor(go) % 2 === 0;
-        const t = there ? go % 1 : 1 - (go % 1);
-        const [mx, my] = spot(r.run, t * long);
-        const [x, y] = at(mx, my);
-        if (!seen(x, y, 20 * scale)) continue;
-        const [nx] = spot(r.run, (t + (there ? 0.01 : -0.01)) * long);
-        const wet = r.ferries.some(([from, to]) => t * long > from && t * long < to);
-        this.behind(ctx, mx, my, view, (22 * scale) / view.k, () => (wet ? boat : cart)(ctx, x, y, scale, nx < mx ? -1 : 1, clock + i, pal));
-      }
+  // Sends people out on the busiest roads. The longer and busier one is, the more there are.
+  populate() {
+    this.paved = this.roads;
+    const grounds = lay(this.world.features);
+    this.walkers = this.roads.filter((r) => r.worn >= 0.42).flatMap((road, i) => {
+      const run = measured(road.line);
+      const sandy = [0.2, 0.5, 0.8].filter((t) => grounds.get(this.world.owner[node(...spot(run, t * run.long))]) === 'waste').length > 1;
+      return Array.from({ length: road.worn > 0.8 ? 4 : 3 }, (_, n) => ({
+        road, run, n, kind: sandy && n !== 1 ? 'camels' : USUAL[(i + 3 * n) % USUAL.length], seed: 7 * i + n, off: i * 0.37 + n * (n > 1 ? 0.53 : 1),
+      }));
     });
+  }
+
+  // They go back and forth, by ship where there is a ferry, and riders bring news to the
+  // castle. All go as fast as they are large, or up close they would slide along.
+  traffic(ctx, { at, seen, view, zoom, pal, scale, clock, still }) {
+    if (this.paved !== this.roads) this.populate();
+    const gone = (clamp(clock - this.since, 0, 0.25) * (3 + 2.2 / zoom) * scale) / view.k;
+    this.gone += gone;
+    this.rode += 5.5 * gone;
+    this.since = clock;
+    const room = (22 * scale) / view.k;
+    for (const w of this.walkers) {
+      // From afar only the busiest have two, and up close there is room for more.
+      w.wanted = w.n < (w.road.worn > 0.8 ? 2 : 1) || w.run.long * view.k > 420 * w.n * scale;
+      if (still) w.up = Number(w.wanted);
+      w.up ??= Number(w.wanted);
+      const { run, road } = w;
+      const go = (this.gone * PACE[w.kind]) / run.long + w.off;
+      const there = Math.floor(go) % 2 === 0;
+      const t = there ? go % 1 : 1 - (go % 1);
+      [w.mx, w.my] = spot(run, t * run.long);
+      [w.x, w.y] = at(w.mx, w.my);
+      // They keep to their side of the road, and at its end they go into the town.
+      const left = (Math.min(t, 1 - t) * run.long * view.k) / scale;
+      w.y += (there ? 2.4 : -2.4) * scale * clamp(left / 24);
+      w.size = scale * w.up * clamp(left / 9);
+      w.seen = w.size > 0.05 * scale && seen(w.x, w.y, 20 * scale);
+      if (!w.seen) continue;
+      const [nx] = spot(run, (t + (there ? 0.01 : -0.01)) * run.long);
+      const way = nx < w.mx ? -1 : 1;
+      const { look } = this.mood(w, w, w.seed, { scale, clock, still });
+      const wet = road.ferries.some(([from, to]) => t * run.long > from && t * run.long < to);
+      w.show = () => this.behind(ctx, w.mx, w.my, view, room, () => (wet ? boat(ctx, w.x, w.y, w.size, way, clock + w.seed, pal, w.seed, look) : traveller(ctx, w.x, w.y, w.size, way, clock + w.seed, pal, { ...w, look })));
+    }
+    for (const w of this.walkers.filter((w) => w.seen).sort((a, b) => a.y - b.y)) w.show();
+    for (const r of this.riders) {
+      // At the castle they rest for a while, and then the story is told again.
+      const gone = (this.rode - r.since) % (1.2 * r.run.long + 80);
+      r.home = gone >= r.run.long;
+      r.seen = false;
+      if (r.home) continue;
+      [r.mx, r.my] = spot(r.run, gone);
+      [r.x, r.y] = at(r.mx, r.my);
+      r.seen = seen(r.x, r.y, 30 * scale);
+      if (!r.seen) continue;
+      const way = spot(r.run, gone + 3)[0] < r.mx ? -1 : 1;
+      const color = this.color(r.house, pal);
+      const { look } = this.mood(r, r, r.seed, { scale, clock, still });
+      const wet = this.world.high[node(r.mx, r.my)] <= 0;
+      this.behind(ctx, r.mx, r.my, view, room, () => (wet ? boat(ctx, r.x, r.y, scale, way, clock + r.seed, pal, r.seed, look) : courier(ctx, r.x, r.y, scale, way, clock, pal, { color, seed: r.seed, look })));
+    }
   }
 }

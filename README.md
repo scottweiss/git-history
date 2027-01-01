@@ -39,11 +39,15 @@ Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a 
 - **Soldiers, close up:** the commits on those branches, up to nine.
 - **Burning mountain:** the big files that changed most often in the last two weeks, at most four.
 - **Lit windows:** a town where something changed in the last day.
-- **Carts and boats:** they travel the most worn roads and ferries.
+- **Travellers:** wagons, coaches, flocks and pilgrims on the most worn roads, caravans in the desert and boats on the ferries.
+- **People at work, close up:** a file that was changed in the last day, by whoever wears the color of their house. Woodcutters are at tests, miners and shepherds at code and settings, farmers at documents, diggers at generated files, and masons at a folder.
+- **Galloping rider:** brings word to the castle of something that landed in the last 12 hours, the latest five.
+- **Feast around a pennant, close up:** it landed in the last four hours.
+- **The people:** they are only doing their work. It is best not to look at one of them for too long.
 - **Color on the land:** where work was done lately, in the color of the house that did most of it. It fades back to bare ink.
 - **Crossed swords in a burst:** branches in conflict, with the number of them. Each would conflict with at least one of the others if they met. Nobody has to merge anything for this to show. Arrows come from the armies that take part.
 - **Dragon:** it circles the largest battle once five branches or more are in it.
-- **Plain crossed spears, close up:** branches on the same file that would still merge cleanly. Point at them to see which.
+- **Plain crossed spears, close up:** branches on the same file that would still merge cleanly. Closer still, their envoys talk it over. Point at them to see which branches they are.
 - **Red cross:** the branch conflicts with the trunk.
 - **Small pennant:** something landed in the last 24 hours.
 
@@ -62,11 +66,12 @@ You can zoom, move, point at lands and pick a house as usual. Point at a land to
 
 ## Looking around
 
-Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one.
+Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one. Click a rider, a traveller or the dragon to go along with them, until you move the map yourself. Press `/` and type part of a name to find any file, folder or branch. Click twice on open land to come closer there.
 
 | Key | |
 | --- | --- |
 | `0` or `Esc` | The whole map |
+| `/` | Find a place |
 | `m` | Moonlight, for a dark room |
 | `n` | Hide all names |
 | `f` | Full screen |
@@ -110,7 +115,7 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `public/sheets.js` puts the land together on the page from pieces, which a few `limner.js` workers draw for exactly as close as you look
 - `public/draw-land.js` draws one piece, and `standing.js` knows what stands on it. The drawings are in `woods.js`, `heights.js`, `hills.js`, `stone.js`, `wilds.js`, `desert.js`, `country.js`, `towns.js`, `castle.js`, `ground.js`, `ways.js`, `shores.js`, `seas.js`, `swimmers.js`, `ornaments.js` and `inlay.js`, all with the pen in `pen.js`
 - `public/letters.js` writes the names, and `paper.js` makes the parchment, the water and the color
-- `public/muster.js` is what moves on the land, drawn by `camps.js`
+- `public/muster.js` is what moves on the land, drawn by `camps.js`, `works.js`, `travellers.js` and `wyrm.js` with the people in `figures.js`. `seek.js` finds places by name
 - `public/past.js` works out the land of any day, `scribe.js` draws it in a worker and `replay.js` plays it
 - `npm test` runs the tests
 

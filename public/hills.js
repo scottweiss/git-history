@@ -3,8 +3,8 @@
 import { dice } from './noise.js';
 import { clamp, ease, mix, TAU } from './numbers.js';
 import { back, flick, lash, smooth, speck, spread, swell, tinted } from './pen.js';
-import { block, boulder, comb, drift, edge, evenly, figure, hatch, menhir, on, opening, outline, part, place, show, turf } from './stone.js';
-import { cat } from './wilds.js';
+import { block, boulder, comb, drift, edge, evenly, figure, hatch, menhir, on, opening, outline, part, place, turf } from './stone.js';
+import { arrive, cat } from './wilds.js';
 import { tree } from './woods.js';
 
 // A sheep: a woolly cloud on four short legs, with a dark face.
@@ -131,14 +131,14 @@ function hachures(ctx, land, seed, eye, { from = 0.36, wide = 1, deep = 1 } = {}
     if (dark > 0.06) fall(t, 0.01 + 0.05 * speck(id, seed + 12), end, w * (0.6 + 0.7 * dark));
     const low = clamp((t - from - 0.14) * 2.6) * (0.4 + 0.8 * drift(id * 0.7, seed + 13)) * deep;
     const start = Math.max(end + 0.06, 0.55 + 0.14 * drift(id * 0.8, seed + 14));
-    if (low > 0.14 && start < 0.84) fall(t + 0.12 / r, start, Math.min(0.97, start + low * (0.28 + 0.16 * luck)), w * (0.5 + 0.5 * low));
+    if (low > 0.25 && start < 0.84) fall(t + 0.12 / r, start, Math.min(0.97, start + low * (0.36 + 0.2 * luck)), w * (0.5 + 0.5 * low));
   }
 }
 
 // A thin wash over the dark side, twice where it is darkest.
 function veil(ctx, { back, at }, seed, near, pal) {
   ctx.fillStyle = pal.shade;
-  ctx.globalAlpha = 0.42 * near;
+  ctx.globalAlpha = 0.6 * near;
   for (const from of [0.5, 0.68]) {
     const hem = [];
     for (let i = 0; i <= 7; i++) hem.push(...at(from + 0.2 * (drift(i * 0.9, seed + 16 + from) - 0.5) + 0.06 * (i / 7), 1 - i / 7));
@@ -159,12 +159,12 @@ function walks(ctx, { r, at }, seed, eye) {
   for (let i = 0; i < n; i++) {
     const [t, q] = [0.06 + 0.5 * spread(i), 0.16 + 0.78 * speck(i, seed + 20)];
     const long = (0.04 + 0.12 * speck(i, seed + 21)) * (0.5 + q * 0.6);
-    const seen = eye.see(long * r * 2, 7, 16);
+    const seen = eye.see(long * r * 2, 5, 8);
     if (!seen) continue;
     const [a, b] = at(t, q);
     if (!eye.near(a, b, r)) continue;
     const [c, d] = at(Math.min(0.8, t + long), q + 0.02);
-    lash(ctx, a, b, c, d, eye.px * 0.7 * seen, 0.07);
+    lash(ctx, a, b, c, d, eye.px * 0.85 * seen, 0.07);
     if (i % 3 === 0) turf(ctx, ...at(t + long * speck(i, seed + 22), q - 0.02), (0.22 + 0.2 * speck(i, seed + 23)) * seen, seed + i * 5, eye);
   }
   // Short blades, that lean with the slope.
@@ -512,7 +512,7 @@ function pasture(ctx, land, seed, near, lone, pal, eye) {
   veil(ctx, land, seed, near, pal);
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
-  hachures(ctx, land, seed, eye, { wide: near });
+  hachures(ctx, land, seed, eye, { wide: 1.35 * near, deep: 1.25 });
   walks(ctx, land, seed, eye);
   // Its shadow lies on the ground.
   for (const [t, id, grown] of comb(r * 0.3, 2.4, eye)) {
@@ -537,11 +537,11 @@ function pasture(ctx, land, seed, near, lone, pal, eye) {
     veil(ctx, knoll, seed + 7, near, pal);
     ctx.fillStyle = pal.ink;
     ctx.beginPath();
-    crest(ctx, knoll, 0.42 * eye.pen * near, seed + 7);
-    hachures(ctx, knoll, seed + 7, eye, { from: 0.42, wide: 0.85 * near, deep: 0.75 });
+    crest(ctx, knoll, 0.6 * eye.pen * near, seed + 7);
+    hachures(ctx, knoll, seed + 7, eye, { from: 0.42, wide: 1.15 * near, deep: 0.95 });
     ctx.fill();
   }
-  const put = (size, draw, ...more) => show(ctx, size, eye, () => draw(ctx, ...more, pal, eye));
+  const put = (size, draw, ...more) => arrive(ctx, size, 6.5, eye, () => draw(ctx, ...more, pal, eye));
   // Most have one or two of these, some have none.
   const rare = luck(5);
   if (rare > 0.0195 && rare < 0.0325 && r > 4) return put(1.6, smial, land, seed);
@@ -598,7 +598,7 @@ export function hill(ctx, f, pal, eye) {
   if (near) {
     ctx.fillStyle = pal.ink;
     ctx.beginPath();
-    crest(ctx, land, 0.62 * pen, seed, near);
+    crest(ctx, land, mix(0.62, 0.9, near) * pen, seed, near);
     ctx.fill();
   } else {
     ctx.lineWidth = 0.62 * pen;
@@ -653,10 +653,10 @@ export function hill(ctx, f, pal, eye) {
     for (const [dx, tall] of CROWN) ctx.rect(x + dx - 0.7, y - h * 0.5 - tall, 1.4, tall);
     ctx.lineWidth = 0.42 * pen;
     ctx.fillStyle = pal.land;
-    ctx.globalAlpha = 1 - near;
+    ctx.globalAlpha = Math.min(1, 2 * (1 - near));
     ctx.fill();
     ctx.stroke();
-    ctx.globalAlpha = near;
+    ctx.globalAlpha = Math.min(1, 2 * near);
     if (near) crown(ctx, x, y - h * 0.5, seed, near, pal, eye);
     ctx.globalAlpha = 1;
   }

@@ -3,9 +3,10 @@ import { HIGH, WIDE, node } from './grid.js';
 import { CLOSEST } from './letters.js';
 import { HOUR, Muster } from './muster.js';
 import { dated, name as nameOf, plain } from './names.js';
-import { clamp } from './numbers.js';
+import { TAU, clamp } from './numbers.js';
 import { PALETTES } from './pen.js';
 import { Replay } from './replay.js';
+import { Seeker, places } from './seek.js';
 import { Sheets, density } from './sheets.js';
 import { HAMLETS, castle, covers, crowded, within } from './standing.js';
 import { TRADES } from './world.js';
@@ -30,6 +31,8 @@ let names = true;
 let over = null;
 let pointer = null;
 let flight = null;
+let sought = null; // the place one asked for
+let ride = null; // who one travels along with
 const chronicle = [];
 
 const pal = () => PALETTES[moon ? 'moon' : 'day'];
@@ -111,7 +114,8 @@ const only = (heat) => (muster.only ? heat.filter((h) => h[2] === muster.only) :
 
 // What was under the pointer is somewhere else once the map moves.
 function hush() {
-  over = null;
+  over = muster.gaze = null;
+  feel();
   $('card').hidden = true;
 }
 
@@ -142,18 +146,64 @@ function drawLife() {
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   if (!world || !life || !land.shown) return;
   if (replay.shown) return replay.draw(ctx, { scale: scale(), clock: still.matches ? 0 : performance.now() / 1000 });
+  muster.mate = ride?.of ?? null;
   // By the light that lies on the land, which takes a moment to change.
   muster.draw(ctx, { ...view, width: innerWidth, height: innerHeight }, {
     pal: PALETTES[land.shown.look], scale: scale(), clock: still.matches ? 0 : performance.now() / 1000, over, zoom: zoom(), still: still.matches,
     atop: names ? (...smoke) => land.names.atop(...smoke, dpr) : undefined,
   });
+  if (sought) mark(ctx, PALETTES[land.shown.look], still.matches ? 0 : performance.now() / 1000);
+}
+
+// A surveyor's mark around the place that was asked for.
+function mark(ctx, pal, clock) {
+  const [x, y] = [sought.x * view.k + view.x, sought.y * view.k + view.y];
+  const r = Math.max(20, sought.reach * view.k) + 1.2 * Math.sin(clock * 2.4);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = pal.red;
+  ctx.lineCap = 'butt';
+  for (const [wide, far, dash] of [[1.6, r, [7, 5]], [0.8, r + 4, []]]) {
+    ctx.lineWidth = wide;
+    ctx.setLineDash(dash);
+    ctx.lineDashOffset = -clock * 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, far, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // The points of a compass, each with a dark and a light half.
+  for (let i = 0; i < 8; i++) {
+    const [c, d] = [Math.cos((i * TAU) / 8), Math.sin((i * TAU) / 8)];
+    const [foot, tip, half] = [r + 4, r + (i % 2 ? 9 : 16), i % 2 ? 2.2 : 3.6];
+    for (const [side, color] of [[-1, pal.red], [1, pal.card]]) {
+      ctx.beginPath();
+      ctx.moveTo(c * foot, d * foot);
+      ctx.lineTo(c * foot - side * d * half, d * foot + side * c * half);
+      ctx.lineTo(c * tip, d * tip);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+  }
+  ctx.font = '17px "Fell Italic"';
+  ctx.textAlign = 'center';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = pal.card;
+  ctx.lineWidth = 4;
+  ctx.fillStyle = pal.red;
+  ctx.strokeText(sought.name, 0, r + 32);
+  ctx.fillText(sought.name, 0, r + 32);
+  ctx.restore();
 }
 
 let running = false;
 let before = 0;
 let busy = false; // whether the land is still being drawn
 function frame(now) {
-  if (!flight && !busy && !muster.active && !replay.playing && now - stirred > 200 && now - before < CALM) return requestAnimationFrame(frame);
+  if (!flight && !ride && !busy && !muster.active && !replay.playing && now - stirred > 200 && now - before < CALM) return requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - before) / 1000));
   before = now;
   if (flight) {
@@ -173,6 +223,7 @@ function frame(now) {
       if (replay.on) replay.refresh();
     }
   }
+  if (ride) follow(dt);
   // Asked for first, so that one bad drawing cannot stop the map.
   running = !still.matches || Boolean(flight) || busy || replay.on;
   if (running) requestAnimationFrame(frame);
@@ -183,6 +234,8 @@ function frame(now) {
     if (busy && !running) wake();
   }
   drawLife();
+  // Those who travel do not wait under the pointer.
+  if (['traveller', 'rider', 'dragon'].includes(over?.type) && under(...spot)?.of !== over.of) look();
 }
 function wake() {
   if (running) return;
@@ -195,8 +248,27 @@ function fly(to) {
   if (still.matches) return move(to);
   hush();
   clearTimeout(later);
+  ride = null;
   flight = { from: { ...view }, to: hold(to), t: 0 };
   wake();
+}
+// Travels along with whoever is on the move, until one moves the map oneself.
+function join(of) {
+  if (still.matches) return visit(of.mx, of.my, Math.max(zoom(), 6));
+  hush();
+  flight = null;
+  ride = { of, k: Math.max(view.k, fit() * 6) };
+  wake();
+}
+function follow(dt) {
+  const { of, k } = ride;
+  if (of.home) return (ride = null); // that was the way
+  const ease = 1 - Math.exp(-3.2 * dt);
+  const mid = [(innerWidth / 2 - view.x) / view.k, (innerHeight / 2 - view.y) / view.k];
+  const [x, y] = [of.mx, of.my].map((v, i) => mid[i] + (v - mid[i]) * ease);
+  const now = view.k * (k / view.k) ** ease;
+  view = hold({ k: now, x: innerWidth / 2 - x * now, y: innerHeight / 2 - y * now });
+  stirred = performance.now();
 }
 function visit(x, y, close) {
   const k = fit() * close;
@@ -251,6 +323,9 @@ function write(events) {
     if (same) same.times++;
     else if (rows.length < 5) rows.push({ e, text, times: 1 });
   }
+  const find = make('button', 'Find a place ▸', 'again');
+  find.title = 'Or press /';
+  find.onclick = seek;
   const again = make('button', 'See how it all came to be ▸', 'again');
   again.title = 'Or press R';
   again.onclick = begin;
@@ -261,7 +336,7 @@ function write(events) {
       const [x, y] = muster.find(e.path);
       visit(x, y, 3.4);
     });
-  }), ...(replay.opening ? [] : [again]));
+  }), ...(replay.opening ? [] : [find, again]));
 }
 function entry(text, when, fresh, go) {
   const b = make('button', `${text} `, fresh ? 'new' : '');
@@ -312,7 +387,7 @@ function banner(name) {
   b.name = name;
   b.append(c, name, make('em'));
   b.onclick = () => {
-    muster.only = muster.only === name ? null : name;
+    muster.show(muster.only === name ? null : name);
     repaint();
   };
   return b;
@@ -351,7 +426,7 @@ const replay = new Replay($('past'), {
   news: (rows) => $('news').replaceChildren(make('h2', 'The Annals'), ...rows.map((r) => entry(r.text, r.when, r.fresh, r.go))),
   onclose(was) {
     if (!was) return write([]);
-    muster.only = null;
+    muster.show(null);
     lifeCanvas.classList.add('away');
     setTimeout(() => lifeCanvas.classList.remove('away'), 500);
     hush();
@@ -362,7 +437,8 @@ const replay = new Replay($('past'), {
 function begin() {
   if (!world || !life || replay.on || replay.opening) return;
   hush();
-  muster.only = null;
+  sought = ride = null;
+  muster.show(null);
   repaint();
   replay.open(surveyed, labels, life.trunk.name).then(() => write([]));
 }
@@ -376,6 +452,8 @@ function repaint() {
   wake();
 }
 
+const WORK = { woodcutter: 'Woodcutters', farmer: 'Farmers', miner: 'Miners', mason: 'Masons', shepherd: 'Shepherds', digger: 'Diggers' };
+const FOLK = { cart: 'A covered wagon', hay: 'A hay wagon', coach: 'A coach', mules: 'Pack mules', pilgrims: 'Pilgrims', flock: 'A flock of sheep', camels: 'A caravan' };
 function describe(what) {
   const out = [];
   const item = (code, rest) => {
@@ -423,6 +501,19 @@ function describe(what) {
     out.push(make('h3', houses.length > 1 ? `${houses.slice(0, -1).join(', ')} and ${houses.at(-1)} cross paths` : `Companies of ${houses[0]} cross paths`), make('p', path));
     out.push(make('p', `${count(sides.size, 'branch', 'branches')} changed this file. As they stand, ${sides.size > 2 ? 'each would still merge with at least one other' : 'they would still merge'}.`, 'soft'));
     list([...sides].map((id) => make('li', id)));
+  } else if (what.type === 'dragon') {
+    const { houses, many } = muster.sides({ sides: what.of.prey.sides });
+    out.push(make('h3', 'The dragon'), make('p', `Drawn by the largest battle: ${count(many, 'branch', 'branches')} of ${houses.join(', ')} that are in each other's way.`, 'soft'), make('p', 'Click to fly along.', 'soft'));
+  } else if (what.type === 'rider') {
+    const d = what.of;
+    out.push(make('h3', `A rider of ${d.house}`), make('p', d.subject), make('p', `Landed ${ago(d.at)}, and the castle has to hear of it. Click to ride along.`, 'soft'));
+  } else if (what.type === 'worker') {
+    const w = what.of;
+    out.push(make('h3', `${WORK[w.kind]} of ${w.house}`), make('p', w.path), make('p', `At work here since this file was changed, ${ago(w.at)}.`, 'soft'));
+  } else if (what.type === 'traveller') {
+    const { from, to } = what.of.road;
+    const place = (path) => (path ? `${path}/` : 'the files that belong to no folder');
+    out.push(make('h3', FOLK[what.of.kind]), make('p', `On the road between ${place(from)} and ${place(to)}`), make('p', 'They often change together. Click to travel along.', 'soft'));
   } else if (what.type === 'flag') {
     out.push(make('h3', `Banner of ${what.of.house}`));
     list(what.of.list.map((d) => {
@@ -523,19 +614,57 @@ function under(px, py) {
   return id >= 0 ? { type: 'land', of: world.provinces[id] } : null;
 }
 
-function point(e) {
-  over = under(e.clientX, e.clientY);
-  lifeCanvas.classList.toggle('on', over !== null && !['file', 'land', 'then'].includes(over.type));
+// What they make of it when one looks at them for too long. Not everybody says something.
+const MUTTER = {
+  worker: ['They have stopped. They would like it to look like a break.', 'One of them asks who keeps pointing at things.', 'They work faster when they feel looked at. Not better.', 'There has been an arrow in the sky all day, they say.'],
+  traveller: ['They are sure that they are being followed. The road is empty.', 'They took the long way round, in case.', 'They ask each other if the sky has just moved.'],
+  rider: ['The orders were to trust nobody, least of all from above.', 'The rider has looked up twice now.'],
+  army: ['The sentries report an arrow in the sky. Nobody has shot it.', 'They were told to act as if nobody was there.'],
+  battle: ['Both sides agree on one thing: somebody is watching.'],
+  tense: ['They lowered their voices just now.'],
+  flag: ['They toast to absent friends, and look up as they do.'],
+  town: ['A shutter has just closed.', 'The whole square went quiet for a moment.'],
+  hamlet: ['Somebody in there has just put out the light.'],
+  dragon: ['It does not mind being watched. It has always known.'],
+};
+let felt = {}; // who has been pointed at, and what they will say
+function feel(what = null) {
+  const who = what && (what.type === 'traveller' || what.type === 'worker' ? what.of : JSON.stringify([what.type, what.of?.path ?? what.of?.name ?? what.of?.list?.[0].id]));
+  if (who === felt.who) return;
+  clearTimeout(felt.timer);
+  const all = MUTTER[what?.type];
+  felt = { who };
+  if (!all || Math.random() < 0.4) return;
+  const mine = felt;
+  mine.timer = setTimeout(() => {
+    mine.says = all[Math.floor(Math.random() * all.length)];
+    if (felt === mine && over) showCard();
+  }, 6000);
+}
+
+let spot = [0, 0]; // where the pointer was last
+function showCard() {
   const card = $('card');
-  card.hidden = !over;
-  if (over) {
-    card.replaceChildren(...describe(over));
-    const [w, h] = [card.offsetWidth, card.offsetHeight];
-    const [x, y] = [e.clientX + 20, e.clientY + 18];
-    card.style.left = `${x + w > innerWidth - 12 ? Math.max(12, e.clientX - w - 18) : x}px`;
-    card.style.top = `${y + h > innerHeight - 12 ? Math.max(12, innerHeight - h - 12) : y}px`;
-  }
+  card.replaceChildren(...describe(over), ...(felt.says ? [make('p', felt.says, 'aside')] : []));
+  const [w, h] = [card.offsetWidth, card.offsetHeight];
+  // Below the feet of people, so that one sees their faces.
+  const feet = ['traveller', 'rider', 'worker'].includes(over.type) ? over.of.y + 5 * scale() : 0;
+  const [x, y] = [spot[0] + 20, Math.max(spot[1] + 18, feet)];
+  card.style.left = `${x + w > innerWidth - 12 ? Math.max(12, spot[0] - w - 18) : x}px`;
+  card.style.top = `${y + h > innerHeight - 12 ? Math.max(12, innerHeight - h - 12) : y}px`;
+}
+
+function point(e) {
+  spot = muster.gaze = [e.clientX, e.clientY];
+  look();
   if (still.matches) drawLife();
+}
+function look() {
+  over = under(...spot);
+  feel(over);
+  lifeCanvas.classList.toggle('on', over !== null && !['file', 'land', 'then'].includes(over.type));
+  $('card').hidden = !over;
+  if (over) showCard();
 }
 
 const held = new Map();
@@ -546,7 +675,7 @@ lifeCanvas.addEventListener('pointerdown', (e) => {
   pointer = { x: e.clientX, y: e.clientY, moved: false };
   pinch = null;
   if (flight && replay.on) replay.refresh(); // for where the flight ends now
-  flight = null;
+  flight = ride = null;
 });
 lifeCanvas.addEventListener('pointermove', (e) => {
   focus = [e.clientX, e.clientY];
@@ -576,15 +705,26 @@ lifeCanvas.addEventListener('pointercancel', drop);
 lifeCanvas.addEventListener('pointerup', (e) => {
   drop(e);
   if (pointer.moved) return;
+  sought = null;
   const what = under(e.clientX, e.clientY);
-  if (!what || ['file', 'land', 'then'].includes(what.type)) return;
+  if (plainly(what)) return wake();
+  if (['dragon', 'rider', 'traveller'].includes(what.type)) return join(what.of);
   const [x, y] = [(e.clientX - view.x) / view.k, (e.clientY - view.y) / view.k];
-  const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : what.at ? [what.at.x, what.at.y] : [x, y];
+  const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : what.type === 'worker' ? [what.of.mx, what.of.my] : what.at ? [what.at.x, what.at.y] : [x, y];
   visit(...at, Math.max(zoom(), clamp(zoom() * 2.2, 2.6, 18)));
 });
 lifeCanvas.addEventListener('pointerleave', hush);
+// Twice on open land or water brings one closer, right there.
+lifeCanvas.addEventListener('dblclick', (e) => {
+  if (!world || !plainly(under(e.clientX, e.clientY))) return;
+  const k = Math.min(view.k * 2.2, fit() * CLOSEST);
+  fly({ k, x: e.clientX - ((e.clientX - view.x) * k) / view.k, y: e.clientY - ((e.clientY - view.y) * k) / view.k });
+});
+
+// Whether there is nowhere to go if one presses there.
+const plainly = (what) => !what || ['file', 'land', 'then'].includes(what.type);
 function closer(x, y, much) {
-  flight = null;
+  flight = ride = null;
   const k = clamp(view.k * much, fit() * 0.9, fit() * CLOSEST);
   move({ k, x: x - ((x - view.x) * k) / view.k, y: y - ((y - view.y) * k) / view.k });
 }
@@ -609,14 +749,33 @@ addEventListener('keydown', (e) => {
     f: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {})),
     m: () => remember(!moon, names),
     n: () => remember(moon, !names),
+    '/': seek,
     0: () => fly(whole()),
     Escape: () => fly(whole()),
     '+': () => closer(innerWidth / 2, innerHeight / 2, 1.5),
     '=': () => closer(innerWidth / 2, innerHeight / 2, 1.5),
     '-': () => closer(innerWidth / 2, innerHeight / 2, 1 / 1.5),
   }[e.key];
-  does?.();
+  if (!does) return;
+  if (e.key === '/') e.preventDefault(); // some browsers would search the page
+  if (e.key === 'Escape') sought = null;
+  does();
 });
+
+const seeker = new Seeker($('seek'), {
+  list: () => places(world, labels.kinds, [...muster.companies.values()]),
+  go({ x, y, name, kind, close }) {
+    // The castle stands above its spot, and houses have their name on the map already.
+    sought = { x, y: kind === 'capital' ? y - 12 : y, name: ['file', 'branch'].includes(kind) ? name : '', reach: { capital: 32, town: 15, hamlet: 7 }[kind] ?? 0 };
+    visit(x, y, close);
+    wake();
+  },
+});
+function seek() {
+  if (!world || !life || replay.on || replay.opening) return;
+  hush();
+  seeker.open();
+}
 
 // The address remembers how you like it: http://localhost:4322/#moon+bare
 function remember(dark, named) {

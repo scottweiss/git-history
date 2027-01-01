@@ -463,10 +463,12 @@ function bush(ctx, { x, y, w, h, seed }, pal, eye) {
   const edge = leafy(around(heaps, x, y), Math.max(5 * eye.px * eye.dim, w * 0.016));
   shadow(ctx, x + w * 0.14, y, w * 0.95, eye);
   solid(ctx, pal, pal.land, [...edge, edge[edge.length - 2], y, edge[0], y]);
+  ctx.fillStyle = pal.ink; // as dark as the trees
+  ctx.beginPath();
   for (let i = 2; i < edge.length; i += 2) {
     const [ax, ay, bx, by] = [edge[i - 2], edge[i - 1], edge[i], edge[i + 1]];
     const dark = (by - ay - bx + ax) / (Math.hypot(bx - ax, by - ay) || 1);
-    scallop(ctx, ax, ay, bx, by, (0.62 + 0.22 * dark) * eye.pen);
+    scallop(ctx, ax, ay, bx, by, (0.8 + 0.3 * dark) * eye.pen);
   }
   const s = Math.min(Math.max(1.85 * eye.px * eye.dim, 0.09), w * 0.12); // half a leaf
   const many = (w * h * 1.4) / (s * 1.6) ** 2;
@@ -490,13 +492,15 @@ function bush(ctx, { x, y, w, h, seed }, pal, eye) {
     const a = Math.atan2(ny, nx) + (speck(k, i) - 0.5) * 1.8;
     const long = s * (0.75 + 0.5 * k);
     const [c, d] = [Math.sin(a) * long, Math.cos(a) * long];
-    lash(ctx, px + c, py - d, px - c, py + d, (0.3 + 0.3 * Math.min(1, dark)) * eye.pen, 0.42);
-    if (i % 3 === 0) lash(ctx, px + c, py - d, px - c, py + d, 0.36 * eye.pen, -0.34);
+    lash(ctx, px + c, py - d, px - c, py + d, (0.4 + 0.4 * Math.min(1, dark)) * eye.pen, 0.42);
+    if (i % 3 === 0) lash(ctx, px + c, py - d, px - c, py + d, 0.44 * eye.pen, -0.34);
   }
   rungs(w * 0.72, 3.4, eye, (t, grown) => {
     const k = speck(seed, t * 64 + 9);
     if (k < 0.75) flick(ctx, x + (t - 0.48) * w * 0.72, y + h * 0.01, x + (t - 0.48) * w * 0.7 + (k - 0.4) * h * 0.1, y - h * (0.04 + 0.12 * k) * grown, 0.62 * eye.pen);
   });
+  ink(ctx);
+  ctx.fillStyle = pal.soft;
   if (seed % 9 || !eye.see(w, 40, 60)) return;
   for (let i = 0; i < 14; i++) solid(ctx, pal, pal.red, (c) => dot(c, x + (spread(i) - 0.45) * w * 0.7, y - h * (0.15 + 0.6 * speck(seed, i + 60)), w * 0.013), eye.see(w, 40, 60)); // berries
 }
@@ -512,7 +516,7 @@ const THICKETS = [
 
 // Close by a large bush has as many leaves as the trees beside it.
 function thicket(ctx, { x, y, w, h, seed }, pal, eye) {
-  const near = eye.see(0.44, 1.5, 2.3);
+  const near = eye.see(0.44, 1.3, 1.9);
   const much = ctx.globalAlpha;
   const turned = seed % 2 ? -1 : 1;
   THICKETS[[4.4, 6.2, 8].filter((most) => w > most).length].forEach(([u, v, wide, tall], i) => {
@@ -520,7 +524,7 @@ function thicket(ctx, { x, y, w, h, seed }, pal, eye) {
     const one = { x: x + turned * u * w, y: y + v * w, w: wide * w * (0.92 + 0.14 * k), h: tall * h * (1.04 - 0.16 * k), seed: seed + 17 * i };
     if (near < 1) {
       if (near) solid(ctx, pal, pal.land, (c) => c.ellipse(one.x, one.y - 0.45 * one.h, 0.42 * one.w, 0.45 * one.h, 0, 0, TAU));
-      ctx.globalAlpha = much * (1 - near);
+      ctx.globalAlpha = much * Math.min(1, 2 - 2 * near);
       bush(ctx, one, pal, eye);
       ink(ctx);
     }
@@ -1594,6 +1598,8 @@ const GUESTS = {
 };
 const OPEN = new Set([meadow, pebbles, leaves, grains, shells, tuft]); // smaller things may stand among these
 
+const FIRM = new Set([thicket, bush, rick, stook, sapling]); // faint ones would look unfinished
+
 // What stands nearest decides what kind of ground a place is. With how far it
 // is from the shore this is worked out once for each world.
 const surveys = new WeakMap();
@@ -1796,14 +1802,14 @@ export function cover(ctx, world, pal, eye, ways = NONE) {
     lie(ctx, level, size, { box, land, room, eye: own, share });
     if (level === 0) beach(ctx, { box, land, eye });
     ctx.globalAlpha = 0.92 * strong;
-    strew(ctx, level, size, { box, land, room, pal, eye: own, share });
+    strew(ctx, level, size, { box, land, room, pal, eye: own, share, full: eye, seen });
     if (level === 2) guests(ctx, { box, land, room, pal, eye: own });
   }
   ctx.globalAlpha = 1;
 }
 
 // What stands in the squares of one size, from the back to the front.
-function strew(ctx, level, size, { box, land, room, pal, eye, share }) {
+function strew(ctx, level, size, { box, land, room, pal, eye, share, full, seen: come }) {
   const found = [];
   for (let j = Math.floor(box.top / size - MARGIN) - 1; j < box.low / size + MARGIN + 1; j++) {
     for (let i = Math.floor(box.left / size - MARGIN) - 2; i < box.right / size + MARGIN + 1; i++) {
@@ -1814,13 +1820,14 @@ function strew(ctx, level, size, { box, land, room, pal, eye, share }) {
   for (const m of found) if (!OPEN.has(m.draw)) room.put(m);
   for (const m of found) m.gone = room.late(m);
   // Each has its own time to come, and comes softly.
-  const grown = (m) => Math.min(1, (1.25 * share - speck(m.seed, 11)) * 4);
+  const grown = (m) => Math.min(1, FIRM.has(m.draw) ? (1.25 * come - speck(m.seed, 11)) * 12 : (1.25 * share - speck(m.seed, 11)) * 4);
   const seen = found.filter((m) => !m.gone && grown(m) > 0 && eye.near(m.x, m.y - m.h / 2, Math.max(m.w, m.h)));
   seen.sort((a, b) => a.y - b.y);
   const strong = ctx.globalAlpha;
   for (const m of seen) {
-    ctx.globalAlpha = strong * grown(m);
-    m.draw(ctx, m, pal, eye);
+    const firm = FIRM.has(m.draw);
+    ctx.globalAlpha = (firm ? 0.92 : strong) * grown(m);
+    m.draw(ctx, m, pal, firm ? full : eye);
     ink(ctx);
   }
   ctx.globalAlpha = strong;
