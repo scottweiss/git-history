@@ -3,9 +3,10 @@ import { HIGH, WIDE, node } from './grid.js';
 import { CLOSEST } from './letters.js';
 import { HOUR, Muster } from './muster.js';
 import { dated, name as nameOf, plain } from './names.js';
-import { clamp } from './numbers.js';
+import { TAU, clamp } from './numbers.js';
 import { PALETTES } from './pen.js';
 import { Replay } from './replay.js';
+import { Seeker, places } from './seek.js';
 import { Sheets, density } from './sheets.js';
 import { HAMLETS, castle, covers, crowded, within } from './standing.js';
 import { TRADES } from './world.js';
@@ -30,6 +31,7 @@ let names = true;
 let over = null;
 let pointer = null;
 let flight = null;
+let sought = null; // the place one asked for
 const chronicle = [];
 
 const pal = () => PALETTES[moon ? 'moon' : 'day'];
@@ -147,6 +149,51 @@ function drawLife() {
     pal: PALETTES[land.shown.look], scale: scale(), clock: still.matches ? 0 : performance.now() / 1000, over, zoom: zoom(), still: still.matches,
     atop: names ? (...smoke) => land.names.atop(...smoke, dpr) : undefined,
   });
+  if (sought) mark(ctx, PALETTES[land.shown.look], still.matches ? 0 : performance.now() / 1000);
+}
+
+// A surveyor's mark around the place that was asked for.
+function mark(ctx, pal, clock) {
+  const [x, y] = [sought.x * view.k + view.x, sought.y * view.k + view.y];
+  const r = Math.max(20, sought.reach * view.k) + 1.2 * Math.sin(clock * 2.4);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = pal.red;
+  ctx.lineCap = 'butt';
+  for (const [wide, far, dash] of [[1.6, r, [7, 5]], [0.8, r + 4, []]]) {
+    ctx.lineWidth = wide;
+    ctx.setLineDash(dash);
+    ctx.lineDashOffset = -clock * 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, far, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // The points of a compass, each with a dark and a light half.
+  for (let i = 0; i < 8; i++) {
+    const [c, d] = [Math.cos((i * TAU) / 8), Math.sin((i * TAU) / 8)];
+    const [foot, tip, half] = [r + 4, r + (i % 2 ? 9 : 16), i % 2 ? 2.2 : 3.6];
+    for (const [side, color] of [[-1, pal.red], [1, pal.card]]) {
+      ctx.beginPath();
+      ctx.moveTo(c * foot, d * foot);
+      ctx.lineTo(c * foot - side * d * half, d * foot + side * c * half);
+      ctx.lineTo(c * tip, d * tip);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+  }
+  ctx.font = '17px "Fell Italic"';
+  ctx.textAlign = 'center';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = pal.card;
+  ctx.lineWidth = 4;
+  ctx.fillStyle = pal.red;
+  ctx.strokeText(sought.name, 0, r + 32);
+  ctx.fillText(sought.name, 0, r + 32);
+  ctx.restore();
 }
 
 let running = false;
@@ -251,6 +298,9 @@ function write(events) {
     if (same) same.times++;
     else if (rows.length < 5) rows.push({ e, text, times: 1 });
   }
+  const find = make('button', 'Find a place ▸', 'again');
+  find.title = 'Or press /';
+  find.onclick = seek;
   const again = make('button', 'See how it all came to be ▸', 'again');
   again.title = 'Or press R';
   again.onclick = begin;
@@ -261,7 +311,7 @@ function write(events) {
       const [x, y] = muster.find(e.path);
       visit(x, y, 3.4);
     });
-  }), ...(replay.opening ? [] : [again]));
+  }), ...(replay.opening ? [] : [find, again]));
 }
 function entry(text, when, fresh, go) {
   const b = make('button', `${text} `, fresh ? 'new' : '');
@@ -362,6 +412,7 @@ const replay = new Replay($('past'), {
 function begin() {
   if (!world || !life || replay.on || replay.opening) return;
   hush();
+  sought = null;
   muster.only = null;
   repaint();
   replay.open(surveyed, labels, life.trunk.name).then(() => write([]));
@@ -576,13 +627,23 @@ lifeCanvas.addEventListener('pointercancel', drop);
 lifeCanvas.addEventListener('pointerup', (e) => {
   drop(e);
   if (pointer.moved) return;
+  sought = null;
   const what = under(e.clientX, e.clientY);
-  if (!what || ['file', 'land', 'then'].includes(what.type)) return;
+  if (plainly(what)) return wake();
   const [x, y] = [(e.clientX - view.x) / view.k, (e.clientY - view.y) / view.k];
   const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : what.at ? [what.at.x, what.at.y] : [x, y];
   visit(...at, Math.max(zoom(), clamp(zoom() * 2.2, 2.6, 18)));
 });
 lifeCanvas.addEventListener('pointerleave', hush);
+// Twice on open land or water brings one closer, right there.
+lifeCanvas.addEventListener('dblclick', (e) => {
+  if (!world || !plainly(under(e.clientX, e.clientY))) return;
+  const k = Math.min(view.k * 2.2, fit() * CLOSEST);
+  fly({ k, x: e.clientX - ((e.clientX - view.x) * k) / view.k, y: e.clientY - ((e.clientY - view.y) * k) / view.k });
+});
+
+// Whether there is nowhere to go if one presses there.
+const plainly = (what) => !what || ['file', 'land', 'then'].includes(what.type);
 function closer(x, y, much) {
   flight = null;
   const k = clamp(view.k * much, fit() * 0.9, fit() * CLOSEST);
@@ -609,14 +670,33 @@ addEventListener('keydown', (e) => {
     f: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {})),
     m: () => remember(!moon, names),
     n: () => remember(moon, !names),
+    '/': seek,
     0: () => fly(whole()),
     Escape: () => fly(whole()),
     '+': () => closer(innerWidth / 2, innerHeight / 2, 1.5),
     '=': () => closer(innerWidth / 2, innerHeight / 2, 1.5),
     '-': () => closer(innerWidth / 2, innerHeight / 2, 1 / 1.5),
   }[e.key];
-  does?.();
+  if (!does) return;
+  if (e.key === '/') e.preventDefault(); // some browsers would search the page
+  if (e.key === 'Escape') sought = null;
+  does();
 });
+
+const seeker = new Seeker($('seek'), {
+  list: () => places(world, labels.kinds, [...muster.companies.values()]),
+  go({ x, y, name, kind, close }) {
+    // The castle stands above its spot, and houses have their name on the map already.
+    sought = { x, y: kind === 'capital' ? y - 12 : y, name: ['file', 'branch'].includes(kind) ? name : '', reach: { capital: 32, town: 15, hamlet: 7 }[kind] ?? 0 };
+    visit(x, y, close);
+    wake();
+  },
+});
+function seek() {
+  if (!world || !life || replay.on || replay.opening) return;
+  hush();
+  seeker.open();
+}
 
 // The address remembers how you like it: http://localhost:4322/#moon+bare
 function remember(dark, named) {

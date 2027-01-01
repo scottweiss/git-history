@@ -26,6 +26,10 @@
   <button id="today">Today</button>
 </section>
 <aside id="card" hidden></aside>
+<search id="seek" hidden>
+  <input type="text" role="combobox" aria-label="Find a place" aria-controls="places" aria-expanded="false" placeholder="Where to? A file, a folder or a branch" autocomplete="off" spellcheck="false">
+  <ul id="places" role="listbox"></ul>
+</search>
 <script type="module" src="/main.js"></script>
 </body>
 </html>

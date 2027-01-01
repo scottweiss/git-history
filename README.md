@@ -62,11 +62,12 @@ You can zoom, move, point at lands and pick a house as usual. Point at a land to
 
 ## Looking around
 
-Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one.
+Scroll to zoom, drag to move, and point at anything to see what it really is. Click an army, a battle, a town or a line of the chronicle to go there, and a house to see only that one. Press `/` and type part of a name to find any file, folder or branch. Click twice on open land to come closer there.
 
 | Key | |
 | --- | --- |
 | `0` or `Esc` | The whole map |
+| `/` | Find a place |
 | `m` | Moonlight, for a dark room |
 | `n` | Hide all names |
 | `f` | Full screen |
@@ -110,7 +111,7 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `public/sheets.js` puts the land together on the page from pieces, which a few `limner.js` workers draw for exactly as close as you look
 - `public/draw-land.js` draws one piece, and `standing.js` knows what stands on it. The drawings are in `woods.js`, `heights.js`, `hills.js`, `stone.js`, `wilds.js`, `desert.js`, `country.js`, `towns.js`, `castle.js`, `ground.js`, `ways.js`, `shores.js`, `seas.js`, `swimmers.js`, `ornaments.js` and `inlay.js`, all with the pen in `pen.js`
 - `public/letters.js` writes the names, and `paper.js` makes the parchment, the water and the color
-- `public/muster.js` is what moves on the land, drawn by `camps.js`
+- `public/muster.js` is what moves on the land, drawn by `camps.js`. `seek.js` finds places by name
 - `public/past.js` works out the land of any day, `scribe.js` draws it in a worker and `replay.js` plays it
 - `npm test` runs the tests
 
