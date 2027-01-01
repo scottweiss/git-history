@@ -26,3 +26,14 @@ export function repo(t) {
 
 export const files = (n, folder, bytes = 3000) =>
   Array.from({ length: n }, (_, i) => ({ path: `${folder}/file${String(i).padStart(3, '0')}.js`, bytes: bytes + i * 700 }));
+
+// The files of a repo whose map has one of everything there is.
+export function everything() {
+  const as = (end, list) => list.map((f) => ({ ...f, path: f.path.replace('.js', end) }));
+  const pairs = (n, folder) => Array.from({ length: n }, (_, i) => files(2, `${folder}/part${i}`)).flat();
+  return [
+    ...files(160, 'app/pages'), ...files(60, 'app/parts'), ...files(50, 'server/api'), ...files(60, 'test/unit'), ...pairs(40, 'app/pages'), ...pairs(30, 'test/unit'),
+    ...as('.md', files(40, 'docs')), ...as('.md', files(9, 'docs/old', 10)), ...files(30, 'generated/api'), ...as('.yml', files(24, 'config')),
+    { path: 'app/huge.js', bytes: 9e5 }, { path: 'generated/data.json', bytes: 4e6 }, { path: 'docs/book.md', bytes: 2e5 },
+  ];
+}

@@ -2,17 +2,76 @@
 // Where they stand is in map units. How big they are drawn is up to the screen,
 // and companies of one house that come close together march as one army.
 
-import { boat, camp, cart, cross, fight, glow, pennant, plume, scout, wyrm } from './camps.js';
+import { arrow, boat, breathe, camp, cart, cross, crossed, fight, glow, numbered, pennant, plume, scout, signed, starry, wyrm } from './camps.js';
+import { along, measured, node, spot } from './grid.js';
+import { outskirts, smoke } from './heights.js';
+import { covered } from './letters.js';
 import { hash } from './noise.js';
-import { stroke } from './pen.js';
-import { along, clamp, finder, node, path } from './world.js';
+import { TAU, clamp } from './numbers.js';
+import { path } from './roads.js';
+import { crowded, shape, within } from './standing.js';
+import { outlines } from './towns.js';
+import { screen } from './woods.js';
+import { finder } from './world.js';
 
-const HOUR = 36e5;
+export const HOUR = 36e5;
 const MARCH = 9; // seconds from the capital to wherever they are going
 const NEAR = 46; // pixels within which companies of a house join up
-const TAU = 2 * Math.PI;
+const CLOSER = Array.from({ length: 16 }, (_, i) => 2 ** (-i / 4)); // from the whole map to 13 times as close
 
 const SIGILS = ['chevron', 'sun', 'cross', 'moon', 'pale', 'star', 'bend', 'ring'];
+
+// What something on the land hides of whoever passes behind it, house by house: where that
+// is, from where on to the back, and all of the map but that.
+function screens(f) {
+  const { type, x, y, w, h } = f;
+  const but = (draw) => {
+    const path = new Path2D();
+    path.rect(-1e4, -1e4, 3e4, 3e4);
+    draw(path);
+    return path;
+  };
+  if (type === 'tree') {
+    const [half, high] = shape(f);
+    return [{ left: x - 1.3 * half, right: x + 1.3 * half, top: y - 1.25 * high, foot: y, path: but((p) => screen(p, f)) }];
+  }
+  const r = w / 2;
+  const own = {
+    peak: () => [{ foot: y, line: outskirts(f) }],
+    pyramid: () => [{ foot: y, line: [x - r, y, x, y - w * 0.72, x + r, y] }],
+    mill: () => [{ foot: y, line: [x - r * 0.42, y, x - r * 0.3, y - r * 1.2, x, y - r * 1.6, x + r * 0.3, y - r * 1.2, x + r * 0.42, y] }],
+  }[type]?.() ?? outlines(f);
+  return own.map(({ foot, line }) => {
+    const [xs, ys] = [0, 1].map((n) => line.filter((_, i) => i % 2 === n));
+    return {
+      left: Math.min(...xs), right: Math.max(...xs), top: type === 'peak' ? y - h : Math.min(...ys), foot,
+      path: but((p) => {
+        for (let i = 0; i < line.length; i += 2) p[i ? 'lineTo' : 'moveTo'](line[i], line[i + 1]);
+        p.closePath();
+      }),
+    };
+  });
+}
+// How large a cart may be, to either side, to pass behind what is small. Trees and houses
+// that are smaller than it would only cut holes into it.
+const BEHIND = { tree: 7, mill: 7, town: 5, hamlet: 5 };
+
+// The fire on a peak that changes a lot. The answer is the part of the screen that its
+// smoke takes up, if one sees it.
+export function blaze(ctx, f, view, pal, clock) {
+  const { x, y, s, box } = smoke(f, view);
+  if (Math.abs(x - innerWidth / 2) > innerWidth / 2 + 60 * s || Math.abs(y - innerHeight / 2) > innerHeight / 2 + 60 * s) return null;
+  glow(ctx, x, y, 24 * s, pal, 0.8 + 0.2 * Math.sin(clock * 3 + f.x));
+  // All of them change from a haze to a drawing at the same distance.
+  const near = clamp((view.k - 1.75) / 0.45, 0, 1);
+  plume(ctx, x, y, s, clock + f.x, pal, near * near * (3 - 2 * near));
+  return box;
+}
+
+// How much larger many are drawn than a single company, and how far their banner flies.
+const sized = ({ list }) => Math.min(1.7, 1 + 0.14 * Math.log2(list.length));
+const flying = (a) => (a.list.length > 9 ? 42 : a.list.length > 1 ? 36 : 24) * sized(a);
+const touch = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
 export class Muster {
   companies = new Map();
@@ -21,16 +80,29 @@ export class Muster {
   battles = [];
   flags = [];
   scouts = [];
+  tense = []; // files that several work on, and it would still fit together
   life = null;
   world = null;
   houses = new Map(); // name -> its place in the palette
   roads = [];
   fires = []; // the peaks that change the most
   only = null; // the one house to show, if any
+  placed = null; // what everything was last arranged for
+  whole = 0.6; // pixels to a unit when one sees the whole map
+  gone = 0; // how far the carts have come
+  since = 0; // and up to when
+  large = []; // what hides even a cart that is drawn large
+  screens = new Map(); // of all that something passed behind
+  stands = new Map(); // where the army of each company camps
 
-  chart(world) {
-    this.world = world;
+  // `names` are the great ones of the land.
+  chart(world, names = []) {
+    this.placed = null;
+    Object.assign(this, { world, names });
     this.find = finder(world);
+    this.large = world.features.filter((f) => f.type === 'peak' || f.type === 'pyramid');
+    this.screens.clear();
+    this.stands.clear();
     for (const c of this.companies.values()) [c.x, c.y] = this.find(c.files[0]);
   }
 
@@ -60,7 +132,7 @@ export class Muster {
       const now = { ...c, x, y, route: was?.route ?? null, t: was?.t ?? 1 };
       if (!was && !first) {
         news.push({ type: 'raised', house: c.house, at: c.at, path: c.files[0], branch: c.id });
-        if (!still) Object.assign(now, { route: path(this.world.home, x, y), t: 0 });
+        if (!still) Object.assign(now, { route: path(this.world, x, y), t: 0 });
       } else if (was && was.head !== c.head) {
         news.push({ type: 'pressed', house: c.house, at: c.at, path: c.files[0], branch: c.id });
         this.burst(x, y, c.house, 0.6);
@@ -87,12 +159,13 @@ export class Muster {
       }
     }
     this.life = life;
+    this.placed = null;
     return news;
   }
 
   sides(b) {
-    const houses = [...new Set(b.sides.map((id) => this.companies.get(id)?.house).filter(Boolean))];
-    return { houses, many: b.sides.length };
+    const sides = [...b.sides];
+    return { houses: [...new Set(sides.map((id) => this.companies.get(id)?.house).filter(Boolean))], many: sides.length };
   }
 
   burst(x, y, house, size) {
@@ -105,15 +178,18 @@ export class Muster {
       c.t = Math.min(1, c.t + dt / MARCH);
       if (c.t === 1) {
         c.route = null;
+        this.placed = null; // now it pitches its tents
         this.burst(c.x, c.y, c.house, 0.8);
       }
     }
     for (const b of this.bursts) b.t += dt / 2.6;
     this.bursts = this.bursts.filter((b) => b.t < 1);
+    // Whoever has to camp elsewhere walks there.
+    for (const { stand } of this.armies) if (stand) stand.lag = Math.hypot(...stand.lag) < 0.2 ? [0, 0] : stand.lag.map((v) => v * Math.exp(-9 * dt));
   }
 
   get active() {
-    return this.bursts.length > 0 || [...this.companies.values()].some((c) => c.t < 1);
+    return this.bursts.length > 0 || [...this.companies.values()].some((c) => c.t < 1) || this.armies.some(({ stand }) => stand && (stand.lag[0] || stand.lag[1]));
   }
 
   where(c) {
@@ -122,8 +198,18 @@ export class Muster {
     return along(c.route, 1 - k); // a route is written from its end
   }
 
+  // From how many distances an army stands on dry land if it camps on this side of
+  // its spot. The closer one looks the closer to the spot that is.
+  dry({ mx, my }, turn, far) {
+    const [dx, dy] = [(Math.cos(turn) * far) / this.whole, (Math.sin(turn) * far) / this.whole];
+    return CLOSER.filter((part) => this.world.high[node(mx + part * dx, my + part * dy)] > 0).length;
+  }
+
   // Decides who marches together and who has to step aside, on this screen.
   arrange(view, scale) {
+    const now = [view.k, view.x, view.y, scale, this.only, Math.floor(Date.now() / 6e4)].join();
+    if (now === this.placed && ![...this.companies.values()].some((c) => c.t < 1)) return;
+    this.placed = now;
     const at = (x, y) => [x * view.k + view.x, y * view.k + view.y];
     const near = NEAR * scale;
     this.battles = [];
@@ -138,32 +224,24 @@ export class Muster {
       } else this.battles.push({ x: sx, y: sy, mx: x, my: y, list: [b], sides: new Set(b.sides) });
     }
 
+    // Its number stands below it, or beside it where the name of a land would be in the way.
+    for (const b of this.battles) b.aside = [1, 1.4, 2, 2.8].some((zoom) => {
+      const [side, top, low] = [11, 14, 34].map((v) => v / (this.whole * zoom));
+      return this.names.some((l) => touch(covered(l, zoom), [b.mx - side, b.my + top, b.mx + side, b.my + low]));
+    });
+
     this.armies = [];
     for (const c of this.companies.values()) {
       if (this.only && c.house !== this.only) continue;
-      const [x, y] = at(...this.where(c));
+      const [mx, my] = this.where(c);
+      const [x, y] = at(mx, my);
       const join = c.t < 1 ? null : this.armies.find((a) => a.house === c.house && !a.marching && Math.hypot(a.hx - x, a.hy - y) < near);
       if (join) join.list.push(c);
-      else this.armies.push({ house: c.house, list: [c], x, y, hx: x, hy: y, marching: c.t < 1 });
+      else this.armies.push({ house: c.house, list: [c], x, y, mx, my, hx: x, hy: y, marching: c.t < 1 });
     }
     // Battles hold their ground and armies make room, the largest first.
     this.armies.sort((a, b) => b.list.length - a.list.length);
-    for (let n = 0; n < 14; n++) {
-      this.armies.forEach((a, i) => {
-        if (a.marching) return;
-        // An army stands on its spot with its banner above, so it is measured from halfway up.
-        const others = [...this.battles.map((b) => [b, 52, -17]), ...this.armies.slice(0, i).map((b) => [b, 43, 0])];
-        for (const [b, room, up] of others) {
-          let [dx, dy] = [a.x - b.x, a.y + up * scale - b.y];
-          const far = Math.hypot(dx, dy);
-          if (far >= room * scale) continue;
-          if (far < 1) [dx, dy] = [Math.cos(i * 2.4), Math.sin(i * 2.4)];
-          const push = (room * scale - far) / (Math.hypot(dx, dy) || 1);
-          a.x += dx * push * 0.6;
-          a.y += dy * push * 0.6;
-        }
-      });
-    }
+    this.pitch(view, scale);
 
     this.scouts = [];
     for (const c of this.life.scouts) {
@@ -172,6 +250,15 @@ export class Muster {
       const join = this.scouts.find((o) => o.house === c.house && Math.hypot(o.x - x, o.y - y) < 26 * scale);
       if (join) join.list.push(c);
       else this.scouts.push({ house: c.house, list: [c], x, y });
+    }
+
+    this.tense = [];
+    for (const { sides, path: file } of view.k > 1.7 * this.whole ? this.life.tense : []) {
+      if (!sides.every((id) => this.companies.has(id)) || (this.only && !this.sides({ sides }).houses.includes(this.only))) continue;
+      const join = this.tense.find((t) => t.path === file);
+      const [x, y] = at(...this.find(file));
+      if (join) for (const id of sides) join.sides.add(id);
+      else this.tense.push({ x, y, path: file, sides: new Set(sides) });
     }
 
     this.flags = [];
@@ -185,37 +272,177 @@ export class Muster {
     }
   }
 
-  // What is under the pointer.
-  hit(x, y, scale) {
-    const size = (a) => Math.min(1.7, 1 + 0.14 * Math.log2(a.list.length));
-    for (const b of this.battles) if (Math.hypot(b.x - x, b.y - y) < 21 * scale) return { type: 'battle', of: b };
-    for (const a of this.armies) if (x > a.x - 16 * scale * size(a) && x < a.x + (a.list.length > 1 ? 40 : 26) * scale * size(a) && y < a.y + 10 * scale && y > a.y - 40 * scale * size(a)) return { type: 'army', of: a };
-    for (const c of this.scouts) if (Math.abs(c.x - x) < 11 * scale && y < c.y + 5 * scale && y > c.y - 24 * scale) return { type: 'scout', of: c };
-    for (const f of this.flags) if (Math.abs(f.x + 4 * scale - x) < 9 * scale && y < f.y + 4 && y > f.y - 20 * scale) return { type: 'flag', of: f };
+  // Finds a place for every army. One that camps somewhere already keeps to that side
+  // of its spot for as long as it can, or it would leap back and forth as one comes
+  // closer. Only when one sees the whole map all of them choose anew.
+  pitch(view, scale) {
+    const camps = this.armies.filter((a) => !a.marching);
+    // How much room a battle needs, and another army. An army stands on its spot with
+    // its banner above, so it is measured from halfway up.
+    const fights = this.battles.map((b) => [b, 52, -17, 1]);
+    // To its sides it needs more if the red cross of one would be on the long banner of the
+    // other, even where one of them stands a little higher.
+    const reach = (a, b) => (b.list.some((c) => c.clashes) ? flying(a) + 15 * sized(b) : 0);
+    const wider = (a, b) => Math.max(reach(a, b), reach(b, a)) / 43;
+    const beside = (a, list) => list.map((b) => [b, 43, 0, wider(a, b) > 1 ? 1.15 * wider(a, b) : 1]);
+    const gap = (x, y, [b, far, up, wide]) => Math.hypot((x - b.x) / wide, y + up * scale - b.y) / (far * scale);
+    const clear = (x, y, others, much = 0.999) => others.every((o) => gap(x, y, o) >= much);
+    const tight = (x, y, others) => others.reduce((least, o) => Math.min(least, gap(x, y, o)), 1);
+
+    const known = view.k > 1.005 * this.whole ? camps.map((a) => this.stands.get(a.list[0].id)) : [];
+    const sure = camps.filter((a, i) => known[i]);
+    for (const [i, a] of camps.entries()) if (known[i]) [a.x, a.y] = [a.hx + known[i].at[0] * scale, a.hy + known[i].at[1] * scale];
+    const fresh = camps.filter((a, i) => {
+      if (!known[i]) return true;
+      // It makes room for the larger ones, but goes where it is in nobody's way.
+      const larger = [...fights, ...beside(a, camps.slice(0, i).filter((b) => sure.includes(b)))];
+      const all = [...fights, ...beside(a, sure.filter((b) => b !== a))];
+      const spot = this.stay(a, known[i], view, scale, (x, y, much) => clear(x, y, all, much), (x, y, much) => clear(x, y, larger, much));
+      if (spot) [a.x, a.y] = spot;
+      else {
+        sure.splice(sure.indexOf(a), 1);
+        [a.x, a.y] = [a.hx, a.hy];
+      }
+      return !spot;
+    });
+
+    const around = fresh.map((a, i) => [...fights, ...beside(a, [...sure, ...fresh.slice(0, i)])]);
+    for (let n = 0; n < 14; n++) {
+      fresh.forEach((a, i) => {
+        for (const [b, far, up, wide] of around[i]) {
+          let [dx, dy] = [(a.x - b.x) / wide, a.y + up * scale - b.y];
+          const gap = Math.hypot(dx, dy);
+          if (gap >= far * scale) continue;
+          if (gap < 1) [dx, dy] = [Math.cos(camps.indexOf(a) * 2.4), Math.sin(camps.indexOf(a) * 2.4)];
+          const push = (far * scale - gap) / (Math.hypot(dx, dy) || 1);
+          a.x += dx * push * 0.6 * wide;
+          a.y += dy * push * 0.6;
+        }
+      });
+    }
+    // If that puts them in the water, on this screen or from further away, they camp on
+    // another side of their spot.
+    for (const a of fresh) {
+      const [dx, dy] = [a.x - a.hx, a.y - a.hy];
+      const turn = Math.atan2(dy, dx);
+      if ((!dx && !dy) || this.dry(a, turn, Math.hypot(dx, dy)) === CLOSER.length) continue;
+      const others = [...fights, ...beside(a, camps.filter((b) => b !== a))].filter(([b]) => Math.hypot(b.x - a.hx, b.y - a.hy) < 190 * scale);
+      let most = 0;
+      for (let n = 0; n < 72 && most < CLOSER.length; n++) {
+        const side = turn + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * (Math.PI / 36);
+        for (let far = 30 * scale; far < 130 * scale; far += 5 * scale) {
+          const [x, y] = [a.hx + far * Math.cos(side), a.hy + far * Math.sin(side)];
+          if (!clear(x, y, others, 0.95)) continue;
+          const dry = this.dry(a, side, far);
+          if (dry > most) [most, a.x, a.y] = [dry, x, y];
+          break;
+        }
+      }
+    }
+
+    // Each walks there from where it was seen last, and a company that parts from an
+    // army sets out from there.
+    const stands = new Map();
+    for (const [i, a] of camps.entries()) {
+      const { id } = a.list[0];
+      const old = this.stands.get(id);
+      const at = [(a.x - a.hx) / scale, (a.y - a.hy) / scale];
+      const from = !old ? at : old.lead === id ? old.at.map((v, j) => v + old.lag[j]) : [((old.mx - a.mx) * view.k) / scale, ((old.my - a.my) * view.k) / scale];
+      // In a crowd there may never be as much room as there should be.
+      const room = tight(a.x, a.y, [...fights, ...beside(a, camps.slice(0, i))]);
+      a.stand = { lead: id, at, lag: from.map((v, j) => v - at[j]), room };
+      for (const c of a.list) stands.set(c.id, a.stand);
+    }
+    this.stands = stands;
+  }
+
+  // Where an army camps that keeps to its side. It comes closer to its spot as soon as
+  // it can, and makes room if it has to. Nowhere, if that does not work any longer.
+  // `free` tells whether nobody is at a place, and `fair` whether nobody larger is.
+  stay(a, { lead, at: [x, y], room }, view, scale, free, fair) {
+    const was = Math.hypot(x, y);
+    // Where it is already, a little less room will do.
+    const less = lead === a.list[0].id ? Math.min(0.95, 0.96 * room) : undefined;
+    if (was ? free(a.hx, a.hy) : fair(a.hx, a.hy, less)) return [a.hx, a.hy];
+    if (!was) return null;
+    const spot = (far) => [a.hx + (x / was) * far * scale, a.hy + (y / was) * far * scale];
+    const dry = ([u, v]) => this.world.high[node((u - view.x) / view.k, (v - view.y) / view.k)] > 0;
+    const good = (far, much) => free(...spot(far), much) && dry(spot(far));
+    // To the very edge of the free room, or it would go there by steps.
+    const edge = (no, yes) => {
+      for (let n = 0; n < 8; n++) {
+        const half = (no + yes) / 2;
+        if (good(half)) yes = half;
+        else no = half;
+      }
+      return yes;
+    };
+    // There is no need to go far around others for a place that is only just free.
+    for (let far = 10; far < was - 25; far += 5) if (good(far, 1.2)) return spot(far);
+    for (let off = 0; off < 130; off += 2) {
+      for (const far of off ? [was - off, was + off] : [was]) {
+        if (far <= 0 || far > Math.max(130, was) || !good(far)) continue;
+        if (far > was) return spot(edge(far - 2, far));
+        let close = far;
+        while (close > 2 && good(close - 2)) close -= 2;
+        return spot(close > 2 ? edge(close - 2, close) : close);
+      }
+      // Even in the water, where it only is because all else was worse.
+      if (!off && fair(...spot(was), less)) return spot(was);
+    }
     return null;
   }
 
-  draw(ctx, view, { pal, scale, clock, over, zoom }) {
+  // Where they are right now, as some are still on their way.
+  walk(view, scale, still) {
+    for (const a of this.armies) {
+      const { stand } = a;
+      if (!stand) continue;
+      if (still) stand.lag = [0, 0];
+      const [x, y] = stand.at.map((v, i) => (v + stand.lag[i]) * scale);
+      [a.x, a.y] = [a.hx + x, a.hy + y];
+      [stand.mx, stand.my] = [a.mx + x / view.k, a.my + y / view.k];
+    }
+  }
+
+  // What is under the pointer.
+  hit(x, y, scale) {
+    for (const b of this.battles) {
+      // The star, and its number.
+      const s = starry(b, scale);
+      const [u, v] = numbered(b);
+      if (Math.hypot(b.x - x, b.y - y) < 21 * s || (Math.abs(b.x + u * s - x) < 8 * s && Math.abs(b.y + v * s - y) < 7 * s)) return { type: 'battle', of: b };
+    }
+    for (const a of this.armies) if (x > a.x - 16 * scale * sized(a) && x < a.x + (flying(a) + 3) * scale && y < a.y + 10 * scale && y > a.y - 40 * scale * sized(a)) return { type: 'army', of: a };
+    for (const c of this.scouts) if (Math.abs(c.x - x) < 11 * scale && y < c.y + 5 * scale && y > c.y - 24 * scale) return { type: 'scout', of: c };
+    for (const f of this.flags) if (Math.abs(f.x + 4 * scale - x) < 9 * scale && y < f.y + 4 && y > f.y - 20 * scale) return { type: 'flag', of: f };
+    for (const t of this.tense) if (Math.hypot(t.x - x, t.y - y) < 8 * scale) return { type: 'tense', of: t };
+    return null;
+  }
+
+  draw(ctx, view, { pal, scale, clock, over, zoom, still = false, atop = () => {} }) {
     const now = Date.now();
+    this.whole = view.k / zoom;
     this.arrange(view, scale);
+    this.walk(view, scale, still);
     const at = (x, y) => [x * view.k + view.x, y * view.k + view.y];
+    const seen = (x, y, far = 90 * scale) => x > -far && y > -far && x < view.width + far && y < view.height + far;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    if (zoom > 1.7) for (const t of this.life.tense) this.tension(ctx, t, at, pal, scale);
-    this.traffic(ctx, at, pal, scale, clock, view);
-    for (const f of this.fires) {
-      const [x, y] = at(f.x, f.y - f.h);
-      const s = clamp((f.w * view.k) / 40, 0.6, 5);
-      glow(ctx, x, y, 24 * s, pal, 0.8 + 0.2 * Math.sin(clock * 3 + f.x));
-      plume(ctx, x, y, s, clock + f.x, pal);
+    for (const t of this.tense) {
+      const [a, b = a] = this.sides(t).houses.map((h) => this.color(h, pal));
+      if (seen(t.x, t.y)) crossed(ctx, t.x, t.y, scale, [a, b], pal, clock);
     }
-    for (const f of this.flags) pennant(ctx, f, this.color(f.house, pal), pal, scale, clock);
+    this.traffic(ctx, { at, seen, view, zoom, pal, scale, clock });
+    const smoke = this.fires.map((f) => blaze(ctx, f, view, pal, clock)).filter(Boolean);
+    if (smoke.length) atop(ctx, smoke);
+    for (const f of this.flags) if (seen(f.x, f.y)) pennant(ctx, f, this.color(f.house, pal), pal, scale, clock);
 
     // The road home, for the army under the pointer.
     if (over?.type === 'army') {
       for (const c of over.of.list.slice(0, 6)) {
-        const line = path(this.world.home, c.x, c.y).map((v, i) => v * view.k + (i % 2 ? view.y : view.x));
+        const line = path(this.world, c.x, c.y).map((v, i) => v * view.k + (i % 2 ? view.y : view.x));
         ctx.beginPath();
         ctx.moveTo(line[0], line[1]);
         for (let i = 2; i < line.length; i += 2) ctx.lineTo(line[i], line[i + 1]);
@@ -229,7 +456,7 @@ export class Muster {
       }
     }
 
-    for (const b of this.battles) this.charge(ctx, b, pal, scale);
+    for (const b of this.battles) this.charge(ctx, b, { pal, scale, clock, seen });
     for (const b of this.bursts) {
       const [x, y] = at(b.x, b.y);
       const k = 1 - (1 - b.t) ** 3;
@@ -243,8 +470,12 @@ export class Muster {
       }
       ctx.globalAlpha = 1;
     }
-    const all = [...this.scouts.map((c) => [c.y, () => scout(ctx, c, this.color(c.house, pal), pal, scale, clock, now)]), ...this.armies.map((a) => [a.y, () => camp(ctx, a, { color: this.color(a.house, pal), mark: this.sigil(a.house), pal, scale, clock, now, zoom })]), ...this.battles.map((b) => [b.y, () => fight(ctx, b, pal, scale, clock)])];
-    for (const [y, show] of all.sort((a, b) => a[0] - b[0])) if (y > -20 && y < view.height + 90) show();
+    const all = [
+      ...this.scouts.map((c) => [c, () => scout(ctx, c, this.color(c.house, pal), pal, scale, clock, now)]),
+      ...this.armies.map((a) => [a, () => camp(ctx, a, { color: this.color(a.house, pal), mark: this.sigil(a.house), pal, scale, clock, now, zoom })]),
+      ...this.battles.map((b) => [b, () => fight(ctx, b, pal, scale, clock, this.sides(b).houses.map((h) => this.color(h, pal)))]),
+    ];
+    for (const [, show] of all.filter(([o]) => seen(o.x, o.y)).sort((a, b) => a[0].y - b[0].y)) show();
     this.dragon(ctx, pal, scale, clock);
   }
 
@@ -273,94 +504,68 @@ export class Muster {
     ctx.restore();
     // Now and then it breathes on the battle.
     const breath = (clock % 8.5) / 1.7;
-    if (breath < 1) {
-      const [hx, hy] = [x + Math.cos(turn) * 21 * s, y + Math.sin(turn) * 21 * s];
-      const [dx, dy] = [prey.x - hx, prey.y - hy];
-      for (let i = 0; i < 22; i++) {
-        const t = ((i / 22 + breath * 2.2) % 1) * Math.min(1, breath * 3);
-        const wide = 15 * s * t;
-        ctx.globalAlpha = (1 - t) * 0.75 * Math.sin(Math.PI * breath);
-        ctx.fillStyle = ['#ffd76a', '#ee8420', '#c8391b'][i % 3];
-        ctx.beginPath();
-        ctx.arc(hx + dx * t + Math.sin(i * 7.7) * wide * 0.6, hy + dy * t + Math.cos(i * 5.1) * wide * 0.6, 1.5 * s + wide * 0.4, 0, TAU);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-    }
+    if (breath < 1) breathe(ctx, [x + Math.cos(turn) * 21 * s, y + Math.sin(turn) * 21 * s], [prey.x, prey.y], s, breath, clock, pal);
     wyrm(ctx, x, y, turn, s, beat, clock, pal.dragon, pal);
   }
 
-  // Two camps on the same files that would still merge cleanly.
-  tension(ctx, { sides, path: file }, at, pal, scale) {
-    const [a, b] = sides.map((id) => this.companies.get(id));
-    if (!a || !b || (this.only && a.house !== this.only && b.house !== this.only)) return;
-    const [x, y] = at(...this.find(file));
-    ctx.strokeStyle = pal.soft;
-    ctx.lineWidth = 1.3 * scale;
-    ctx.beginPath();
-    for (const s of [-1, 1]) {
-      ctx.moveTo(x - s * 7 * scale, y + 7 * scale);
-      ctx.lineTo(x + s * 7 * scale, y - 7 * scale);
-      ctx.lineTo(x + s * 3.6 * scale, y - 6.4 * scale);
-    }
-    ctx.stroke();
-  }
-
   // Arrows from the armies in a battle to where it is fought.
-  charge(ctx, b, pal, scale) {
+  charge(ctx, b, { pal, scale, clock, seen }) {
     for (const a of this.armies) {
       if (!a.list.some((c) => b.sides.has(c.id))) continue;
       const [dx, dy] = [b.x - a.x, b.y - a.y];
       const long = Math.hypot(dx, dy);
-      if (long < 64 * scale) continue;
+      if (long < 64 * scale || !seen((a.x + b.x) / 2, (a.y + b.y) / 2, long / 2 + 90 * scale)) continue;
       const [ux, uy] = [dx / long, dy / long];
       const bow = Math.min(60 * scale, long * 0.16);
-      const [sx, sy] = [a.x + ux * 24 * scale, a.y + uy * 20 * scale - 6 * scale];
-      const [ex, ey] = [b.x - ux * 25 * scale, b.y - uy * 25 * scale];
-      const [mx, my] = [(sx + ex) / 2 - uy * bow, (sy + ey) / 2 + ux * bow];
-      const line = [];
-      for (let i = 0; i <= 14; i++) {
-        const t = i / 14;
-        line.push((1 - t) ** 2 * sx + 2 * t * (1 - t) * mx + t * t * ex, (1 - t) ** 2 * sy + 2 * t * (1 - t) * my + t * t * ey);
-      }
-      // The longer the way, the more of it is left to the imagination.
-      const color = this.color(a.house, pal);
-      const ink = ctx.createLinearGradient(sx, sy, ex, ey);
-      const far = clamp((long / scale - 120) / 500, 0, 1);
-      ink.addColorStop(0, `${color}${far > 0.15 ? '00' : 'aa'}`);
-      ink.addColorStop(clamp(0.8 * far + 0.05, 0.05, 0.8), `${color}${far > 0.15 ? '12' : 'bb'}`);
-      ink.addColorStop(1, color);
-      ctx.fillStyle = ink;
-      ctx.globalAlpha = 0.7;
-      stroke(ctx, line, 5 * scale, { taper: 0.85, from: 0 });
-      const turn = Math.atan2(ey - my, ex - mx);
-      ctx.beginPath();
-      ctx.moveTo(ex + Math.cos(turn) * 7 * scale, ey + Math.sin(turn) * 7 * scale);
-      for (const s of [-1, 1]) ctx.lineTo(ex + Math.cos(turn + s * 2.2) * 9 * scale, ey + Math.sin(turn + s * 2.2) * 9 * scale);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      const large = signed(scale);
+      const from = [a.x + ux * 24 * scale, a.y + uy * 20 * scale - 6 * scale];
+      const to = [b.x - ux * 25 * large, b.y - uy * 25 * large];
+      const by = [(from[0] + to[0]) / 2 - uy * bow, (from[1] + to[1]) / 2 + ux * bow];
+      arrow(ctx, { from, by, to, far: clamp((long / scale - 120) / 500, 0, 1) }, this.color(a.house, pal), pal, large, clock);
     }
   }
 
-  // Carts on the busiest roads and ships on the ferries, going back and forth.
-  traffic(ctx, at, pal, scale, clock, view) {
+  // Draws what passes behind mountains, trees and houses without the part that they hide.
+  behind(ctx, mx, my, view, room, draw) {
+    const all = this.large.filter((f) => f.y > my && f.y - (f.h ?? f.w) < my && Math.abs(f.x - mx) < f.w / 2 + room);
+    if (room < 7) {
+      const gone = crowded(this.world, this.roads);
+      for (const f of within(this.world, { left: mx - room, top: my - room, right: mx + room, low: my })) if (BEHIND[f.type] >= room && !gone.has(f)) all.push(f);
+    }
+    const front = all.flatMap((f) => {
+      if (!this.screens.has(f)) this.screens.set(f, screens(f));
+      return this.screens.get(f).filter((s) => s.foot > my && s.top < my && s.left < mx + room && s.right > mx - room);
+    });
+    if (!front.length) return draw();
+    ctx.save();
+    const upright = ctx.getTransform();
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.k, view.k);
+    for (const { path } of front) ctx.clip(path, 'evenodd');
+    ctx.setTransform(upright);
+    draw();
+    ctx.restore();
+  }
+
+  // Carts on the busiest roads and ships on the ferries, going back and forth. They
+  // go as fast as they are large, or up close they would slide along.
+  traffic(ctx, { at, seen, view, zoom, pal, scale, clock }) {
+    this.gone += (clamp(clock - this.since, 0, 0.25) * (3 + 2.2 / zoom) * scale) / view.k;
+    this.since = clock;
     this.roads.forEach((r, i) => {
       if (r.worn < 0.42) return;
-      r.long ??= r.line.reduce((n, v, k) => (k % 2 || !k ? n : n + Math.hypot(v - r.line[k - 2], r.line[k + 1] - r.line[k - 1])), 0);
+      const { long } = (r.run ??= measured(r.line));
       for (let n = 0; n < (r.worn > 0.8 ? 2 : 1); n++) {
-        const go = (clock * 7) / r.long + i * 0.37 + n;
+        const go = this.gone / long + i * 0.37 + n;
         const there = Math.floor(go) % 2 === 0;
         const t = there ? go % 1 : 1 - (go % 1);
-        const [mx, my] = along(r.line, t);
-        const [nx] = along(r.line, clamp(t + (there ? 0.01 : -0.01), 0, 1));
+        const [mx, my] = spot(r.run, t * long);
         const [x, y] = at(mx, my);
-        if (x < -20 || y < -20 || x > innerWidth + 20 || y > view.height + 20) continue;
-        const wet = this.world.high[node(mx, my)] <= 0;
-        (wet ? boat : cart)(ctx, x, y, scale, nx < mx ? -1 : 1, clock + i, pal);
+        if (!seen(x, y, 20 * scale)) continue;
+        const [nx] = spot(r.run, (t + (there ? 0.01 : -0.01)) * long);
+        const wet = r.ferries.some(([from, to]) => t * long > from && t * long < to);
+        this.behind(ctx, mx, my, view, (22 * scale) / view.k, () => (wet ? boat : cart)(ctx, x, y, scale, nx < mx ? -1 : 1, clock + i, pal));
       }
     });
   }
 }
-
-export { HOUR, clamp };

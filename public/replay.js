@@ -2,30 +2,27 @@
 // second or so, and here they fade into each other, with the work of those days
 // flying out from the capital.
 
-import { glow, plume } from './camps.js';
-import { HOUR, clamp } from './muster.js';
+import { HIGH, WIDE, node } from './grid.js';
+import { HOUR, blaze } from './muster.js';
 import { dated, name as nameOf } from './names.js';
+import { TAU, clamp } from './numbers.js';
 import { dateline } from './ornaments.js';
 import { pace } from './past.js';
-import { HIGH, WIDE, node } from './world.js';
+import { density } from './sheets.js';
 
 const FLIGHT = 0.85; // seconds that a banner is on its way
 const RING = 0.95; // seconds that a landing can be seen
 const SEASON = 14 * 24 * HOUR; // how far back the houses are counted
-const TAU = 2 * Math.PI;
 const SPEEDS = [1, 2, 4, 0.5];
 
 const $ = (id) => document.getElementById(id);
-const make = (tag, text, kind) => {
-  const e = document.createElement(tag);
-  if (kind) e.className = kind;
-  if (text) e.textContent = text;
-  return e;
-};
+// Gives back the memory of a picture, and of the names that go over it.
+const done = (p) => [p, ...p.above].forEach((o) => o.picture.close());
 const short = (at, more = {}) => new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', ...more });
 
 // `host` tells how the map is looked at: view, fit, pal, scale, moon, names,
-// muster and still. `onclose` is called when the present is to come back.
+// muster and still. `onclose` is called when the present is to come back, and
+// `ready` tells whether it is there.
 export class Replay {
   on = false;
   playing = false;
@@ -117,13 +114,13 @@ export class Replay {
     }
     const at = this.asked.findIndex((a) => a.id === picture.id);
     const [asked] = at < 0 ? [] : this.asked.splice(at, 1);
-    if (!asked || !this.on) return picture.picture.close();
+    if (!asked || !this.on) return done(picture);
     this.took += (picture.took - this.took) * 0.3;
     const p = { ...asked, ...picture };
     if (asked.stale) {
       // Better than nothing while the right one is being drawn.
       if (!this.last || Math.abs(p.s - this.head) < Math.abs(this.last.s - this.head)) this.keep(p);
-      else p.picture.close();
+      else done(p);
       if (!this.asked.length && !this.pictures.length) this.ask(this.head);
     } else {
       if (this.last) this.keep(null);
@@ -134,7 +131,7 @@ export class Replay {
   }
 
   keep(p) {
-    this.last?.picture.close();
+    if (this.last) done(this.last);
     this.last = p;
   }
 
@@ -155,7 +152,7 @@ export class Replay {
     if (!this.on || !this.shown) return;
     for (const a of this.asked) a.stale = true;
     const now = this.pictures.findLast((p) => p.s <= this.head) ?? this.pictures[0];
-    for (const p of this.pictures) if (p !== now) p.picture.close();
+    for (const p of this.pictures) if (p !== now) done(p);
     if (now) this.keep(now);
     this.pictures = [];
     if (this.asked.length < 2) this.ask(this.head);
@@ -170,7 +167,7 @@ export class Replay {
     this.asked.push(a);
     const only = this.host.muster.only ? this.annals.houses.indexOf(this.host.muster.only) : null;
     // While it plays, a machine that is slow at this gets smaller pictures.
-    const dpr = Math.min(devicePixelRatio || 1, this.playing && this.took > 420 ? 1.25 : 2);
+    const dpr = this.playing && this.took > 420 ? Math.min(density(), 1.25) : density();
     this.scribe.postMessage({ draw: { ...a, at: p.at(s), half: this.half, only, dpr, fit: host.fit(), moon: host.moon(), names: host.names() } });
   }
 
@@ -188,6 +185,7 @@ export class Replay {
   }
   // By a month at a time.
   step(way) {
+    if (!this.shown) return;
     const at = new Date(this.pace.at(this.head) * 1000);
     at.setMonth(at.getMonth() + way);
     this.seek(this.pace.when(at / 1000));
@@ -200,7 +198,7 @@ export class Replay {
       const end = this.pictures.at(-1)?.s;
       if (end !== undefined) this.head = Math.min(this.head + dt * this.speed, Math.max(this.head, end));
     }
-    while (this.pictures.length > 1 && this.pictures[1].s <= this.head) this.pictures.shift().picture.close();
+    while (this.pictures.length > 1 && this.pictures[1].s <= this.head) done(this.pictures.shift());
     if (this.playing) {
       const ahead = this.pictures.length + this.asked.length;
       const from = Math.max(this.pictures.at(-1)?.s ?? this.head, ...this.asked.filter((a) => !a.stale).map((a) => a.s));
@@ -223,16 +221,24 @@ export class Replay {
     document.body.classList.remove('past');
     $('annals').className = '';
     this.host.onclose(was);
-    this.canvas.classList.remove('on');
     const { scribe, pictures = [] } = this;
     [this.scribe, this.pictures, this.asked] = [null, [], []];
     scribe?.terminate();
-    // The last picture stays until it has faded away.
-    setTimeout(() => {
-      for (const p of pictures) p.picture.close();
-      if (!this.on) this.canvas.width = this.canvas.height = 1;
-    }, 1200);
     this.last = null;
+    const clear = () => {
+      pictures.forEach(done);
+      if (!this.on) this.canvas.width = this.canvas.height = 1;
+    };
+    // The last picture stays until the present is ready behind it, unless one
+    // moves on, and then fades away.
+    const [seen, until] = [this.host.view(), performance.now() + 1500];
+    const fade = () => {
+      if (this.on) return clear();
+      if (this.host.view() === seen && !this.host.ready() && performance.now() < until) return setTimeout(fade, 40);
+      this.canvas.classList.remove('on');
+      setTimeout(clear, 1200);
+    };
+    setTimeout(fade, 40);
   }
 
   // ---- What moves ----
@@ -240,26 +246,26 @@ export class Replay {
   draw(ctx, { scale, clock }) {
     const { canvas, host } = this;
     const view = host.view();
-    const dpr = Math.min(2, devicePixelRatio || 1);
+    const dpr = density();
     const [w, h] = [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)];
     if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
     const land = canvas.getContext('2d', { alpha: false });
     land.setTransform(dpr, 0, 0, dpr, 0, 0);
     const pal = host.pal();
-    const paint = (p) => {
+    // What was drawn from elsewhere is moved to where one is now.
+    const paint = (to, p, { picture, x = 0, y = 0, width, height } = p) => {
       const k = view.k / p.view.k;
-      land.drawImage(p.picture, view.x - p.view.x * k, view.y - p.view.y * k, p.width * k, p.height * k);
+      to.drawImage(picture, view.x + (x - p.view.x) * k, view.y + (y - p.view.y) * k, width * k, height * k);
     };
     const [a, b] = this.pictures.length ? this.pictures : [this.last];
     if (!a) return;
     land.globalAlpha = 1;
     land.fillStyle = pal.sheet;
     land.fillRect(0, 0, innerWidth, innerHeight);
-    paint(a);
-    if (b && b.s > a.s) {
-      land.globalAlpha = clamp((this.head - a.s) / (b.s - a.s), 0, 1);
-      if (land.globalAlpha > 0) paint(b);
-    }
+    paint(land, a);
+    const part = b && b.s > a.s ? clamp((this.head - a.s) / (b.s - a.s), 0, 1) : 0;
+    land.globalAlpha = part;
+    if (part) paint(land, b);
     if (host.names()) {
       const many = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
       land.save();
@@ -272,12 +278,15 @@ export class Replay {
 
     const at = (x, y) => [x * view.k + view.x, y * view.k + view.y];
     ctx.lineJoin = ctx.lineCap = 'round';
-    for (const f of a.fires) {
-      const [x, y] = at(f.x, f.y - f.h);
-      const s = clamp((f.w * view.k) / 40, 0.6, 5);
-      glow(ctx, x, y, 24 * s, pal, 0.8 + 0.2 * Math.sin(clock * 3 + f.x));
-      plume(ctx, x, y, s, clock + f.x, pal);
+    for (const f of a.fires) blaze(ctx, f, view, pal, clock);
+    // Names can be read through the smoke.
+    ctx.globalCompositeOperation = 'source-atop';
+    for (const [p, much] of [[a, 1], [b, part]]) {
+      ctx.globalAlpha = much;
+      if (much) for (const o of p.above) paint(ctx, p, o);
     }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
     if (host.still()) return;
     const { times, x, y, many, head, speed } = this;
     const only = host.muster.only;

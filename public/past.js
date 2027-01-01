@@ -2,9 +2,11 @@
 // on an island of its own if all of its folder is gone. Where files were alive
 // there was land, so the realm rises from the sea in the places it still has.
 
-import { dice, hash, noise } from './noise.js';
+import { CELL, COLS, HIGH, ROWS, WIDE, contour, crinkle, distance, node, patches, scaled, soften } from './grid.js';
 import { lay, name as nameOf } from './names.js';
-import { CELL, COLS, HIGH, ROWS, WIDE, build, clamp, cliffs, contour, crinkle, distance, node, patches, realmOf, scaled, soften } from './world.js';
+import { dice, hash, noise } from './noise.js';
+import { clamp } from './numbers.js';
+import { build, cliffs, realmOf } from './world.js';
 
 const DAY = 86400; // all times here are in seconds
 const SHORE = 13; // land around a file that stands alone
@@ -75,7 +77,12 @@ export class Past {
     const clear = (l) => !SIGHTS.has(l.type) || (l.type !== 'sea' || l.y < 1080) && !isles.some((o) => Math.hypot(o.x - l.x, o.y - l.y) < o.r + 26 + (l.w ?? 2 * l.size) / 2);
     this.names = [...labels.list.filter(clear), ...names];
     const ids = new Map(this.provinces.map((p) => [p.path, p.id]));
-    for (const l of this.names) if (l.rows) l.home = ids.get(l.path);
+    for (const l of this.names) {
+      if (!l.rows) continue;
+      l.home = ids.get(l.path);
+      // Most names stand on dry land, and a few of them beside it.
+      l.dry = this.footing(l, (x, y) => world.high[node(x, y)] > 0);
+    }
 
     // A stream without the river it runs into would end nowhere.
     this.into = world.rivers.map((r) => {
@@ -93,6 +100,11 @@ export class Past {
     for (const o of this.owner) if (o >= 0) this.room[o]++;
     this.reset();
     this.events = this.tell();
+  }
+
+  // On how much dry land a name stands, from none to three.
+  footing({ x, y, w }, dry) {
+    return [-0.3, 0, 0.3].filter((k) => dry(x + k * w, y)).length;
   }
 
   // The most each file ever weighed, and how many of each lost folder there
@@ -249,7 +261,7 @@ export class Past {
   // The map at a moment, in the form that the land is drawn from.
   frame(at, half = 5 * DAY, only = null) {
     this.go(at, half);
-    const { world, size, site, x, y } = this;
+    const { world, size, site, x } = this;
     const tall = new Float32Array(x.length).fill(-1); // the largest file on each site
     const counts = new Int32Array(this.provinces.length);
     let files = 0;
@@ -322,8 +334,9 @@ export class Past {
       }
       if (!l.rows) return true;
       if (!counts[l.home] || share(l.home) <= 0.3) return false;
-      // The name of an island may be written beside it.
-      return this.provinces[l.home].lost || [-0.3, 0, 0.3].filter((k) => dry(l.x + k * l.w, l.y)).length > 1;
+      // There has to be something to write on, but no more than there is today. The name
+      // of an island may be written beside it.
+      return this.provinces[l.home].lost || this.footing(l, dry) >= Math.min(2, l.dry);
     };
 
     return {

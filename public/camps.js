@@ -1,31 +1,37 @@
 // What moves on the land: camps, banners, battles, carts and a dragon. They are
 // drawn in units of their own, `scale` pixels each. A person is 6.75 tall.
 
+import { along } from './grid.js';
 import { dice, hash } from './noise.js';
-import { Eye, lash, speck, spread, trace } from './pen.js';
-import { along } from './world.js';
+import { TAU, clamp, mix } from './numbers.js';
+import { Eye, channels, lash, speck, spread, stroke, trace } from './pen.js';
 
 const HOUR = 36e5;
-const TAU = 2 * Math.PI;
 
-const mix = (a, b, t) => a + (b - a) * t;
-const clamp = (v, low = 0, high = 1) => Math.max(low, Math.min(high, v));
 const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
 
 // Up to here everything is drawn as a small sign, in a few strokes. Any closer,
 // and there is more and more to see.
 const CLOSE = 1.4;
 
+// In a large window everything is drawn larger, and what is a sign elsewhere is still
+// one there. So a unit counts for less in it than in windows of the usual size.
+function unit(ctx) {
+  const m = ctx.getTransform();
+  return 0.88 / clamp(Math.min(ctx.canvas.width / m.a / 1500, ctx.canvas.height / m.d / 940), 0.88, 2);
+}
+
 // The eye for things that are drawn at `s`, when everything on the map is drawn at
 // `scale`: large ones do not show more than small ones. Their lines stay nearly as
 // thin as they are from afar. `near` goes from 0 to 1 as signs become drawings, and
 // `rests` tells for how long the map has neither grown nor shrunk.
-function sight(s, scale = s, clock = 0) {
+function sight(s, scale = s, clock = 0, one = 1) {
   const eye = new Eye(s, s, { dim: s / scale });
-  const more = Math.max(1, scale / CLOSE);
+  const more = Math.max(1, (scale * one) / CLOSE);
   eye.pen = (1 + 0.2 * Math.log(more)) / more;
   eye.hair = 0.44 * eye.px; // any thicker, and it takes ten times as long
-  eye.near = eye.see(1, CLOSE, 2);
+  eye.one = one;
+  eye.near = eye.see(one, CLOSE, 2);
   eye.rests = eye.near ? resting(scale, clock) : 0;
   return eye;
 }
@@ -38,7 +44,7 @@ let [beat, times] = [0, 0];
 function resting(scale, clock) {
   const now = clock % 1;
   if (!now) return Infinity;
-  if (Math.abs(now - beat) > 1e-6) [beat, times, made] = [now, times + 1, 0];
+  if (Math.abs(now - beat) > 1e-6) [beat, times, spent] = [now, times + 1, 0];
   const key = scale.toFixed(3);
   const last = since.get(key);
   const from = last && times - last.at < 3 ? last.from : times;
@@ -90,12 +96,13 @@ function picture(size, [left, top, right, low], way, draw) {
 const kept = new Map();
 const ROOM = 8e6; // how many pixels they may take together
 let taken = 0;
-let made = 0; // how many are new at this moment
+let spent = 0; // milliseconds that new ones took at this moment
 
 // Puts something down at whole pixels, where it is sharp. It is drawn once, in a box
 // around its spot, and that picture is kept. While the map grows or shrinks it is
 // stretched, until it is too far off or the map has come to rest, as it would take
-// far too long to draw everybody anew each time, and only a few become new at once.
+// far too long to draw everybody anew each time. Only a few become new at once, and
+// whoever is not there yet comes a moment later.
 function put(ctx, eye, name, x, y, box, draw, way = 1) {
   const m = ctx.getTransform();
   const size = m.a;
@@ -108,13 +115,15 @@ function put(ctx, eye, name, x, y, box, draw, way = 1) {
   // Sizes that should be the same can differ in their last digits.
   const same = Math.abs(off - 1) < 0.001;
   const worn = !same && (off < 0.5 || off > 1.6 || eye.rests > 2);
-  const fresh = !p || (worn && (made < 8 || eye.rests === Infinity));
+  const fresh = (!p && spent < 8) || (worn && spent < 4) || (!same && eye.rests === Infinity);
   if (fresh) {
+    const began = performance.now();
     taken -= p?.room ?? 0;
     p = picture(size, box, way, draw);
     taken += p.room;
-    made++;
+    spent += performance.now() - began;
   }
+  if (!p) return;
   // The last one used is the last to go.
   kept.delete(key);
   kept.set(key, p);
@@ -201,7 +210,7 @@ function fine(ctx, seen, pal, eye, draw, width = 1) {
 
 // Something between two colors.
 function between(a, b, t) {
-  const [p, q] = [a, b].map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
+  const [p, q] = [channels(a), channels(b)];
   return `rgb(${p.map((v, i) => Math.round(mix(v, q[i], t)))})`;
 }
 const paint = (name, color, pal) => ({ cloth: color, pale: between(pal.soft, pal.card, 0.5) })[name] ?? pal[name] ?? name;
@@ -274,7 +283,7 @@ function limb(ctx, a, b, c, [p, q, r]) {
 function stick(ctx, line, width, pal, eye, wood = pal.soft) {
   const w = Math.max(width, 0.55 * eye.pen);
   ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = w + 0.7 * eye.px * clamp(eye.k - CLOSE);
+  ctx.lineWidth = w + 0.7 * eye.px * clamp(eye.k * eye.one - CLOSE);
   ctx.beginPath();
   trace(ctx, line);
   ctx.stroke();
@@ -885,16 +894,18 @@ function shine(ctx, x, y, r, pal, much, eye) {
     light(canvas.getContext('2d'), 128, 128, 128, pal, 1);
     lights.set(pal.glow, canvas);
   }
-  const size = r * eye.k;
-  const far = (size < 100 ? size : Math.min(260, 100 * (size / 100) ** 0.6)) / eye.k;
+  const one = eye.k * eye.one;
+  const size = r * one;
+  const far = (size < 100 ? size : Math.min(260, 100 * (size / 100) ** 0.6)) / one;
   ctx.globalAlpha = clamp(much);
   ctx.drawImage(canvas, x - far, y - far, 2 * far, 2 * far);
   ctx.globalAlpha = 1;
 }
 
 export function glow(ctx, x, y, r, pal, much) {
-  if (r < 60) light(ctx, x, y, r, pal, much);
-  else shine(ctx, x, y, r, pal, much, sight(1));
+  const eye = sight(1, 1, 0, unit(ctx));
+  if (r * eye.one < 60) light(ctx, x, y, r, pal, much);
+  else shine(ctx, x, y, r, pal, much, eye);
 }
 
 const HOT = ['#c8391b', '#ee8420', '#ffd76a'];
@@ -981,7 +992,7 @@ function smoke(ctx, x, y, r, clock, much, pal, eye) {
 }
 
 function fire(ctx, x, y, r, clock, pal, eye) {
-  const much = eye.see(1, CLOSE, 2.4);
+  const much = eye.see(eye.one, CLOSE, 2.4);
   // Smoke first, drifting off to the right.
   ctx.fillStyle = pal.soft;
   if (much < 1) for (let i = 0; i < 4; i++) {
@@ -1069,7 +1080,7 @@ function kettle(ctx, pal, eye) {
 
 // The road to the capital is cut: this will not merge as it stands.
 export function cross(ctx, x, y, r, pal) {
-  const near = clamp((r - 10) / 8);
+  const near = clamp((r * unit(ctx) - 10) / 8);
   const thin = mix(1, 0.72, near);
   for (const [w, color] of [[5.2, pal.card], [2.6, pal.blood]]) {
     if (near && color === pal.blood) break;
@@ -1154,7 +1165,7 @@ export function sigil(ctx, kind, x, y, r, color, { pal, eye } = {}) {
     } else for (let i = 0; i < rays * 2; i++) ctx.lineTo(...spike(i, i % 2 ? low : 1));
     ctx.closePath();
   }
-  const near = eye ? eye.see(r, 10, 18) : 0;
+  const near = eye ? Math.min(eye.near, eye.see(r, 10, 18)) : 0;
   if (near) {
     // The needle went around it, first on the outside.
     ctx.strokeStyle = pal.ink;
@@ -1260,7 +1271,7 @@ function weave({ long, lift, beat, age }, near) {
 
 function banner(ctx, b, color, pal, eye) {
   const { long, mark, many, age } = b;
-  const near = eye.see(1, CLOSE, 2.3);
+  const near = eye.see(eye.one, CLOSE, 2.3);
   const cloth = weave(b, near);
   const { y } = cloth;
   const edge = () => {
@@ -1707,7 +1718,7 @@ function pitch(ctx, [x, y, r], seed, color, pal, beat, eye, tag) {
 export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom }) {
   const n = a.list.length;
   const s = scale * Math.min(1.7, 1 + 0.14 * Math.log2(n));
-  const eye = sight(s, scale, clock);
+  const eye = sight(s, scale, clock, unit(ctx));
   const { near } = eye;
   const newest = Math.max(...a.list.map((c) => c.at));
   const age = (now - newest) / HOUR;
@@ -1787,7 +1798,7 @@ export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom }) {
 export function pennant(ctx, f, color, pal, scale, clock) {
   const { x, y } = f;
   const s = scale * (1 + 0.1 * Math.min(6, f.list.length - 1));
-  const eye = sight(s, scale, clock);
+  const eye = sight(s, scale, clock, unit(ctx));
   const { near } = eye;
   const tip = 11.8 + Math.sin(clock * 2 + x) * 0.8;
   if (!near) {
@@ -1934,7 +1945,7 @@ function wanderer(ctx, color, pal, eye) {
   ctx.save();
   ctx.translate(-0.3, -12.6);
   ctx.scale(2.9, 2.9);
-  const big = sight(eye.k * 2.9, (eye.k * 2.9) / eye.dim);
+  const big = sight(eye.k * 2.9, (eye.k * 2.9) / eye.dim, 0, eye.one);
   big.pen *= 1.35;
   face(ctx, { hat: 'hood', beard: 'grey' }, color, pal, big);
   ctx.restore();
@@ -1966,7 +1977,7 @@ export function scout(ctx, { x, y, list }, color, pal, scale, clock, now) {
   const age = (now - Math.max(...list.map((c) => c.at))) / HOUR;
   const lit = age < 1;
   const s = scale * 1.15;
-  const eye = sight(s, scale, clock);
+  const eye = sight(s, scale, clock, unit(ctx));
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -2264,7 +2275,7 @@ function dust(ctx, list, tint, pal, eye) {
 // The fight itself. The people in it are as large as those in the camps.
 function melee(ctx, n, seed, colors, clock, pal, eye, scale) {
   const unit = scale / eye.k;
-  const people = sight(scale, scale, clock);
+  const people = sight(scale, scale, clock, eye.one);
   const all = [];
   // Where something is on the field, in the units of its people.
   const show = (x, y, draw) => all.push([y, () => asDrawn(ctx, eye.near, () => draw(x / unit, y / unit), speck(seed, x))]);
@@ -2377,22 +2388,33 @@ function blade(ctx, near, eye) {
   });
 }
 
+// How much larger a battle is drawn the more take part in it. The sign over it and the
+// arrows there hardly grow once one sees who fights, or they would hide what it is for.
+const fierce = (b) => Math.min(1.6, 0.86 + 0.09 * b.sides.size);
+export const signed = (scale) => scale / (1 + 0.3 * Math.max(0, scale - 1.9));
+export const starry = (b, scale) => fierce(b) * signed(scale);
+
+// Where the number of those who fight stands, next to the star over them.
+export const numbered = (b) => (b.aside ? [31, 5] : [0, 25]);
+
 // Swords over a burst, with fires around it that never go out. Up close one sees
 // who fights. They wear the colors of their `houses`, if those are known, and
 // when a house fights itself its other side wears plain cloth.
 export function fight(ctx, b, pal, scale, clock, houses = []) {
   const n = b.sides.size;
-  const s = scale * Math.min(1.6, 0.86 + 0.09 * n);
-  const eye = sight(s, scale);
+  const [field, sign] = [scale * fierce(b), starry(b, scale)];
+  const [wide, eye] = [field, sign].map((s) => sight(s, scale, 0, unit(ctx)));
   const { near } = eye;
   const seed = Math.round(b.mx * 31 + b.my);
   ctx.save();
   ctx.translate(b.x, b.y);
-  ctx.scale(s, s);
+  ctx.scale(field, field);
   if (near && !inSight(ctx, [-56, -52, 60, 46])) return ctx.restore();
-  (near ? shine : light)(ctx, 0, 0, 44, pal, 0.85 + 0.15 * Math.sin(clock * 5 + b.mx), eye);
-  fire(ctx, -15, 11, 5, clock + 1.3, pal, eye);
-  fire(ctx, 15, 12, 6, clock + 4.1, pal, eye);
+  (near ? shine : light)(ctx, 0, 0, 44, pal, 0.85 + 0.15 * Math.sin(clock * 5 + b.mx), wide);
+  fire(ctx, -15, 11, 5, clock + 1.3, pal, wide);
+  fire(ctx, 15, 12, 6, clock + 4.1, pal, wide);
+  ctx.save();
+  ctx.scale(sign / field, sign / field);
   const roll = dice(seed);
   const rays = [];
   for (let i = 0; i < 22; i++) {
@@ -2436,8 +2458,10 @@ export function fight(ctx, b, pal, scale, clock, houses = []) {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  ctx.restore();
   const colors = houses.length > 1 ? houses : [houses[0] ?? pal.red, pal.soft];
-  if (near) melee(ctx, n, seed, colors, clock, pal, eye, scale);
+  if (near) melee(ctx, n, seed, colors, clock, pal, wide, scale);
+  ctx.scale(sign / field, sign / field);
   ctx.font = '13px Uncial';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -2446,14 +2470,14 @@ export function fight(ctx, b, pal, scale, clock, houses = []) {
     ctx.globalAlpha = near;
     ctx.lineWidth += 2 * eye.px;
     ctx.strokeStyle = pal.ink;
-    ctx.strokeText(n, 0, 25);
+    ctx.strokeText(n, ...numbered(b));
     ctx.globalAlpha = 1;
     ctx.lineWidth -= 2 * eye.px;
   }
   ctx.strokeStyle = pal.card;
-  ctx.strokeText(n, 0, 25);
+  ctx.strokeText(n, ...numbered(b));
   ctx.fillStyle = pal.blood;
-  ctx.fillText(n, 0, 25);
+  ctx.fillText(n, ...numbered(b));
   ctx.restore();
 }
 
@@ -2504,6 +2528,145 @@ function engrave(ctx, rays, near, pal, eye) {
   ctx.closePath();
   ctx.stroke();
   ctx.globalAlpha = 1;
+}
+
+// The way an army takes to a battle, as old plans show it: an arrow that bends, and
+// of which much is left to the imagination if it comes from `far`, which goes from 0
+// to 1. Up close it is a ribbon, and the barbs on it move on to the battle.
+export function arrow(ctx, { from: [ax, ay], by: [bx, by], to: [cx, cy], far }, color, pal, scale, clock) {
+  const eye = sight(scale, scale, 0, unit(ctx));
+  const { near } = eye;
+  const at = (t) => [(1 - t) ** 2 * ax + 2 * t * (1 - t) * bx + t * t * cx, (1 - t) ** 2 * ay + 2 * t * (1 - t) * by + t * t * cy];
+  const turn = Math.atan2(cy - by, cx - bx);
+  // Up close it would be a wire across the land, so only its last stretch is left.
+  const long = Math.hypot(cx - ax, cy - ay);
+  const close = far * near;
+  const turns = mix(clamp(0.8 * far + 0.05, 0.05, 0.8), Math.max(0.8, 1 - (330 * scale) / long), close);
+  const faint = Math.round(0x12 * (1 - close)).toString(16).padStart(2, '0');
+  const fading = (tint, first, next, last = '') => {
+    const ink = ctx.createLinearGradient(ax, ay, cx, cy);
+    for (const [t, much] of [[0, far > 0.15 ? '00' : first], [turns, far > 0.15 ? faint : next], [1, last]]) ink.addColorStop(t, tint + much);
+    return ink;
+  };
+  const many = near ? 48 : 14;
+  ctx.fillStyle = fading(color, 'aa', 'bb');
+  ctx.globalAlpha = 0.7;
+  stroke(ctx, Array.from({ length: many + 1 }, (_, i) => at(i / many)).flat(), 5 * scale, { taper: 0.85, from: 0 });
+  asSign(ctx, near, () => {
+    ctx.globalAlpha *= 0.7;
+    ctx.beginPath();
+    for (const [a, r] of [[0, 7], [-2.2, 9], [2.2, 9]]) ctx.lineTo(cx + Math.cos(turn + a) * r * scale, cy + Math.sin(turn + a) * r * scale);
+    ctx.closePath();
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  if (!near) return;
+  // Its edges and the barbs, as far as they are on the page.
+  const m = ctx.getTransform();
+  const [w, h, room] = [ctx.canvas.width / m.a, ctx.canvas.height / m.d, 12 * scale];
+  const shown = ([x, y]) => x > -room && x < w + room && y > -room && y < h + room;
+  const seen = Array.from({ length: 65 }, (_, i) => i / 64).filter((t) => shown(at(t)));
+  if (!seen.length) return;
+  const [first, last] = [Math.max(0.01, seen[0] - 1 / 64), Math.min(1, seen.at(-1) + 1 / 64)];
+  // A spot on it, `v` of the way from its middle to its edge.
+  const on = (t, v) => {
+    const [x, y] = at(t);
+    const [dx, dy] = [(1 - t) * (bx - ax) + t * (cx - bx), (1 - t) * (by - ay) + t * (cy - by)];
+    const k = (v * 2.5 * scale * (0.15 + 0.85 * Math.sin(Math.PI * t))) / (Math.hypot(dx, dy) || 1);
+    return [x - dy * k, y + dx * k];
+  };
+  ctx.globalAlpha = near;
+  ctx.strokeStyle = fading(pal.ink, '44', '77', 'bb');
+  ctx.lineWidth = 0.42 * eye.pen * scale;
+  ctx.beginPath();
+  for (const v of [-1, 1]) for (let i = 0; i <= 40; i++) ctx[i ? 'lineTo' : 'moveTo'](...on(mix(first, last, i / 40), v));
+  ctx.stroke();
+  const barbs = Math.max(1, Math.round(long / (7 * scale)));
+  const back = (2.3 * scale) / long;
+  const gone = (clock * 0.5) % 1;
+  ctx.strokeStyle = fading(pal.ink, '33', '66', '99');
+  ctx.beginPath();
+  for (let i = Math.floor(first * barbs); i <= last * barbs; i++) {
+    const t = (i + gone) / barbs;
+    if (t < 0.05 || t > 0.985) continue;
+    ctx.moveTo(...on(t - back, -0.9));
+    ctx.quadraticCurveTo(...on(t - 0.2 * back, -0.5), ...on(t, 0));
+    ctx.quadraticCurveTo(...on(t - 0.2 * back, 0.5), ...on(t - back, 0.9));
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // One half of the head lies in shade.
+  if (!shown([cx, cy])) return;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(turn);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = near;
+  const head = path(soft, [8.4, 0, 8.4, 0, 1, 1.9, -6.4, 7.9, -6.4, 7.9, -4, 3, -4, -3, -6.4, -7.9, -6.4, -7.9, 1, -1.9]);
+  form(ctx, head, color, pal, eye, 0.6);
+  within(ctx, head, () => fine(ctx, near, pal, eye, () => {
+    const low = Math.cos(turn) < 0 ? -1 : 1;
+    trace(ctx, [7.2, 0, -4, 0]);
+    for (let u = 6; u > -4.5; u -= 0.55) trace(ctx, [u, 0.1 * low, u - 1.4, low * (0.1 + 0.46 * (7.6 - u) * (0.74 + 0.24 * speck(u, 9)))]);
+  }, 1.4));
+  ctx.restore();
+}
+
+// Two spears crossed in the ground: two camps are at work on the same thing, and it
+// would still fit together.
+export function crossed(ctx, x, y, scale, colors, pal, clock) {
+  const eye = sight(scale, scale, clock, unit(ctx));
+  const { near } = eye;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  asSign(ctx, near, () => {
+    ctx.strokeStyle = pal.soft;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    for (const s of [-1, 1]) trace(ctx, [-7 * s, 7, 7 * s, -7, 3.6 * s, -6.4]);
+    ctx.stroke();
+  });
+  asDrawn(ctx, near, () => put(ctx, eye, `crossed ${colors} ${pal.ink}`, 0, 0, [-9.6, -10.6, 11, 9], (pen) => spears(pen, colors, pal, eye)));
+  ctx.restore();
+}
+
+function spears(ctx, colors, pal, eye) {
+  shadow(ctx, -1, 7.2, 8, pal, eye);
+  [-1, 1].forEach((side, i) => {
+    stick(ctx, [-6.6 * side, 7.2, 6.2 * side, -6.2], 0.5, pal, eye);
+    ctx.save();
+    ctx.translate(6.2 * side, -6.2);
+    ctx.rotate(side * 0.762);
+    ctx.scale(1.9, 1.9);
+    // Each carries the color of its house below the blade.
+    form(ctx, path(soft, [0, 0.4, 0, 0.4, 1.5 * side, 0.7, 2.7 * side, 0.3, 2.7 * side, 0.3, 2.2 * side, 0.95, 2.9 * side, 1.5, 2.9 * side, 1.5, 1.4 * side, 1.7, 0, 1.6, 0, 1.6]), colors[i], pal, eye, 0.4);
+    const [line, marks] = BLADES.spear;
+    form(ctx, path(soft, line), pal.card, pal, eye, 0.4);
+    fine(ctx, eye.see(1.6, 4, 7), pal, eye, () => {
+      for (const m of marks) bend(ctx, m);
+      for (const v of [0.8, 1.2]) bend(ctx, [0.3 * side, v, 1.3 * side, v + 0.22, 2.2 * side, v - 0.06]);
+    });
+    ctx.restore();
+  });
+  // A rope holds them together, and grass has grown around their feet.
+  const w = 0.5;
+  for (const turn of [0.762, -0.762]) {
+    ctx.save();
+    ctx.translate(-0.2, 0.5);
+    ctx.rotate(turn);
+    form(ctx, path((p) => p.rect(-w, -0.62, 2 * w, 1.24)), pal.card, pal, eye, 0.36);
+    fine(ctx, eye.see(1, 4, 7), pal, eye, () => {
+      for (const v of [-0.3, 0, 0.3]) trace(ctx, [-w, v, w, v]);
+    });
+    ctx.restore();
+  }
+  fine(ctx, 1, pal, eye, () => {
+    for (const side of [-1, 1]) for (let i = 0; i < 7; i++) {
+      const at = -6.7 * side - 0.9 + i * 0.3;
+      trace(ctx, [at, 7.5, at + (i - 3) * 0.16, 7.5 - 0.6 - 0.7 * speck(i, side + 5)]);
+    }
+  }, 1.3);
 }
 
 // A curved shape that gets thinner: a horn, a claw or a bone. It goes around the
@@ -2624,7 +2787,7 @@ function claws(ctx, w, near) {
 
 // Seen from above, with its head to the right before it is turned.
 export function wyrm(ctx, x, y, turn, s, beat, clock, color, pal) {
-  const eye = sight(s, s / 1.26);
+  const eye = sight(s, s / 1.26, 0, unit(ctx));
   const { near } = eye;
   if (near && !inSight(ctx, [x - 48 * s, y - 48 * s, x + 48 * s, y + 48 * s])) return;
   const open = 0.74 + 0.26 * beat;
@@ -2893,6 +3056,84 @@ function skull(ctx, x, y, clock, near, color, pal, eye) {
   ctx.restore();
 }
 
+// What the dragon breathes, from its mouth to where it looks: `s` is its size, and
+// `t` goes from 0 to 1 while it lasts.
+export function breathe(ctx, [x, y], [tx, ty], s, t, clock, pal) {
+  const eye = sight(s, s / 1.26, 0, unit(ctx));
+  const { near } = eye;
+  const [dx, dy] = [tx - x, ty - y];
+  const [reach, strong] = [Math.min(1, t * 3), Math.sin(Math.PI * t)];
+  if (near < 1) for (let i = 0; i < 22; i++) {
+    const u = ((i / 22 + t * 2.2) % 1) * reach;
+    const wide = 15 * s * u;
+    ctx.globalAlpha = (1 - u) * 0.75 * strong * clamp(2 - 2 * near);
+    ctx.fillStyle = HOT[2 - (i % 3)];
+    ctx.beginPath();
+    ctx.arc(x + dx * u + Math.sin(i * 7.7) * wide * 0.6, y + dy * u + Math.cos(i * 5.1) * wide * 0.6, 1.5 * s + wide * 0.4, 0, TAU);
+    ctx.fill();
+  }
+  const much = clamp(2 * near) * Math.min(1, 2.2 * strong);
+  if (much) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(dy, dx));
+    ctx.scale(s, s);
+    const long = (Math.hypot(dx, dy) / s) * reach;
+    for (const [i, k] of [1, 0.7, 0.42].entries()) {
+      ctx.globalAlpha = much * [0.72, 0.85, 1][i];
+      blast(ctx, long * (0.62 + 0.38 * k), 2 + 0.24 * long, k, clock);
+      ctx.fillStyle = HOT[i];
+      ctx.fill();
+      if (i < 2) {
+        ctx.strokeStyle = i ? HOT[0] : pal.ink;
+        ctx.lineWidth = i ? eye.hair * 2 : 0.5 * eye.pen;
+        ctx.stroke();
+      }
+    }
+    // Lines in it, as it rushes on, and sparks ahead of it.
+    fine(ctx, much * 0.6, { ink: HOT[0] }, eye, () => {
+      for (let i = 0; i < 16; i++) {
+        const go = (clock * 1.7 + speck(i, 3)) % 1;
+        const v = (speck(i, 7) - 0.5) * 1.3;
+        const on = (u) => [u * long, v * (2 + 0.24 * long) * u ** 1.25 + Math.sin(u * 9 - clock * 12 + i) * 0.3];
+        bend(ctx, [0, 0.08, 0.16].flatMap((d) => on(0.12 + 0.62 * go + d)));
+      }
+    }, 2);
+    ctx.globalAlpha = much;
+    ctx.fillStyle = HOT[1];
+    ctx.beginPath();
+    for (let i = 0; i < 12; i++) {
+      const go = (clock * 1.1 + i * 0.37) % 1;
+      const luck = speck(Math.floor(clock * 1.1 + i * 0.37), i);
+      const [a, b] = [long * (0.8 + 0.5 * go), (luck - 0.5) * (4 + 0.5 * long) * (0.7 + 0.6 * go)];
+      round(a, b, 0.5 * (1 - go))(ctx);
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Fire out of a narrow mouth, along both sides and around the tongues in front.
+function blast(ctx, long, wide, k, clock) {
+  const edge = (u, side) => [u * long, side * wide * k * (0.05 + 0.95 * u ** 1.25) * (1 + 0.14 * Math.sin(u * 12 - clock * 15 + side * 1.7 + k * 4))];
+  const sides = (side) => [0, 0.16, 0.32, 0.48, 0.64, 0.78].map((u) => edge(u, side));
+  const back = sides(1).reverse();
+  ctx.beginPath();
+  bend(ctx, sides(-1).flat());
+  let from = edge(0.78, -1);
+  TONGUES.forEach(([v, high], i) => {
+    const lick = 0.1 + 0.3 * high * (1 + 0.3 * Math.sin(clock * (7 + i * 1.3) + i * 2.4 + k * 6));
+    const tip = [long * (0.78 + lick), v * 1.35 * wide * k + Math.sin(clock * 5 + i * 1.9) * wide * 0.06];
+    const to = i < TONGUES.length - 1 ? [long * (0.79 + 0.03 * Math.sin(clock * 6 + i * 3 + k)), ((v + TONGUES[i + 1][0]) / 2) * 1.25 * wide * k] : back[0];
+    ctx.bezierCurveTo(mix(from[0], tip[0], 0.42), from[1] - wide * k * 0.13, mix(from[0], tip[0], 0.66), tip[1] - wide * k * 0.08, ...tip);
+    ctx.bezierCurveTo(mix(to[0], tip[0], 0.5), tip[1] + wide * k * 0.02, mix(to[0], tip[0], 0.3), to[1] + wide * k * 0.13, ...to);
+    from = to;
+  });
+  bend(ctx, back.flat(), true);
+  ctx.closePath();
+}
+
 // A wheel whose spokes turn.
 function wheel(ctx, x, y, r, turn, near, pal, eye) {
   ctx.strokeStyle = pal.ink;
@@ -2918,7 +3159,7 @@ function wagon(ctx, t, pal, eye) {
   const near = eye.see(7, 14, 22);
   shadow(ctx, -4, 1.2, 9, pal, eye);
   shadow(ctx, 6.6, 1.3, 5, pal, eye);
-  for (const x of [-4, 0.7]) wheel(ctx, x, -0.2, 1.4, t * TAU * 0.25 + x, near, pal, eye);
+  for (const x of [-4, 0.7]) wheel(ctx, x, -0.2, 1.4, t * TAU * 0.375 + x, near, pal, eye);
   parts(ctx, [
     // A pole runs from the wagon to the horse.
     ['', [[1.6, -1.2, 4, -1.5, 8, -1.7]]],
@@ -2965,7 +3206,7 @@ function wagon(ctx, t, pal, eye) {
   ctx.save();
   ctx.translate(2.2, 1.1);
   ctx.scale(0.66, 0.66);
-  const small = sight(eye.k * 0.66, (eye.k * 0.66) / eye.dim);
+  const small = sight(eye.k * 0.66, (eye.k * 0.66) / eye.dim, 0, eye.one);
   man(ctx, { hat: 'cap', beard: 'soft', coat: 'red', cloth: pal.soft, sleeves: 'card', elbow: [-1, -1] }, { hip: [0.2, -5.6 + 0.08 * Math.sin(t * TAU * 2)], tilt: 0.1, nod: 0.04, feet: [[2.1, -3], [2.5, -3.2]], hands: [[1.9, -6.7], [2.2, -6.9]] }, pal.red, pal, small);
   ctx.restore();
   ctx.save();
@@ -2986,7 +3227,7 @@ function wagon(ctx, t, pal, eye) {
 
 export function cart(ctx, x, y, scale, way, clock, pal) {
   const s = scale * 0.95;
-  const eye = sight(s, scale, clock);
+  const eye = sight(s, scale, clock, unit(ctx));
   ctx.save();
   ctx.translate(x, y);
   asSign(ctx, eye.near, () => {
@@ -3095,7 +3336,7 @@ function ship(ctx, pal, eye) {
   ctx.save();
   ctx.translate(-4.4, 0.6);
   ctx.scale(0.6, 0.6);
-  const small = sight(eye.k * 0.6, (eye.k * 0.6) / eye.dim);
+  const small = sight(eye.k * 0.6, (eye.k * 0.6) / eye.dim, 0, eye.one);
   man(ctx, { hat: 'cap', beard: 'grey', coat: 'red', cloth: pal.soft, sleeves: 'card' }, { tilt: 0.06, hands: [[-1.6, -3.4], [1.5, -3.6]] }, pal.red, pal, small);
   ctx.restore();
   parts(ctx, [
@@ -3130,7 +3371,7 @@ function ship(ctx, pal, eye) {
 
 export function boat(ctx, x, y, scale, way, clock, pal) {
   const s = scale * 0.95;
-  const eye = sight(s, scale, clock);
+  const eye = sight(s, scale, clock, unit(ctx));
   const { near } = eye;
   const rise = Math.sin(clock * 1.6) * 0.7;
   const roll = Math.sin(clock * 1.2);
@@ -3239,7 +3480,7 @@ function outline(seed, many) {
       p.closePath();
     });
     ball = { ring, many, spots, shape };
-    if (outlines.size > 200) outlines.clear();
+    if (outlines.size > 600) outlines.clear();
     outlines.set(key, ball);
   }
   return ball;
@@ -3263,12 +3504,14 @@ function covers(o, x, y) {
 }
 
 // A great cloud of balls, the last one in front. It is one piece, and the light
-// falls on it from the upper left. `box` is the part of it that is on the screen.
-function billow(ctx, list, tint, much, box, pal, eye) {
+// falls on it from the upper left. `thin` tells from where up one can see through it
+// more and more, and up to where. `box` is the part of it that is on the screen.
+function billow(ctx, list, tint, much, thin, box, pal, eye) {
   const spot = ({ x, y, r }, turn, far) => [x + Math.cos(turn) * far * r, y + Math.sin(turn) * far * r];
   const balls = list
     .filter(({ x, y, r }) => x + MOST * r > box.left && x - MOST * r < box.right && y + MOST * r > box.top && y - MOST * r < box.low)
-    .map((b) => ({ ...b, ...outline(b.seed, 6 + Math.round(12 * eye.see(b.r, 20, 160))) }));
+    .filter((b, i, all) => !all.some((o, j) => j > i && beside(o, b.x, b.y, LEAST * o.r - MOST * b.r)))
+    .map((b) => ({ ...b, ...outline(b.seed, 6 + 2 * Math.round(4 * eye.see(b.r, 20, 200))) }));
   const whole = path((p) => {
     for (const { x, y, r, shape } of balls) p.addPath(shape, { a: r, d: r, e: x, f: y });
   });
@@ -3284,11 +3527,20 @@ function billow(ctx, list, tint, much, box, pal, eye) {
   }
   ctx.fillStyle = tint;
   ctx.fill(whole);
+  // From here on up the land behind it shows.
+  const veil = ctx.createLinearGradient(0, thin[0], 0, thin[1]);
+  for (let i = 0; i <= 4; i++) veil.addColorStop(i / 4, `rgba(0, 0, 0, ${0.66 * Math.sin((Math.PI * i) / 8) ** 1.5})`);
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = veil;
+  ctx.fill(whole);
+  ctx.globalCompositeOperation = 'source-over';
 
   const [wash, lines] = [new Path2D(), new Path2D()];
   const bulge = (b, l, j, { before, behind }) => {
     const { r, seed, spots } = b;
     const mid = (l.a + l.b) / 2;
+    // A small one has no edge below, where it grows out of a large one.
+    if (b.small && Math.sin(mid) > 0.3) return;
     const [cx, cy] = spot(b, mid, 0.95);
     const wide = 0.5 * r;
     if (cx + wide < box.left || cx - wide > box.right || cy + wide < box.top || cy - wide > box.low) return;
@@ -3302,15 +3554,21 @@ function billow(ctx, list, tint, much, box, pal, eye) {
     let go = false;
     const last = Math.ceil(b.many * mix(1, 1.5, eye.see(r, 10, 26)));
     const back = [];
+    const at = (i) => [b.x + spots[j][i][0] * r, b.y + spots[j][i][1] * r];
+    // What lies between two spots that one sees can be seen as well.
+    const shown = [];
+    for (let i = 1; i <= last; i += 2) shown[i] = open(...at(i));
+    for (let i = 0; i <= last; i += 2) shown[i] = shown[i - 1] === shown[i + 1] ? shown[i + 1] : open(...at(i));
     for (let i = 0; i <= last; i++) {
-      const [x, y] = [b.x + spots[j][i][0] * r, b.y + spots[j][i][1] * r];
-      const seen = open(x, y);
+      const [x, y] = at(i);
+      const seen = shown[i];
       if (seen) lines[go ? 'lineTo' : 'moveTo'](x, y);
       if (dark > 0.1 && seen && i <= b.many) {
         wash[back.length ? 'lineTo' : 'moveTo'](x, y);
-        const deep = (0.12 + 0.3 * dark) * Math.sin((Math.PI * i) / b.many);
-        const [u, v] = [mix(x, b.x, deep), mix(y, b.y, deep)];
-        back.push(open(u, v) ? [u, v] : [x, y]);
+        // It reaches inward as far as one can see.
+        let deep = (0.12 + 0.3 * dark) * Math.sin((Math.PI * i) / b.many);
+        while (deep > 0.03 && !open(mix(x, b.x, deep), mix(y, b.y, deep))) deep *= 0.6;
+        back.push(deep > 0.03 ? [mix(x, b.x, deep), mix(y, b.y, deep)] : [x, y]);
       }
       go = seen;
     }
@@ -3318,14 +3576,15 @@ function billow(ctx, list, tint, much, box, pal, eye) {
     const near = eye.see(r, 14, 32);
     if (!near) return;
     // Lines have a distance from each other, and new ones come in between.
-    const fit = Math.log2(Math.max(2, (r * eye.k * 0.8) / (4 + 2 * eye.see(r, 60, 300))));
+    const fit = Math.log2(Math.max(2, (r * eye.k * 0.8) / (5 + 3 * eye.see(r, 60, 300))));
     const many = 2 ** Math.ceil(fit);
     for (let i = 1; i < many; i++) {
       const t = i / many;
+      if (!shown[Math.round(t * b.many)]) continue;
       const luck = near * (i % 2 ? 1 + fit - Math.ceil(fit) : 1) * (0.55 + 0.45 * speck((i * 128) / many, seed + j));
       const [u, v] = onBulge(l, t);
       const [x, y] = [b.x + u * r, b.y + v * r];
-      if (dark > -0.1 && open(x, y)) {
+      if (dark > -0.1) {
         // Shade within, where it turns away.
         const long = 0.3 * (dark + 0.25) * luck * Math.sin(Math.PI * t);
         const turn = mix(l.a, l.b, (1 - Math.cos(Math.PI * t)) / 2) - 0.1;
@@ -3335,7 +3594,7 @@ function billow(ctx, list, tint, much, box, pal, eye) {
       if (dark < 0.35 && under.length) {
         // Dark smoke behind its bright edge makes it stand out.
         const [p, q] = [0.04, 0.05 + 0.15 * luck * (0.7 - dark)].map((k) => spot({ x, y, r }, mid + (t - 0.5) * 1.3, k));
-        if (!under.some((o) => covers(o, ...q)) || !open(...p) || !open(...q)) continue;
+        if (!open(...q) || !under.some((o) => covers(o, ...q))) continue;
         lines.moveTo(...p);
         lines.lineTo(...q);
       }
@@ -3365,11 +3624,10 @@ function billow(ctx, list, tint, much, box, pal, eye) {
 }
 
 // Smoke from a mountain that never gets a rest. Up close it wells out of the
-// crater in one great cloud.
-export function plume(ctx, x, y, s, clock, pal) {
-  const eye = sight(s);
+// crater in one great cloud, and `near` tells how much of that is to be seen.
+export function plume(ctx, x, y, s, clock, pal, near) {
+  const eye = sight(s, s, 0, unit(ctx));
   // The drawing comes first, over the smoke as it is from afar, which then goes.
-  const near = eye.see(1, 2.6, 4.2);
   const much = clamp(2 * near);
   if (near && !inSight(ctx, [x - 16 * s, y - 56 * s, x + 44 * s, y + 14 * s])) return;
   if (near < 1) for (let i = 0; i < 14; i++) {
@@ -3389,18 +3647,27 @@ export function plume(ctx, x, y, s, clock, pal) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
-  // Some of it seethes in the crater, and the rest rises, grows and comes apart.
+  // Some of it seethes in the crater, and the rest rises, grows, thins and comes apart.
   const balls = [-2.3, 2.2, 0.1].map((a, i) => ({ t: -1 - i, seed: 900 + i, r: 1.3 + 0.16 * Math.sin(clock * 0.9 + i * 2), x: a, y: 1.9 + 0.17 * i }));
   for (let i = 0; i < 18; i++) {
     const go = clock * 0.05 + i / 18;
     const t = go - Math.floor(go);
     const seed = (((Math.floor(go) * 18 + i) % 900) + 900) % 900;
-    const r = (2 + 9 * t ** 0.9) * (0.75 + 0.45 * speck(seed, 3)) * (1 - clamp((t - 0.66) / 0.34) ** 1.6);
-    if (r > 0.1) balls.push({ t, seed, r, x: 26 * t * t + Math.sin(clock * 0.5 - 5 * t) * 2.4 * t + (speck(seed, 4) - 0.5) * r * 1.1, y: Math.min(3 - 42 * t, 3.5 - 1.15 * r) });
+    const r = (2 + 6.4 * t ** 0.9) * (0.75 + 0.45 * speck(seed, 3)) * (1 - clamp((t - 0.66) / 0.34) ** 1.6);
+    if (r > 0.1) balls.push({ t, seed, r, x: 22 * t * t + Math.sin(clock * 0.5 - 5 * t) * 2 * t + (speck(seed, 4) - 0.5) * r * 1.1, y: Math.min(3 - 34 * t, 3.5 - 1.15 * r) });
+  }
+  // The closer one looks, the more small ones there are on the large ones.
+  for (const { t, seed, r, x, y } of [...balls]) {
+    const many = 5 * eye.see(r, 26, 110);
+    for (let j = 0; j < many; j++) {
+      const grown = Math.min(1, many - j);
+      const [turn, far] = [speck(seed, 5) * TAU + j * 2.4, r * (0.3 + 0.38 * Math.sqrt(speck(seed, j + 40)))];
+      balls.push({ t: t - 0.008 * (j + 1), small: true, seed: seed + 1000 * (j + 1), r: r * grown * (0.26 + 0.2 * speck(seed, j + 50)), x: x + Math.cos(turn) * far, y: y + Math.sin(turn) * far });
+    }
   }
   const m = ctx.getTransform();
   const box = { left: -m.e / m.a, top: -m.f / m.d, right: (ctx.canvas.width - m.e) / m.a, low: (ctx.canvas.height - m.f) / m.d };
-  billow(ctx, balls.sort((a, b) => b.t - a.t), between(pal.land, pal.soft, 0.09), much, box, pal, eye);
+  billow(ctx, balls.sort((a, b) => b.t - a.t), between(pal.land, pal.soft, 0.09), much, [-3, -27], box, pal, eye);
   // Sparks shoot up, and go out.
   for (const [color, from] of [[HOT[0], 0], [HOT[1], 8], [HOT[2], 16]]) {
     ctx.fillStyle = color;

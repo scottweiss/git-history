@@ -1,6 +1,10 @@
 // The pen: lines that swell and taper like ink, and the eye that decides how
 // much of a drawing can be made out. Everything is drawn in map units.
 
+import { mix, speck } from './numbers.js';
+
+export { speck };
+
 // Ink on parchment, or silver on black, as moon letters are.
 export const PALETTES = {
   day: {
@@ -14,6 +18,26 @@ export const PALETTES = {
     houses: ['#5aa0e6', '#e8a53a', '#7fbf62', '#c47bd0', '#4cc3bd', '#e2835a', '#969ae0', '#c9b45f'], plain: '#8b95a0',
   },
 };
+
+// The darkest and the lightest ink there is, by day and by moonlight.
+export const moonlit = (pal) => pal.paint === 'screen';
+export const black = (pal) => (moonlit(pal) ? pal.sheet : pal.ink);
+export const white = (pal) => (moonlit(pal) ? pal.ink : pal.card);
+
+// How red, green and blue a color is.
+export const channels = (c) => (c[0] === '#' ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c.match(/[\d.]+/g).map(Number));
+const mixed = new Map();
+
+// One color thinly over another, so that nothing shows through.
+export function tinted(over, under, much = 1) {
+  const key = `${over} ${under} ${much}`;
+  if (!mixed.has(key)) {
+    const [r, g, b, a = 1] = channels(over);
+    const base = channels(under);
+    mixed.set(key, `rgb(${[r, g, b].map((v, i) => Math.round(mix(base[i], v, a * much))).join(', ')})`);
+  }
+  return mixed.get(key);
+}
 
 // How closely one looks. Every drawing asks the eye how much of itself can be
 // made out, so there is as much to see from up close as from afar.
@@ -126,13 +150,6 @@ export function down(line, t) {
   return [line[2 * k] + (line[2 * k + 2] - line[2 * k]) * f, line[2 * k + 1] + (line[2 * k + 3] - line[2 * k + 1]) * f];
 }
 
-// A number from 0 to 1 that belongs to a spot on the map.
-export function speck(x, y) {
-  let h = Math.imul(Math.round(x * 512), 374761393) ^ Math.imul(Math.round(y * 512), 668265263);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
-}
-
 // Breaks a line into uneven steps no longer than `least`. The same line always
 // breaks the same way, so a closer look only adds to what was there.
 export function rough(line, least, much = 0.12) {
@@ -147,6 +164,13 @@ export function rough(line, least, much = 0.12) {
     } else out.push(bx, by);
   };
   for (let i = 2; i < line.length; i += 2) split(line[i - 2], line[i - 1], line[i], line[i + 1], 9);
+  return out;
+}
+
+// The same line from its end to its start.
+export function back(line) {
+  const out = [];
+  for (let i = line.length - 2; i >= 0; i -= 2) out.push(line[i], line[i + 1]);
   return out;
 }
 

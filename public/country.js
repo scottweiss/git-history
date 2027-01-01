@@ -1,19 +1,14 @@
-// Open country: farmland for texts, moors for settings, and deserts with
-// pyramids for what is generated.
+// Open country: farmland for texts, moors for settings, and pyramids for what is
+// generated. The deserts around these are in desert.js.
 
 import { dice } from './noise.js';
-import { down, flick, lash, rough, smooth, speck, spread, swell, trace } from './pen.js';
+import { TAU, mix } from './numbers.js';
+import { back, black, down, flick, lash, rough, smooth, speck, spread, swell, tinted, trace } from './pen.js';
 
-const TAU = 2 * Math.PI;
-const mix = (a, b, t) => a + (b - a) * t;
-const arc = (a, b, c, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
-const back = (line) => line.flatMap((v, i) => (i % 2 ? [] : [line[line.length - 2 - i], line[line.length - 1 - i]]));
-
-// By moonlight the ink shines, and what is dark is the bare sheet.
-const black = (pal) => (pal.paint === 'screen' ? pal.sheet : pal.ink);
+export const arc = (a, b, c, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
 
 // Fills what `draw` puts in the path.
-function ink(ctx, color, alpha, draw) {
+export function ink(ctx, color, alpha, draw) {
   if (alpha < 0.02) return;
   ctx.beginPath();
   draw(ctx);
@@ -25,7 +20,7 @@ function ink(ctx, color, alpha, draw) {
 
 // Follows it with the finest pen there is. Lines this thin are drawn many times
 // as fast as wider ones, so all texture is made of them.
-function scratch(ctx, color, alpha, eye, draw) {
+export function scratch(ctx, color, alpha, eye, draw) {
   if (alpha < 0.02) return;
   ctx.beginPath();
   draw(ctx);
@@ -48,7 +43,7 @@ function solid(ctx, color, line, alpha, eye, draw) {
   ctx.globalAlpha = 1;
 }
 
-const dash = (ctx, ax, ay, bx, by) => {
+export const dash = (ctx, ax, ay, bx, by) => {
   ctx.moveTo(ax, ay);
   ctx.lineTo(bx, by);
 };
@@ -252,7 +247,7 @@ const THINGS = {
   ],
   skull: [
     ['soft', 'card', 5, [-0.36, 0.3, -0.42, 0.6, -0.2, 0.8, 0.06, 0.76, 0.3, 0.52, 0.6, 0.34, 0.76, 0.2, 0.74, 0.08, 0.5, 0.06, 0.24, 0.16, 0, 0.12, -0.2, 0.16]],
-    ['soft', 'ink', 8, round(0.02, 0.54, 0.09, 0.07)],
+    ['soft', 'dark', 8, round(0.02, 0.54, 0.09, 0.07)],
     ['line', 'hair', 9, [[0.56, 0.24, 0.68, 0.22], [0.24, 0.17, 0.46, 0.13], [-0.18, 0.62, -0.08, 0.34, 0.1, 0.3], [0.2, 0.52, 0.4, 0.38]]],
     ['soft', 'card', 5, [-0.2, 0.76, -0.4, 0.96, -0.44, 1.24, -0.3, 1.44, -0.32, 1.2, -0.2, 1, 0, 0.8]],
   ],
@@ -274,6 +269,54 @@ const THINGS = {
     ['line', 'hair', 7, [[-0.09, 0.9, -0.22, 0.92, -0.3, 0.84, -0.26, 0.7], [0.09, 0.9, 0.22, 0.92, 0.3, 0.84, 0.26, 0.7], [-0.32, 0.6, -0.16, 0.56, 0, 0.55, 0.16, 0.56, 0.32, 0.6], [-0.32, 0.48, -0.16, 0.44, 0, 0.43, 0.16, 0.44, 0.32, 0.48]]],
     ['line', 'hair', 11, [[0.26, 0.42, 0.18, 0.2], [0.21, 0.4, 0.13, 0.14], [0.16, 0.39, 0.09, 0.1], [0.11, 0.38, 0.05, 0.08], [0.24, 0.68, 0.14, 0.76], [0.18, 0.66, 0.1, 0.73], [-0.32, 0.54, -0.24, 0.47, -0.16, 0.54, -0.08, 0.45, 0, 0.53, 0.08, 0.45, 0.16, 0.54, 0.24, 0.47, 0.32, 0.54]]],
   ],
+  // It fell, and nobody has picked up the pieces.
+  shards: [
+    ['flat', 'soft', 5, [-0.31, 0.44, -0.24, 0.6, -0.1, 0.66, 0.12, 0.64, 0.28, 0.57, 0.31, 0.44]],
+    ['flat', 'red', 4, [-0.05, 0, -0.18, 0.14, -0.31, 0.38, -0.33, 0.57, -0.26, 0.45, -0.18, 0.56, -0.08, 0.38, 0.03, 0.48, 0.12, 0.34, 0.2, 0.47, 0.33, 0.52, 0.31, 0.38, 0.18, 0.14, 0.05, 0]],
+    ['soft', 'red', 5, [0.56, 0, 0.55, 0.15, 0.62, 0.24, 0.76, 0.2, 0.92, 0.26, 0.92, 0.26, 0.96, 0, 0.96, 0, 0.78, 0.03]],
+    ['flat', 'red', 6, [-0.7, -0.02, -0.64, 0.13, -0.48, 0.09, -0.44, -0.02]],
+    ['flat', 'red', 6, [0.36, -0.1, 0.42, 0.02, 0.5, -0.1]],
+    ['line', 'hair', 8, [[-0.3, 0.34, -0.14, 0.3, 0.14, 0.3, 0.3, 0.34], [0.24, 0.3, 0.13, 0.08], [0.19, 0.28, 0.08, 0.06], [0.14, 0.28, 0.05, 0.08], [0.86, 0.23, 0.89, 0.02], [0.62, 0.22, 0.7, 0.12, 0.64, 0.03], [-0.6, 0.1, -0.54, 0]]],
+  ],
+  // Open, and not quite empty.
+  chest: [
+    ['soft', 'card', 4, [-0.58, 0.54, -0.58, 0.54, -0.74, 0.8, -0.56, 1.06, -0.1, 1.12, 0.36, 1.1, 0.62, 0.9, 0.58, 0.6, 0.58, 0.6]],
+    ['flat', 'dark', 4, [-0.6, 0.5, -0.57, 0.62, 0.57, 0.67, 0.6, 0.5]],
+    ['soft', 'card', 7, [-0.5, 0.48, -0.36, 0.58, -0.16, 0.56, 0, 0.63, 0.2, 0.58, 0.38, 0.6, 0.52, 0.48]],
+    ['flat', 'card', 4, [-0.6, 0.5, 0.6, 0.5, 0.57, 0, -0.57, 0]],
+    ['flat', 'soft', 5, [-0.45, 0.5, -0.33, 0.5, -0.32, 0, -0.43, 0]],
+    ['flat', 'soft', 5, [0.33, 0.5, 0.45, 0.5, 0.43, 0, 0.32, 0]],
+    ['flat', 'dark', 6, [-0.07, 0.43, 0.07, 0.43, 0.06, 0.25, -0.06, 0.25]],
+    ['line', 'hair', 8, [[-0.59, 0.33, -0.44, 0.33], [-0.33, 0.33, -0.07, 0.33], [0.07, 0.33, 0.33, 0.33], [0.45, 0.33, 0.58, 0.33], [-0.58, 0.16, -0.43, 0.16], [-0.32, 0.16, 0.32, 0.16], [0.44, 0.16, 0.57, 0.16], [-0.5, 0.68, -0.58, 0.84, -0.44, 1.07], [-0.38, 0.69, -0.46, 0.86, -0.32, 1.09], [0.34, 0.72, 0.36, 0.9, 0.24, 1.1], [0.46, 0.72, 0.48, 0.88, 0.36, 1.09], [-0.34, 0.9, 0.32, 0.93]]],
+    ['line', 'hair', 12, [[0.18, 0.56, 0.24, 0.4, 0.2, 0.24, 0.25, 0.14], [-0.3, 0.55, -0.24, 0.5], [-0.12, 0.57, -0.04, 0.52], [0.1, 0.6, 0.16, 0.54], [0.3, 0.59, 0.38, 0.54], [0.56, 0.44, 0.48, 0.38], [0.57, 0.3, 0.47, 0.22], [0.56, 0.14, 0.46, 0.06]]],
+    ['soft', 'card', 9, round(0.82, 0.03, 0.07, 0.045)],
+    ['soft', 'card', 9, round(0.98, -0.05, 0.07, 0.045)],
+  ],
+  sword: [
+    ['flat', 'card', 4, [-0.06, 0, -0.065, 0.9, 0.065, 0.9, 0.06, 0]],
+    ['line', 'hair', 8, [[0, 0.04, 0, 0.84], [0.03, 0.06, 0.035, 0.7]]],
+    ['soft', 'soft', 4, [-0.3, 0.84, -0.32, 0.92, 0, 0.94, 0.32, 0.92, 0.3, 0.84, 0, 0.88]],
+    ['flat', 'red', 5, [-0.035, 0.93, -0.04, 1.2, 0.04, 1.2, 0.035, 0.93]],
+    ['soft', 'soft', 5, round(0, 1.25, 0.065)],
+    ['line', 'hair', 11, [[-0.04, 0.98, 0.04, 1.02], [-0.04, 1.05, 0.04, 1.09], [-0.04, 1.12, 0.04, 1.16]]],
+  ],
+  helmet: [
+    ['soft', 'red', 5, [-0.08, 0.5, -0.3, 0.72, -0.56, 0.66, -0.68, 0.42, -0.46, 0.5, -0.3, 0.44]],
+    ['soft', 'card', 4, [-0.34, 0, -0.34, 0, -0.36, 0.26, -0.22, 0.5, 0.02, 0.57, 0.24, 0.48, 0.36, 0.24, 0.35, 0, 0.35, 0]],
+    ['flat', 'dark', 5, [-0.02, 0.28, 0.32, 0.25, 0.33, 0.17, -0.02, 0.19]],
+    ['line', 'hair', 7, [[0.02, 0.57, 0.15, 0.3, 0.16, 0.17, 0.14, 0], [-0.36, 0.3, -0.04, 0.33, 0.35, 0.29], [-0.36, 0.14, -0.04, 0.14]]],
+    ['line', 'hair', 11, [[0.22, 0.12, 0.22, 0.04], [0.28, 0.12, 0.28, 0.04], [-0.3, 0.1, -0.28, 0.02], [-0.24, 0.11, -0.22, 0.02], [-0.18, 0.12, -0.16, 0.02], [-0.24, 0.46, -0.32, 0.34], [-0.16, 0.5, -0.27, 0.34], [-0.08, 0.53, -0.2, 0.35]]],
+  ],
+  // The ship is long gone, and so is the sea.
+  anchor: [
+    ['soft', 'soft', 3, round(0, 1.3, 0.14)],
+    ['soft', 'land', 3, round(0, 1.3, 0.085)],
+    ['flat', 'soft', 3, [-0.05, 0, -0.035, 1.2, 0.035, 1.2, 0.05, 0]],
+    ['flat', 'card', 3, [-0.4, 1.01, -0.38, 1.1, 0.38, 1.13, 0.4, 1.04]],
+    ['flat', 'soft', 3, [-0.56, 0.42, -0.47, 0.18, -0.26, 0.02, 0, -0.06, 0.26, 0.02, 0.47, 0.18, 0.56, 0.42, 0.33, 0.32, 0.4, 0.24, 0.22, 0.12, 0, 0.07, -0.22, 0.12, -0.4, 0.24, -0.33, 0.32]],
+    ['line', 'hair', 7, [[0.012, 0.1, 0.01, 1], [0.03, 0.1, 0.022, 0.98], [-0.36, 1.05, 0.36, 1.08], [-0.2, 1.08, -0.16, 1.04], [0.14, 1.1, 0.2, 1.06], [0.5, 0.3, 0.42, 0.28], [0.44, 0.2, 0.38, 0.22], [0.34, 0.1, 0.3, 0.15]]],
+    ['line', 'hair', 6, [[-0.07, 0.92, 0.08, 0.97], [-0.08, 0.86, 0.08, 0.92], [-0.07, 0.81, 0.09, 0.86], [-0.08, 0.75, 0.08, 0.81], [-0.07, 0.76, -0.13, 0.66, -0.1, 0.54, -0.16, 0.44, -0.13, 0.34]]],
+  ],
   // The one who rides it, seen from the saddle up.
   rider: [
     ['soft', 'soft', 4, [-0.08, 0.62, 0.08, 0.62, 0.16, 0.4, 0.2, 0.06, 0.1, -0.2, -0.04, -0.12, -0.16, 0.04, -0.13, 0.4]],
@@ -283,21 +326,7 @@ const THINGS = {
   ],
 };
 
-const channels = (c) => (c[0] === '#' ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c.match(/[\d.]+/g).map(Number));
-const mixed = new Map();
-
-// One color thinly over another, so that nothing shows through.
-function wash(over, under, much = 1) {
-  const key = `${over} ${under} ${much}`;
-  if (!mixed.has(key)) {
-    const [r, g, b, a = 1] = channels(over);
-    const base = channels(under);
-    mixed.set(key, `rgb(${[r, g, b].map((v, i) => Math.round(mix(base[i], v, a * much))).join(', ')})`);
-  }
-  return mixed.get(key);
-}
-
-function put(ctx, name, x, y, pal, eye, { size = 1, turn = 1, lean = 0, shadow = true, near = 1 } = {}) {
+export function put(ctx, name, x, y, pal, eye, { size = 1, turn = 1, lean = 0, shadow = true, near = 1 } = {}) {
   if (!eye.near(x, y - size * 0.6, 1.6 * size) || !eye.see(size, 4)) return;
   const [c, s] = [Math.cos(lean) * size, Math.sin(lean) * size];
   const at = (line, i) => [x + (line[i] * c + line[i + 1] * s) * turn, y - line[i + 1] * c + line[i] * s];
@@ -323,7 +352,7 @@ function put(ctx, name, x, y, pal, eye, { size = 1, turn = 1, lean = 0, shadow =
     } else for (let i = 0; i < line.length + 2; i += 2) ctx[i ? 'lineTo' : 'moveTo'](...at(line, i % line.length));
     ctx.globalAlpha = alpha;
     if (how !== 'line') {
-      ctx.fillStyle = { card: pal.card, land: pal.land, shade: pal.shade, ink: pal.ink }[color] ?? wash(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
+      ctx.fillStyle = { card: pal.card, land: pal.land, shade: pal.shade, ink: pal.ink, dark: black(pal) }[color] ?? tinted(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
       ctx.fill();
     }
     ctx.strokeStyle = pal.ink;
@@ -358,13 +387,13 @@ function sprig(ctx, x, y, h, many, seed, grown = 1) {
 }
 
 // A tuft of grass by itself.
-function grass(ctx, x, y, h, seed, pal, eye, color = pal.soft) {
+export function grass(ctx, x, y, h, seed, pal, eye, color = pal.soft) {
   const seen = eye.see(h, 2.4, 5);
   if (seen && eye.near(x, y, h * 1.5)) ink(ctx, color, seen, () => blades(ctx, x, y, h, 4 + 5 * eye.see(h, 8, 24), seed, eye));
 }
 
 // A thorn bush without leaves.
-function thorns(ctx, x, y, h, seed, pal, eye) {
+export function thorns(ctx, x, y, h, seed, pal, eye) {
   const seen = eye.see(h, 4, 8);
   if (!seen || !eye.near(x, y, h * 1.5)) return;
   const deep = 2 + eye.see(h, 10, 20) + eye.see(h, 24, 40);
@@ -389,7 +418,7 @@ function thorns(ctx, x, y, h, seed, pal, eye) {
 }
 
 // A palm. Its leaves hang from a crooked trunk that is ringed all the way up.
-function palm(ctx, x, y, tall, seed, pal, eye) {
+export function palm(ctx, x, y, tall, seed, pal, eye) {
   const seen = eye.see(tall, 16, 30);
   if (!seen || !eye.near(x, y - tall * 0.6, tall)) return;
   const lean = (speck(seed, 1) - 0.4) * 0.5;
@@ -450,7 +479,7 @@ function palm(ctx, x, y, tall, seed, pal, eye) {
 }
 
 // Still water, with a dark bank behind it and light on it.
-function water(ctx, x, y, w, h, seed, near, pal, eye) {
+export function water(ctx, x, y, w, h, seed, near, pal, eye) {
   const seen = near * eye.see(w, 8, 16);
   if (!seen || !eye.near(x, y, w)) return;
   const rim = [];
@@ -459,11 +488,12 @@ function water(ctx, x, y, w, h, seed, near, pal, eye) {
     const far = 1 + 0.09 * Math.sin(a * 2 + seed) + 0.05 * Math.sin(a * 5 + seed * 2);
     rim.push(x + (Math.cos(a) * w * far) / 2, y + (Math.sin(a) * h * far) / 2);
   }
-  ink(ctx, pal.land, seen, () => trace(ctx, rim));
-  ink(ctx, pal.river, 0.36 * seen, () => trace(ctx, rim));
+  const [far, close] = [smooth(rim.slice(28), 2), smooth(rim.slice(0, 30), 2)];
+  ink(ctx, pal.land, seen, () => trace(ctx, [...close, ...far]));
+  ink(ctx, pal.river, 0.36 * seen, () => trace(ctx, [...close, ...far]));
   ink(ctx, pal.soft, seen, () => {
-    swell(ctx, rim.slice(28), 0.85 * eye.pen, { taper: 0.7 });
-    swell(ctx, rim.slice(0, 30), 0.45 * eye.pen, { taper: 0.7 });
+    swell(ctx, far, 0.85 * eye.pen, { taper: 0.7 });
+    swell(ctx, close, 0.45 * eye.pen, { taper: 0.7 });
   });
   scratch(ctx, pal.water, 0.9 * seen, eye, () => {
     rungs(w, 2.6, eye, (t, much) => {
@@ -486,7 +516,7 @@ function water(ctx, x, y, w, h, seed, near, pal, eye) {
 
 // Sand that the wind has laid against something: its crest is a soft line, and
 // the grains are thickest where it turns from the light.
-function drift(ctx, ax, ay, bx, by, high, seed, pal, eye, { peak = 0.4, low = 0.5, near = 1 } = {}) {
+export function drift(ctx, ax, ay, bx, by, high, seed, pal, eye, { peak = 0.4, low = 0.5, near = 1 } = {}) {
   const long = Math.hypot(bx - ax, by - ay);
   const grown = near * eye.see(high, 2, 5);
   if (!grown || !eye.near((ax + bx) / 2, (ay + by) / 2, long * 0.6 + high)) return;
@@ -542,7 +572,7 @@ function hewn(ctx, x, y, w, h, seed, pal, eye) {
 // Calls for lines side by side, at least so many pixels apart over a length of
 // `long`: where each is, from 0 to 1, and how far it has grown. As one comes
 // closer the lines stay, and new ones come up in between.
-function rungs(long, gap, eye, draw) {
+export function rungs(long, gap, eye, draw) {
   const step = eye.gap(gap);
   const young = Math.min(1, ((step * eye.k) / (gap * eye.dim) - 1) * 1.6);
   for (let i = 1; i * step < long; i++) if (i % 2 === 0 || young > 0.02) draw((i * step) / long, i % 2 ? young : 1, i * step);
@@ -595,8 +625,10 @@ export function field(ctx, { x, y, w, seed }, pal, eye) {
   if (near) farm(ctx, { x, y, r, seed, near, at, kind }, pal, eye);
   if (kind > 0.88) {
     // Haystacks. The one in front hides the other, as soon as one can tell
-    // which is which.
-    const [front, behind] = [at(-0.4, 0.2), at(0.35, -0.2)];
+    // which is which. From up close one sees that no two are of one size.
+    const real = eye.see(3.4, 7, 15);
+    const size = (least, i) => mix(1, least + 0.4 * speck(seed, 90 + i), real);
+    const [front, behind] = [[at(-0.4, 0.2), size(0.78, 0), size(0.72, 1)], [at(0.35, -0.2), size(0.66, 2), size(0.56, 3)]];
     rick(ctx, front, 1, pal, eye);
     rick(ctx, behind, 1, pal, eye);
     hay(ctx, behind, seed + 1, pal, eye);
@@ -605,16 +637,17 @@ export function field(ctx, { x, y, w, seed }, pal, eye) {
   }
 }
 
-function rick(ctx, [a, b], alpha, pal, eye) {
+function rick(ctx, [[a, b], wide, high], alpha, pal, eye) {
   if (!alpha) return;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = pal.land;
   ctx.strokeStyle = pal.soft;
   ctx.lineWidth = 0.5 * eye.pen;
   ctx.beginPath();
-  ctx.moveTo(a - 1.7, b + 1);
-  ctx.quadraticCurveTo(a - 1.4, b - 2.6, a, b - 2.9);
-  ctx.quadraticCurveTo(a + 1.4, b - 2.6, a + 1.7, b + 1);
+  const top = b + 1 - 3.9 * high;
+  ctx.moveTo(a - 1.7 * wide, b + 1);
+  ctx.quadraticCurveTo(a - 1.4 * wide, top + 0.3 * high, a, top);
+  ctx.quadraticCurveTo(a + 1.4 * wide, top + 0.3 * high, a + 1.7 * wide, b + 1);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -663,7 +696,7 @@ function hideBehind(ctx, { near, row }, v, high, end, pal) {
 function wheat(ctx, plot, v, i, pal, eye) {
   const { seed, long, near, row, last, luck } = plot;
   // Here and there somebody has begun to cut it.
-  const cut = luck(1) < 0.45 && i > last * 0.45 ? 0.66 - 0.2 * (i / last) : 1;
+  const cut = luck(1) < 0.45 && i > last * (0.2 + 0.5 * luck(4)) ? 0.5 + 0.4 * luck(5) - 0.2 * (i / last) : 1;
   if (cut < 1) straw(ctx, plot, v, i, cut + 0.03, pal, eye);
   const gust = (t) => Math.sin(t * long * 0.8 - i * 0.35 + seed);
   const spot = (t, up, k) => {
@@ -714,7 +747,10 @@ function wheat(ctx, plot, v, i, pal, eye) {
     ctx.moveTo(a + 0.07, b);
     ctx.ellipse(a, b, 0.075, 0.05, 0, 0, TAU);
   });
-  if (cut < 1 && i === Math.round(last * 0.75)) put(ctx, luck(3) < 0.7 ? 'reaper' : 'picker', ...row(v, cut + 0.13), pal, eye, { size: 1.1, turn: -1 });
+  if (cut === 1 || i !== Math.round(last * (0.72 + 0.2 * luck(6)))) return;
+  // At noon they sleep in the shade, and some have gone home.
+  const [who, much, stoop] = [['reaper', 1.1, -1], ['picker', 1.05, -1], ['sleeper', 1.1, 1], ['basket', 0.5, 1], ['fork', 1.2, 1]][Math.floor(7 * luck(3))] ?? [];
+  if (who) put(ctx, who, ...row(v, cut + 0.13 + 0.12 * luck(7)), pal, eye, { size: much, turn: stoop });
 }
 
 // Short stalks, from some way along a row to its end.
@@ -1025,7 +1061,7 @@ function crowed(ctx, x, y, seed, pal, eye) {
 
 function pumpkin(ctx, x, y, r, seed, near, pal, eye) {
   const cy = y - r * 0.68;
-  ink(ctx, wash(pal.red, pal.land, 0.36), near, () => {
+  ink(ctx, tinted(pal.red, pal.land, 0.36), near, () => {
     ctx.moveTo(x + r, cy);
     ctx.ellipse(x, cy, r * 1.08, r * 0.74, 0, 0, TAU);
   });
@@ -1067,7 +1103,7 @@ const around = (x, y, wide, high, n, seed, uneven = 0.2) => Array.from({ length:
 });
 
 // Goes round them in arcs, as leaves do at the edge of a bush.
-function scallops(ctx, rim, bulge) {
+export function scallops(ctx, rim, bulge) {
   rim.forEach(([a, b], i) => {
     const [c, d] = rim[(i + 1) % rim.length];
     if (!i) ctx.moveTo(a, b);
@@ -1422,7 +1458,7 @@ function thistles(ctx, stems, near, pal, eye) {
   for (const { at, size, own } of stems) {
     const [x, y] = at(1);
     const a = 0.15 * size;
-    ink(ctx, wash(pal.red, pal.card, 0.5), near, () => {
+    ink(ctx, tinted(pal.red, pal.card, 0.5), near, () => {
       ctx.moveTo(x - a * 0.6, y - a * 0.6);
       ctx.quadraticCurveTo(x - a * 1.5, y - a * 1.7, x - a * 1.3, y - a * 2.5);
       ctx.quadraticCurveTo(x, y - a * 2.1, x + a * 1.3, y - a * 2.5);
@@ -1464,7 +1500,7 @@ function foxgloves(ctx, stems, near, pal, eye) {
     ctx.quadraticCurveTo(...at(0.5, 0.36), ...at(0, 0.12));
     ctx.lineTo(...at(0, -0.12));
   };
-  solid(ctx, wash(pal.red, pal.card, 0.34), pal.soft, near, eye, () => bells.forEach(bell));
+  solid(ctx, tinted(pal.red, pal.card, 0.34), pal.soft, near, eye, () => bells.forEach(bell));
   for (const { at, size, own } of stems) for (let i = 0; i < 3; i++) {
     const [x, y] = at(0.04 + 0.08 * i);
     leaf(ctx, x, y, -Math.PI / 2 + (i % 2 ? 1 : -1) * (1 - 0.2 * i), 0.62 * size * (0.8 + 0.4 * speck(own, i)), 0.24 * size, near, pal, eye);
@@ -1490,7 +1526,7 @@ function sunflowers(ctx, stems, near, pal, eye) {
     solid(ctx, pal.card, pal.soft, near, eye, () => {
       for (let i = 0; i < 14; i++) petal(i, 0.4);
     });
-    ink(ctx, wash(pal.soft, pal.card, 0.75), near, () => {
+    ink(ctx, tinted(pal.soft, pal.card, 0.75), near, () => {
       ctx.moveTo(x + a, y);
       ctx.arc(x, y, a, 0, TAU);
     });
@@ -1556,13 +1592,14 @@ function web(ctx, [ax, ay], [bx, by], [cx, cy], near, pal, eye) {
 }
 
 // A haystack from up close: hay in layers around a pole.
-function hay(ctx, [x, y], seed, pal, eye) {
+function hay(ctx, [[x, y], wide, high], seed, pal, eye) {
   const near = eye.see(3.4, 11, 18);
   if (!near || !eye.near(x, y - 1, 3)) return;
   // How far to the side from -1 to 1, and how far up from 0 to 1.
-  const at = (s, t) => [x + s * (1 - t) * (1.7 + 1.1 * t), y + (1 - t) * (1 - t) - 5.2 * t * (1 - t) - 2.9 * t * t];
+  const at = (s, t) => [x + s * wide * (1 - t) * (1.7 + 1.1 * t), y + 1 - high * (1 - (1 - t) * (1 - t) + 5.2 * t * (1 - t) + 2.9 * t * t)];
   const luck = (i) => speck(seed, i);
-  scratch(ctx, pal.soft, near, eye, () => rungs(0.8, 2.4, eye, (t, much, v) => dash(ctx, x + 0.6 - 2 * t, y + 1.1 + v * 0.8, x + 1.7 + (1.1 - 0.5 * t) * (0.6 + 0.5 * speck(v, seed)) * much, y + 1.04 + v * 0.8)));
+  const [, top] = at(0, 1);
+  scratch(ctx, pal.soft, near, eye, () => rungs(0.8, 2.4, eye, (t, much, v) => dash(ctx, x + 0.6 - 2 * t, y + 1.1 + v * 0.8, x + 1.7 * wide + (1.1 - 0.5 * t) * (0.6 + 0.5 * speck(v, seed)) * much, y + 1.04 + v * 0.8)));
   ink(ctx, pal.shade, near, () => {
     const line = [];
     for (let i = 0; i <= 10; i++) line.push(...at(1, i / 10));
@@ -1584,7 +1621,7 @@ function hay(ctx, [x, y], seed, pal, eye) {
       ctx.quadraticCurveTo((a + c) / 2 + 0.03 * s, (b + d) / 2, c, d);
     }
   });
-  strewn(ctx, x, y + 1, seed, near, pal, eye);
+  strewn(ctx, x, y + 1, wide, seed, near, pal, eye);
   ink(ctx, pal.soft, near, () => {
     // Wisps that stick out.
     for (let i = 0; i < 26; i++) {
@@ -1592,24 +1629,28 @@ function hay(ctx, [x, y], seed, pal, eye) {
       const [a, b] = at(s, t);
       flick(ctx, a - s * 0.03, b - 0.05, a + s * (0.07 + 0.1 * speck(seed, i)), b + 0.16 + 0.12 * speck(i, seed), 0.045, s * 0.1);
     }
-    swell(ctx, [x - 0.02, y - 2.7, x + 0.03, y - 3.35], 0.1, { taper: 0.2 });
+    swell(ctx, [x - 0.02, top + 0.2, x + 0.03, top - 0.45], 0.1, { taper: 0.2 });
   });
-  (luck(3) < 0.45 ? ropes : thatch)(ctx, at, seed, near, pal, eye);
-  if (luck(1) < 0.24) ladder(ctx, x - 2.05, y + 1.15, x - 0.95, y - 1.7, near, pal, eye);
+  // Some are roped, some have a hat, and on some there is only who likes the view.
+  if (luck(3) < 0.33) ropes(ctx, at, seed, near, pal, eye);
+  else if (luck(3) < 0.72) thatch(ctx, at, seed, near, pal, eye);
+  else if (luck(4) < 0.7) put(ctx, luck(4) < 0.5 ? 'crow' : 'stork', x + 0.02, top - 0.44, pal, eye, { size: luck(4) < 0.5 ? 0.55 : 1, turn: luck(5) < 0.5 ? 1 : -1, shadow: false });
+  if (luck(1) < 0.24) ladder(ctx, x - 1.7 * wide - 0.35, y + 1.15, at(-1, 0.42)[0] - 0.12, at(-1, 0.48)[1], near, pal, eye);
   else if (luck(1) < 0.34) put(ctx, 'sleeper', x - 0.7 + 1.1 * luck(4), y + 1.2, pal, eye, { size: 1.1, shadow: false });
   else if (luck(1) < 0.56) put(ctx, 'fork', x + (luck(4) < 0.5 ? -1.05 : 0.95), y + 1.24, pal, eye, { size: 1.25, turn: luck(4) < 0.5 ? 1 : -1, shadow: false });
   if (luck(2) < 0.26) for (let i = 0; i < 3; i++) put(ctx, 'hen', x - 1.5 + 0.75 * i + 0.3 * luck(5 + i), y + 1.4 + 0.2 * luck(8 + i), pal, eye, { size: 0.4, turn: luck(11 + i) < 0.5 ? 1 : -1 });
 }
 
 // What has slid down lies around its foot, and no edge of that is straight.
-function strewn(ctx, x, y, seed, near, pal, eye) {
-  const heap = Array.from({ length: 10 }, (_, i) => [x - 1.86 + (3.8 * i) / 9 + 0.12 * (speck(seed, i + 30) - 0.5), y + 0.06 + 0.13 * speck(i + 30, seed)]);
-  ink(ctx, pal.land, near, () => trace(ctx, [x - 1.66, y - 0.12, x - 1.9, y, ...heap.flat(), x + 1.94, y, x + 1.68, y - 0.12]));
-  ink(ctx, pal.shade, near, () => trace(ctx, [x + 0.7, y - 0.12, ...heap.slice(6).flat(), x + 1.94, y, x + 1.68, y - 0.12]));
+function strewn(ctx, x, y, wide, seed, near, pal, eye) {
+  const at = (u) => x + u * wide;
+  const heap = Array.from({ length: 10 }, (_, i) => [at(-1.86 + (3.8 * i) / 9 + 0.12 * (speck(seed, i + 30) - 0.5)), y + 0.06 + 0.13 * speck(i + 30, seed)]);
+  ink(ctx, pal.land, near, () => trace(ctx, [at(-1.66), y - 0.12, at(-1.9), y, ...heap.flat(), at(1.94), y, at(1.68), y - 0.12]));
+  ink(ctx, pal.shade, near, () => trace(ctx, [at(0.7), y - 0.12, ...heap.slice(6).flat(), at(1.94), y, at(1.68), y - 0.12]));
   scratch(ctx, pal.soft, near, eye, () => rungs(3.7, 2, eye, (t, much, v) => {
     const k = speck(seed + 9, v);
     if (k > 0.35 + 0.6 * t) return;
-    const a = x - 1.85 + v;
+    const a = at(v - 1.85);
     dash(ctx, a, y - 0.1, a + 0.05 * (k - 0.3), y - 0.1 + (0.1 + 0.14 * k) * much);
   }));
   ink(ctx, pal.soft, near, () => {
@@ -1698,7 +1739,7 @@ export function mill(ctx, { x, y, w, seed }, pal, eye) {
   ctx.moveTo(x - r * 0.34, y - r * 1.2);
   ctx.quadraticCurveTo(x, y - r * 1.85, x + r * 0.34, y - r * 1.2);
   ctx.closePath();
-  ctx.fillStyle = near ? wash(pal.red, pal.land, Math.round((1 - 0.42 * near) * 20) / 20) : pal.red;
+  ctx.fillStyle = near ? tinted(pal.red, pal.land, Math.round((1 - 0.42 * near) * 20) / 20) : pal.red;
   ctx.fill();
   ctx.stroke();
   if (near) millCap(ctx, m, pal, eye);
@@ -1880,7 +1921,7 @@ function doorway(ctx, x, y, wide, high, near, pal, eye, open) {
   };
   const fine = eye.see(wide, 5, 9);
   ink(ctx, pal.card, near, () => trace(ctx, arch(1.36)));
-  ink(ctx, open ? black(pal) : wash(pal.soft, pal.card, 0.5), (open ? 0.85 : 1) * near, () => trace(ctx, arch(1)));
+  ink(ctx, open ? black(pal) : tinted(pal.soft, pal.card, 0.5), (open ? 0.85 : 1) * near, () => trace(ctx, arch(1)));
   scratch(ctx, pal.ink, near, eye, () => {
     trace(ctx, arch(1));
     trace(ctx, arch(1.36));
@@ -2157,11 +2198,14 @@ export function tuft(ctx, { x, y, w, seed }, pal, eye) {
 
 // What stands behind the reeds.
 function moor(ctx, { x, y, r, seed, near, luck }, pal, eye) {
-  for (const s of [-1, 1]) if (luck(10 + s) < 0.72) heath(ctx, x + s * r * (0.92 + 0.3 * luck(12 + s)), y + r * 0.08, r * (0.24 + 0.3 * luck(14 + s)), r * (0.24 + 0.14 * luck(16 + s)), seed + s, near, pal, eye);
-  if (luck(1) > 0.34) return;
+  for (const s of [-1, 1]) {
+    const grows = [[0.4, heath], [0.6, cotton]].find(([upTo]) => luck(10 + s) < upTo)?.[1];
+    grows?.(ctx, x + s * r * (0.7 + 0.7 * luck(12 + s)), y + r * (0.02 + 0.12 * luck(18 + s)), r * (0.2 + 0.36 * luck(14 + s)), r * (0.2 + 0.2 * luck(16 + s)), seed + s, near, pal, eye);
+  }
+  if (luck(1) > 0.2) return;
   // Stones that somebody has put up, long before there were maps.
   const s = luck(2) < 0.5 ? 1 : -1;
-  const [a, b] = [x + s * r * 0.86, y - r * 0.02];
+  const [a, b] = [x + s * r * (0.74 + 0.36 * luck(5)), y - r * 0.02];
   if (luck(3) < 0.35) {
     menhir(ctx, a - 1.05, b, 0.7, 2, seed + 3, near, pal, eye);
     menhir(ctx, a + 1, b + 0.05, 0.75, 1.95, seed + 4, near, pal, eye);
@@ -2233,6 +2277,28 @@ function slab(ctx, x, y, half, high, seed, near, pal, eye) {
   ink(ctx, pal.ink, near, () => swell(ctx, [...line, line[0], line[1]], 0.6 * eye.pen, { taper: 0.4 }));
 }
 
+// Cotton grass: white tufts on thin stalks, and all of them lean with the wind.
+function cotton(ctx, x, y, half, high, seed, near, pal, eye) {
+  const all = Array.from({ length: 9 }, (_, i) => {
+    const [s, k] = [2 * spread(i) - 1, speck(seed, i)];
+    return [x + s * half * 0.8, y + 0.16 * speck(i, seed), x + s * half * (0.9 + 0.3 * k) + 0.24, y - high * (0.7 + 0.8 * k)];
+  });
+  scratch(ctx, pal.soft, 0.9 * near, eye, () => all.forEach(([a, b, c, d], i) => {
+    ctx.moveTo(a, b);
+    ctx.quadraticCurveTo(a + 0.02, mix(b, d, 0.7), c, d);
+    dash(ctx, a - 0.06, b - 0.2 - 0.3 * speck(seed, i + 20), a, b);
+  }));
+  const ball = ([, , a, b], i) => {
+    ctx.moveTo(a + 0.19, b - 0.04);
+    ctx.ellipse(a + 0.03, b - 0.04, 0.16, 0.12, 0.3 + 0.4 * speck(i, seed), 0, TAU);
+  };
+  ink(ctx, pal.card, near, () => all.forEach(ball));
+  scratch(ctx, pal.soft, near, eye, () => {
+    all.forEach(ball);
+    for (const [, , a, b] of all) for (let j = 0; j < 4; j++) dash(ctx, a + 0.06 * j, b - 0.02 - 0.03 * j, a + 0.1 + 0.07 * j, b + 0.08 - 0.03 * j);
+  });
+}
+
 // Heather: low, and full of small bells.
 function heath(ctx, x, y, half, high, seed, near, pal, eye) {
   const n = 9 + 8 * eye.see(high, 14, 26);
@@ -2253,7 +2319,7 @@ function heath(ctx, x, y, half, high, seed, near, pal, eye) {
     for (let i = 0; i < 4; i++) dash(ctx, x + half * (0.5 * speck(i, seed + 1) - 0.4), y + 0.07 + 0.075 * i, x + half * (0.5 + 0.7 * speck(seed, i + 30)), y + 0.07 + 0.075 * i);
   });
   const bells = eye.see(0.08, 0.6, 1);
-  ink(ctx, wash(pal.red, pal.land, 0.62), near * bells, () => {
+  ink(ctx, tinted(pal.red, pal.land, 0.62), near * bells, () => {
     for (let i = 0; i < n; i++) {
       const [a, b, c, d, much] = twig(i);
       for (let j = 0; j < 7; j++) {
@@ -2265,20 +2331,33 @@ function heath(ctx, x, y, half, high, seed, near, pal, eye) {
   });
 }
 
-// The pool, the rushes that stand in it, and who lives there.
+// The pool, what stands at its edge, and who lives there. Some pools are wide and
+// some are two small ones, and here and there only the ground is wet.
 function rushes(ctx, { x, y, r, seed, near, luck, reeds }, pal, eye) {
-  const [px, py, wide, deep] = [x + r * 0.05, y + r * 0.4, r * 2, r * 0.46];
-  water(ctx, px, py, wide, deep, seed, near, pal, eye);
+  const wet = luck(130);
+  const side = luck(133) < 0.5 ? 1 : -1;
+  const [wide, deep] = [r * (1.1 + 1.4 * luck(131)), r * (0.26 + 0.42 * luck(132) ** 1.5)];
+  const [px, py] = [x + side * r * 0.32 * luck(134), y + r * 0.17 + deep / 2];
+  if (wet > 0.8) water(ctx, x - side * r * 0.86, y + r * 0.42, r * (0.5 + 0.3 * luck(135)), r * (0.14 + 0.1 * luck(136)), seed + 2, near, pal, eye);
+  if (wet > 0.2) water(ctx, px, py, wide, deep, seed, near, pal, eye);
+  else scratch(ctx, pal.water, near, eye, () => rungs(0.5 * r, 3, eye, (t, much, v) => {
+    const k = speck(seed, v);
+    dash(ctx, x + r * (1.3 * k - 0.8), y + 0.2 + v, x + r * (1.3 * k - 0.8 + 0.4 * (1 - t) * much), y + 0.2 + v);
+  }));
   const all = [...reeds];
-  for (let i = 0; i < 7; i++) {
+  const [broad, tall, wind] = [0.34 + 0.36 * luck(137), 0.66 + 0.5 * luck(138), 0.5 * (luck(139) - 0.4)];
+  for (let i = 0; i < 2 + 8 * luck(140); i++) {
     const s = 2 * spread(i) - 0.92;
-    const h = r * (0.5 + 0.45 * luck(20 + i));
-    all.push([x + s * r * 0.5, y + r * 0.03, x + s * r * 0.55, y - h * 0.6, x + s * r * (0.7 + 0.2 * luck(30 + i)), y - h]);
+    const h = r * (0.5 + 0.45 * luck(20 + i)) * tall;
+    all.push([x + s * r * broad, y + r * 0.03, x + s * r * (broad + 0.05), y - h * 0.6, x + s * r * (broad + 0.2 + 0.2 * luck(30 + i)) + wind * h, y - h]);
   }
   const at = ([a, b, c, d, e, f], t) => [arc(a, c, e, t), arc(b, d, f, t)];
   // They stand on their heads in the water.
-  scratch(ctx, pal.water, 0.7 * near, eye, () => all.forEach(([a], i) => {
-    for (let j = 0; j < 4; j++) if (luck(50 + i * 4 + j) < 0.7) dash(ctx, a - 0.1 * luck(j), y + r * (0.22 + 0.055 * j), a + 0.12 + 0.1 * luck(j + 9), y + r * (0.22 + 0.055 * j));
+  if (wet > 0.2) scratch(ctx, pal.water, 0.7 * near, eye, () => all.forEach(([a], i) => {
+    for (let j = 0; j < 4; j++) {
+      const b = y + r * (0.22 + 0.055 * j);
+      if (luck(50 + i * 4 + j) < 0.7 && Math.hypot((a - px) / wide, (b - py) / deep) < 0.44) dash(ctx, a - 0.1 * luck(j), b, a + 0.12 + 0.1 * luck(j + 9), b);
+    }
   }));
   ink(ctx, pal.soft, near, () => {
     all.forEach((reed, i) => {
@@ -2293,31 +2372,141 @@ function rushes(ctx, { x, y, r, seed, near, luck, reeds }, pal, eye) {
     });
     blades(ctx, x, y + r * 0.1, r * 0.3, 12, seed, eye, { root: 1.6 });
   });
-  // The brown heads.
-  const heads = all.filter((_, i) => i < 5 ? i % 2 === 0 || luck(i) < 0.5 : luck(i) < 0.4);
-  const thick = 0.17;
-  const stem = (reed, from, to) => [...at(reed, from), ...at(reed, (from + to) / 2), ...at(reed, to)];
-  ink(ctx, pal.ink, near, () => heads.forEach((reed) => swell(ctx, stem(reed, 0.8, 0.95), thick + eye.px, { taper: 0.25 })));
-  ink(ctx, wash(pal.soft, pal.card, 0.8), near, () => heads.forEach((reed) => swell(ctx, stem(reed, 0.8, 0.95), thick, { taper: 0.25 })));
-  scratch(ctx, pal.ink, near * eye.see(thick, 2, 4), eye, () => heads.forEach((reed) => {
-    const [[a, b], [c, d]] = [at(reed, 0.81), at(reed, 0.94)];
-    for (const u of [0.02, 0.05]) dash(ctx, a + u, b, c + u, d);
-  }));
+  const plant = luck(141) < 0.42 ? bulrush : luck(141) < 0.72 ? plumes : flags;
+  plant(ctx, all.filter((_, i) => (i < 5 ? i % 2 === 0 || luck(i) < 0.5 : luck(i) < 0.4)), at, seed, near, pal, eye);
+  if (wet < 0.2) return;
   // Leaves that float, and what goes on around them.
   const pad = (a, b, k) => {
     ctx.moveTo(a + k, b);
     ctx.ellipse(a, b, k, k * 0.36, 0, 0, TAU * 0.9);
     ctx.lineTo(a, b);
   };
-  const pads = [0, 1, 2].filter((i) => luck(i + 100) < 0.6).map((i) => [px + wide * (0.32 - 0.13 * i) * (luck(110) < 0.5 ? 1 : -1), py + deep * (0.08 + 0.12 * (i % 2)), 0.26 + 0.1 * luck(i + 120)]);
+  const pads = [0, 1, 2].filter((i) => luck(i + 100) < 0.5).map((i) => [px + wide * (0.32 - 0.13 * i) * (luck(110) < 0.5 ? 1 : -1), py + deep * (0.08 + 0.12 * (i % 2)), 0.26 + 0.1 * luck(i + 120)]);
   ink(ctx, pal.land, near, () => pads.forEach((p) => pad(...p)));
   scratch(ctx, pal.soft, near, eye, () => pads.forEach((p) => pad(...p)));
-  const who = luck(8);
-  const s = luck(9) < 0.5 ? 1 : -1;
-  if (who < 0.26) put(ctx, 'heron', px - s * wide * 0.36, py + deep * 0.16, pal, eye, { size: 1.5, turn: s, shadow: false, near });
-  else if (who < 0.44) wisp(ctx, px + s * wide * 0.3, py - r * 0.42, seed, near, pal, eye);
-  else if (who < 0.6 && pads.length) put(ctx, 'frog', pads[0][0], pads[0][1], pal, eye, { size: 0.36, turn: s, shadow: false });
-  else if (who < 0.76) put(ctx, 'dragonfly', px + s * wide * 0.34, py - r * 0.5, pal, eye, { size: 0.5, turn: s, shadow: false });
+  const [who, s] = [luck(8), luck(9) < 0.5 ? 1 : -1];
+  if (who < 0.16) put(ctx, 'heron', px - s * wide * 0.36, py + deep * 0.16, pal, eye, { size: 1.5, turn: s, shadow: false, near });
+  else if (who < 0.23) wisp(ctx, px + s * wide * 0.3, py - r * 0.42, seed, near, pal, eye);
+  else if (who < 0.35 && pads.length) put(ctx, 'frog', pads[0][0], pads[0][1], pal, eye, { size: 0.36, turn: s, shadow: false });
+  else if (who < 0.46) put(ctx, 'dragonfly', px + s * wide * 0.34, py - r * 0.5, pal, eye, { size: 0.5, turn: s, shadow: false });
+  else if (who < 0.58) snag(ctx, px + s * wide * 0.3, py, s, seed, near, pal, eye);
+  else if (who < 0.68) causeway(ctx, px + s * wide * 0.24, py, s, deep, seed, near, pal, eye);
+  else if (who < 0.76 && wide > 1.6 * r) punt(ctx, px + s * wide * 0.16, py + deep * 0.12, s, near, pal, eye);
+}
+
+// Brown heads, as thick as a thumb.
+function bulrush(ctx, heads, at, seed, near, pal, eye) {
+  const thick = 0.17;
+  const stem = (reed, from, to) => [...at(reed, from), ...at(reed, (from + to) / 2), ...at(reed, to)];
+  ink(ctx, pal.ink, near, () => heads.forEach((reed) => swell(ctx, stem(reed, 0.8, 0.95), thick + eye.px, { taper: 0.25 })));
+  ink(ctx, tinted(pal.soft, pal.card, 0.8), near, () => heads.forEach((reed) => swell(ctx, stem(reed, 0.8, 0.95), thick, { taper: 0.25 })));
+  scratch(ctx, pal.ink, near * eye.see(thick, 2, 4), eye, () => heads.forEach((reed) => {
+    const [[a, b], [c, d]] = [at(reed, 0.81), at(reed, 0.94)];
+    for (const u of [0.02, 0.05]) dash(ctx, a + u, b, c + u, d);
+  }));
+}
+
+// Reeds with feathers that all hang to the side away from the wind.
+function plumes(ctx, heads, at, seed, near, pal) {
+  ink(ctx, pal.soft, near, () => heads.forEach((reed, i) => {
+    for (let j = 0; j < 11; j++) {
+      const [a, b] = at(reed, 0.74 + 0.03 * j);
+      const long = (0.62 - 0.045 * j) * (0.7 + 0.5 * speck(seed + i, j));
+      flick(ctx, a, b, a + long * (j % 3 ? 0.8 : -0.4), b - long * (j % 3 ? 0.35 : 0.5), 0.06, j % 3 ? 0.3 : -0.2);
+    }
+  }));
+}
+
+// Blue flags: broad leaves like swords, and a flower or two to each.
+function flags(ctx, heads, at, seed, near, pal, eye) {
+  const edge = (i) => [-0.5 + 0.34 * i + 0.1 * speck(seed, i), 0.5 + 0.6 * speck(i, seed)];
+  const [[x, y]] = [at(heads[0], 0)];
+  ink(ctx, pal.soft, near, () => {
+    for (let i = 0; i < 6; i++) flick(ctx, x + edge(i)[0], y + 0.1, x + 1.9 * edge(i)[0], y - 1.9 * edge(i)[1], 0.16, 0.1 * (i - 2.5) * 0.4);
+  });
+  const petals = (reed) => {
+    const [a, b] = at(reed, 1);
+    for (const [u, v, turn] of [[-0.13, 0.06, 0.7], [0.14, 0.07, -0.7], [0, -0.12, 1.57]]) {
+      ctx.moveTo(a + u + 0.15 * Math.cos(turn), b + v + 0.15 * Math.sin(turn));
+      ctx.ellipse(a + u, b + v, 0.15, 0.085, turn, 0, TAU);
+    }
+  };
+  ink(ctx, tinted(pal.river, pal.card, 0.75), near, () => heads.forEach(petals));
+  scratch(ctx, pal.ink, near, eye, () => heads.forEach(petals));
+}
+
+// A tree that the water has killed. It is white by now, and still a good place to
+// look around from.
+function snag(ctx, x, y, way, seed, near, pal, eye) {
+  const tall = 0.85 + 0.5 * speck(seed, 143);
+  const at = (line) => line.map((v, i) => (i % 2 ? y - v * tall : x + v * way));
+  const limbs = [[0.05, 0.86, 0.38, 1.24, 0.86, 1.5, 1.16, 1.92], [0.66, 1.4, 1, 1.5, 1.32, 1.46], [-0.06, 1.28, -0.4, 1.66, -0.78, 1.82, -1, 2.2], [-0.56, 1.74, -0.84, 1.7, -1.1, 1.78], [0.02, 1.76, 0.24, 2.1, 0.3, 2.56], [0.4, 1.28, 0.5, 1.62, 0.46, 1.86]];
+  const wide = [0.19, 0.11, 0.17, 0.1, 0.13, 0.09];
+  const limb = (grow) => () => limbs.forEach((line, i) => swell(ctx, smooth(at(line), 1), wide[i] + grow, { taper: 0.9, from: 0.1 }));
+  const trunk = rough(at([-0.3, -0.12, -0.19, 0.2, -0.17, 0.74, -0.2, 1.3, -0.1, 1.78, -0.14, 2.24, -0.02, 2.06, 0.06, 2.38, 0.1, 1.74, 0.07, 1.24, 0.15, 0.72, 0.17, 0.2, 0.3, -0.12]), 5 * eye.px, 0.06);
+  ink(ctx, pal.ink, near, limb(1.1 * eye.px));
+  ink(ctx, pal.card, near, limb(-0.4 * eye.px));
+  ink(ctx, pal.card, near, () => trace(ctx, trunk));
+  scratch(ctx, pal.ink, near, eye, () => {
+    rungs(2 * tall, 3, eye, (t, much, v) => {
+      const k = speck(seed + 3, v);
+      dash(ctx, x + 0.13 - 0.06 * t, y - v, x + 0.13 - 0.06 * t - (0.05 + 0.12 * k) * much, y - v - 0.05);
+    });
+    for (const line of [[-0.08, 0.3, -0.05, 0.74, -0.09, 1.1], [0.02, 0.9, 0, 1.5], [-0.04, 1.5, -0.05, 1.9]]) trace(ctx, at(line));
+  });
+  ink(ctx, pal.ink, near, () => swell(ctx, trunk, 0.34 * eye.pen, { taper: 0.3 }));
+  scratch(ctx, pal.water, near, eye, () => {
+    for (let i = 0; i < 4; i++) dash(ctx, x - 0.34 - 0.1 * i, y + 0.14 + 0.07 * i, x + 0.34 + 0.06 * i, y + 0.14 + 0.07 * i);
+  });
+  if (speck(seed, 142) < 0.5) put(ctx, 'crow', ...at([0.9, 1.5]), pal, eye, { size: 0.5, turn: way, shadow: false });
+}
+
+// Long boards on posts, for those who know where they lead.
+function causeway(ctx, x, y, way, deep, seed, near, pal, eye) {
+  const far = deep + 0.9;
+  const knee = [x + way * 0.5 * (speck(seed, 150) - 0.3), y - far * 0.04];
+  const ways = [[knee, [x + way * 0.66, y - far * 0.5]], [[x - way * 0.7, y + far * 0.5], [knee[0] - 0.05 * way, knee[1] + 0.06]]];
+  const deck = ([[a, b], [c, d]]) => [a - 0.34, b, a + 0.34, b + 0.03, c + 0.28, d + 0.02, c - 0.28, d];
+  ink(ctx, pal.ink, near, () => {
+    for (const [[a, b], [c, d]] of ways) for (const [u, v] of [[a, b], [mix(a, c, 0.55), mix(b, d, 0.55)]]) for (const s of [-0.28, 0.28]) swell(ctx, [u + s, v - 0.05, u + s, v + 0.42], 0.1, { taper: 0.1 });
+  });
+  for (const line of ways) {
+    const [[a, b], [c, d]] = line;
+    ink(ctx, pal.card, near, () => trace(ctx, [...deck(line).slice(0, 2), a - 0.34, b + 0.12, a + 0.34, b + 0.15, ...deck(line).slice(2)]));
+    scratch(ctx, pal.ink, near, eye, () => {
+      const top = deck(line);
+      trace(ctx, [...top, top[0], top[1]]);
+      trace(ctx, [a - 0.34, b, a - 0.34, b + 0.12, a + 0.34, b + 0.15, a + 0.34, b + 0.03]);
+      for (const u of [-0.11, 0.12]) dash(ctx, a + u, b + 0.02, c + u * 0.82, d + 0.01);
+      for (let i = 0; i < 6; i++) {
+        const [t, u] = [speck(i, seed + 151), 0.5 * speck(i, seed + 152) - 0.25];
+        dash(ctx, mix(a, c, t) + u, mix(b, d, t), mix(a, c, t + 0.14) + u, mix(b, d, t + 0.14));
+      }
+    });
+  }
+}
+
+// A flat boat on a rope. Its owner is not far.
+function punt(ctx, x, y, way, near, pal, eye) {
+  const at = (line) => line.map((v, i) => (i % 2 ? y - v : x + v * way));
+  const hull = at([-1.2, 0.34, -0.98, 0, 0.94, 0, 1.3, 0.38, 1.12, 0.24, -1.04, 0.22]);
+  ink(ctx, black(pal), near, () => trace(ctx, at([-1.2, 0.34, -0.9, 0.42, 1, 0.44, 1.3, 0.38, 1.1, 0.22, -1.04, 0.2])));
+  ink(ctx, pal.card, near, () => trace(ctx, hull));
+  scratch(ctx, pal.ink, near, eye, () => {
+    trace(ctx, [...hull, hull[0], hull[1]]);
+    trace(ctx, at([-1.2, 0.34, -0.9, 0.42, 1, 0.44, 1.3, 0.38]));
+    for (const u of [-0.5, 0.35]) trace(ctx, at([u, 0.22, u + 0.04, 0.43, u + 0.2, 0.43, u + 0.18, 0.22]));
+    dash(ctx, ...at([-1, 0.1, 1.06, 0.1]));
+    ctx.moveTo(...at([1.28, 0.36]));
+    ctx.quadraticCurveTo(...at([1.6, 0.1]), ...at([1.86, 0.56]));
+  });
+  ink(ctx, pal.ink, near, () => {
+    swell(ctx, at([1.88, 0, 1.86, 0.74]), 0.13, { taper: 0.1 });
+    flick(ctx, ...at([-0.9, 0.5, 0.9, 0.34]), 0.05);
+  });
+  scratch(ctx, pal.water, near, eye, () => {
+    for (let i = 0; i < 3; i++) dash(ctx, ...at([-0.9 + 0.2 * i, -0.08 - 0.07 * i, 0.9 - 0.1 * i, -0.08 - 0.07 * i]));
+  });
 }
 
 // A light that leads people astray: a few fine strokes, and nothing when one
@@ -2337,267 +2526,6 @@ function wisp(ctx, x, y, seed, near, pal, eye) {
     }
     for (let i = 0; i < 4; i++) dash(ctx, x - 0.16 + 0.05 * i, y + 0.98 + 0.07 * i, x + 0.2 - 0.04 * i, y + 0.98 + 0.07 * i);
   });
-}
-
-// The form of a dune, in parts of its size. The wind has come from the left. A
-// sharp ridge winds down from the top of it towards us, and beyond the ridge
-// the sand falls off steeply. `west` and `east` are spots on the two sides: how
-// far down from the sky, and how far along, with the ridge at 1 and at 0.
-function form({ x, y, r, seed }) {
-  const luck = (i) => speck(seed, 40 + i);
-  const end = -0.42 + 0.5 * luck(1);
-  const swing = 0.16 + 0.14 * luck(2);
-  const deep = 0.18 + 0.07 * luck(3);
-  const sky = (t) => (t < 0.7 ? [arc(-1, -0.1, 0.35, t / 0.7), arc(0, -0.62, -0.12, t / 0.7)] : [arc(0.35, 0.6, 1, (t - 0.7) / 0.3), arc(-0.12, 0.1, -0.05, (t - 0.7) / 0.3)]);
-  const low = (a) => [a, deep * Math.sqrt(Math.max(0, 1 - a * a)) - 0.025 * (1 + a)];
-  const TOP = 0.3875;
-  const [tx, ty] = sky(TOP);
-  const [ex, ey] = low(end);
-  // It leaves the top to the right, and comes back in a long bend.
-  const off = (q) => swing * Math.sin(Math.PI * q ** 0.8) * (1 - 0.5 * q) + (ex - tx) * (q * q - q) * 0.6;
-  const put = ([a, b]) => [x + a * r, y + b * r];
-  return {
-    sky: (t) => put(sky(t)),
-    ridge: (q) => put([mix(tx, ex, q) + off(q), mix(ty, ey, q)]),
-    west(q, t) {
-      const [[a, b], [c, d]] = [sky(TOP * t), low(mix(-1, end, t))];
-      return put([mix(a, c, q) + off(q) * t * t, mix(b, d, q)]);
-    },
-    east(q, t) {
-      const [[a, b], [c, d]] = [sky(mix(TOP, 1, t)), low(mix(end, 1, t))];
-      return put([mix(a, c, q) + off(q) * (1 - t) ** 2, mix(b, d, q)]);
-    },
-  };
-}
-
-// A dune.
-export function dune(ctx, { x, y, w, seed }, pal, eye) {
-  const { pen } = eye;
-  const roll = dice(seed);
-  const r = Math.min(10, w * 0.8) * (0.7 + 0.6 * roll());
-  const near = eye.see(r, 10, 18);
-  const land = near && form({ x, y, r, seed });
-  if (near) {
-    // It hides the feet of those behind it.
-    ink(ctx, pal.land, near, () => {
-      const line = [];
-      for (let i = 0; i <= 30; i++) line.push(...land.sky(i / 30));
-      for (let i = 10; i >= 0; i--) line.push(...land.east(1, i / 10));
-      for (let i = 10; i >= 0; i--) line.push(...land.west(1, i / 10));
-      trace(ctx, line);
-    });
-  }
-  ctx.strokeStyle = pal.soft;
-  ctx.lineWidth = 0.46 * pen;
-  ctx.beginPath();
-  ctx.moveTo(x - r, y);
-  ctx.quadraticCurveTo(x - r * 0.1, y - r * 0.62, x + r * 0.35, y - r * 0.12);
-  ctx.quadraticCurveTo(x + r * 0.6, y + r * 0.1, x + r, y - r * 0.05);
-  ctx.stroke();
-  ctx.fillStyle = pal.soft;
-  for (let i = 0; i < 4; i++) {
-    const [a, b] = [x + (roll() - 0.2) * r * 1.2, y + roll() * r * 0.5];
-    ctx.fillRect(a, b, 0.6 * pen, 0.6 * pen);
-  }
-  if (!near) return;
-  slopes(ctx, land, { r, seed, near }, pal, eye);
-  // Most dunes are nothing but sand.
-  const luck = speck(seed, 60);
-  const what = [[0.05, oasis], [0.09, skeleton], [0.17, bushes], [0.21, slither], [0.25, wanderer], [0.27, colossus], [0.3, jar]].find(([upTo]) => luck < upTo);
-  if (what) what[1](ctx, { land, x, y, r, seed, near }, pal, eye);
-}
-
-function slopes(ctx, land, { r, seed, near }, pal, eye) {
-  const wave = (v, own) => 0.5 * Math.sin(v * 6 + seed + own) + 0.5 * Math.sin(v * 15 + seed * 1.7 + own * 2);
-  // The side that is turned from the light, and strokes down it as the sand
-  // would run.
-  const run = (q, t, far) => {
-    for (let i = 0; i <= 6; i++) {
-      const go = (far * i) / 6;
-      ctx[i ? 'lineTo' : 'moveTo'](...land.east(Math.min(1, q + go * (1 - q) * 1.1), t + go * (0.62 + 0.25 * q)));
-    }
-  };
-  ink(ctx, pal.shade, near * 0.9, () => {
-    const line = [];
-    for (let i = 0; i <= 14; i++) line.push(...land.ridge(i / 14));
-    for (let i = 14; i >= 0; i--) line.push(...land.east(i / 14, 0.5 - 0.3 * (i / 14) + 0.07 * wave(i / 14, 0)));
-    trace(ctx, line);
-  });
-  scratch(ctx, pal.soft, near, eye, () => {
-    rungs(r * 0.62, 2.6, eye, (q, much) => run(q, 0.004, (0.5 + 0.22 * wave(q * 1.4, 1) + 0.3 * speck(seed, q)) * (1 - 0.3 * q) * much));
-    rungs(r * 0.75, 2.6, eye, (t, much, v) => run(0.01, t * 0.62, (0.32 + 0.12 * wave(t, 4) + 0.2 * speck(v, seed + 1)) * (1 - 0.8 * t) * much));
-  });
-  // The ridge itself, and grains on the bright side: many by the ridge, and few
-  // further off.
-  const line = [];
-  for (let i = 0; i <= 18; i++) line.push(...land.ridge(i / 18));
-  ink(ctx, pal.soft, near, () => {
-    swell(ctx, line, 0.5 * eye.pen, { taper: 0.95, from: 0.42 });
-    const many = Math.min(800, (r * r * eye.k * eye.k) / 22);
-    for (let i = 0; i < many; i++) {
-      const [q, k] = [spread(i), speck(seed, i)];
-      const t = 1 - k * k * k * 0.8 - 0.012;
-      if (speck(i, seed) > 1 - 0.75 * k + 0.2 * wave(q, 2)) continue;
-      const [a, b] = land.west(q, t);
-      ctx.rect(a, b, eye.px * 0.7, eye.px * 0.6);
-    }
-  });
-  if (speck(seed, 44) < 0.4) {
-    // The wind blows sand off the top.
-    const [a, b] = line;
-    ink(ctx, pal.soft, 0.9 * near, () => {
-      const grains = Math.min(170, (r * r * eye.k * eye.k) / 50);
-      for (let i = 0; i < grains; i++) {
-        const [t, k] = [speck(seed + 7, i) ** 1.5, speck(i, seed + 7) - 0.5];
-        ctx.rect(a + r * (0.75 * t - 0.03), b - r * (0.03 + 0.1 * t - 0.12 * t * t) + r * 0.17 * t * k, eye.px * 0.7, eye.px * 0.6);
-      }
-    });
-  }
-  // Long quiet lines on the bright side, and ripples.
-  scratch(ctx, pal.soft, 0.7 * near, eye, () => {
-    rungs(r * 0.5, 5.5, eye, (q, much) => {
-      if (q > 0.97) return;
-      const n = 10;
-      for (let i = 1; i < n; i++) {
-        if (wave(q * 2.3 + (i / n) * 1.2, 3) + 0.5 * speck(seed + i, q) < 0.28) continue;
-        const from = (i + 0.5 * speck(q, i)) / n;
-        const long = (0.6 + 0.5 * speck(i, q)) / n;
-        for (let j = 0; j <= 4; j++) {
-          const t = Math.min(1, from + (long * j * much) / 4);
-          const [a, b] = land.west(q, t);
-          ctx[j ? 'lineTo' : 'moveTo'](a, b + 0.05 * Math.sin(t * r * 5 + q * 9));
-        }
-      }
-    });
-  });
-}
-
-// A palm or two at a hole with water in it.
-function oasis(ctx, { x, y, r, seed, near }, pal, eye) {
-  const [a, b] = [x + r * (0.3 + 0.2 * speck(seed, 61)), y + r * 0.16 + 0.5];
-  palm(ctx, a - 1.7, b - 0.35, 4.4 + speck(seed, 62), seed, pal, eye);
-  water(ctx, a, b, 3.6, 1.05, seed, near, pal, eye);
-  if (speck(seed, 63) < 0.5) palm(ctx, a - 2.5, b + 0.1, 3.1, seed + 9, pal, eye);
-  for (const [u, v, h] of [[-1.9, 0.12, 0.8], [-1.3, 0.62, 0.6], [1.5, -0.25, 0.8], [1.8, 0.1, 0.6]]) grass(ctx, a + u, b + v, h, seed + u, pal, eye);
-}
-
-// What is left of some beast of burden.
-function skeleton(ctx, { x, y, r, seed }, pal, eye) {
-  const s = seed % 2 ? 1 : -1;
-  const [a, b] = [x + r * (speck(seed, 61) - 0.4), y + r * 0.14 + 0.7];
-  const seen = eye.see(2.6, 14, 26);
-  if (!seen || !eye.near(a, b, 4)) return;
-  const at = (u, v) => [a + s * u, b - v];
-  const bone = (line, wide) => {
-    ink(ctx, pal.ink, seen, () => swell(ctx, line, wide + eye.px * 1.3, { taper: 0.35 }));
-    ink(ctx, pal.card, seen, () => swell(ctx, line, wide, { taper: 0.35 }));
-  };
-  scratch(ctx, pal.soft, 0.8 * seen, eye, () => rungs(0.5, 2.6, eye, (t, much, v) => dash(ctx, a - 1.3 + t, b + v - 0.1, a + (0.9 + 1.2 * speck(v, seed)) * much, b + v - 0.1)));
-  // The ribs of the far side, the spine, the ribs of the near side.
-  const rib = (i, back) => {
-    const [u, tall] = [-0.95 + 0.36 * i, (0.72 + 0.36 * Math.sin(0.5 + i * 0.52)) * (back ? 0.85 : 1)];
-    const line = [];
-    for (let n = 0; n <= 6; n++) line.push(...at(u + 0.34 * Math.sin((n / 6) * 2.6) * (back ? -0.7 : 1), tall * Math.cos((n / 6) * 1.57)));
-    bone(line, 0.055);
-  };
-  for (let i = 0; i < 6; i++) rib(i, true);
-  const spine = [];
-  for (let n = 0; n <= 12; n++) spine.push(...at(-1.7 + 0.26 * n, 0.12 + 1.02 * Math.sin(0.35 + n * 0.2) - 0.02 * n));
-  bone(spine, 0.12);
-  scratch(ctx, pal.ink, seen, eye, () => {
-    for (let n = 1; n < 24; n++) {
-      const [p, q] = down(spine, n / 24);
-      dash(ctx, p, q - 0.05, p + 0.02, q + 0.05);
-    }
-  });
-  for (let i = 0; i < 6; i++) rib(i, false);
-  put(ctx, 'skull', ...at(1.75, -0.12), pal, eye, { size: 0.95, turn: s, shadow: false });
-}
-
-function bushes(ctx, { land, r, seed }, pal, eye) {
-  const [a, b] = land.west(0.98, 0.3 + 0.4 * speck(seed, 61));
-  thorns(ctx, a, b + 0.3, 1.2 + 0.5 * speck(seed, 62), seed, pal, eye);
-  const [c, d] = land.east(0.9, 0.5 + 0.3 * speck(seed, 63));
-  if (r > 4.5) thorns(ctx, c, d + 0.4, 0.8, seed + 3, pal, eye);
-}
-
-// A snake, and the track it has left in the sand.
-function slither(ctx, { land, r, seed }, pal, eye) {
-  const seen = eye.see(1.3, 8, 14);
-  if (!seen) return;
-  const at = (t) => {
-    const go = 0.06 + 0.86 * t;
-    return land.west(0.82 - 0.5 * go + (0.5 / r) * 0.5 * Math.sin(t * r * 2.1 + seed), go);
-  };
-  const n = Math.round(r * 9);
-  // It is a little longer than a man.
-  const tail = 1 - 1.9 / r;
-  scratch(ctx, pal.soft, 0.9 * seen, eye, () => {
-    for (let i = 0; i < n * tail; i++) {
-      const [[a, b], [c, d]] = [at(i / n), at((i + 0.72) / n)];
-      ctx.moveTo(a - 0.05, b + 0.09);
-      ctx.quadraticCurveTo((a + c) / 2, (b + d) / 2 + 0.02, c + 0.05, d - 0.07);
-    }
-  });
-  const body = [];
-  for (let i = 0; i <= 30; i++) {
-    const [a, b] = at(mix(tail, 1, i / 30));
-    body.push(a, b + 0.12 * Math.sin(i * 0.52 + seed) * Math.min(1, i / 5, (30 - i) / 6));
-  }
-  ink(ctx, pal.ink, seen, () => swell(ctx, body, 0.11 + eye.px, { taper: 0.92, from: 0.04 }));
-  const [a, b] = body.slice(-2);
-  const face = (k) => {
-    ctx.moveTo(a + 0.11 + k, b);
-    ctx.ellipse(a, b, 0.11 + k, 0.06 + k, 0, 0, TAU);
-  };
-  ink(ctx, pal.ink, seen, () => face(eye.px / 2));
-  const skin = seen * eye.see(0.11, 1.4, 2.6);
-  ink(ctx, pal.card, skin, () => swell(ctx, body, 0.11, { taper: 0.92, from: 0.04 }));
-  ink(ctx, pal.card, skin, () => face(0));
-  scratch(ctx, pal.ink, skin, eye, () => {
-    for (let i = 4; i < 27; i++) {
-      // Rings, across the way it lies.
-      const [p, q] = [body[2 * i], body[2 * i + 1]];
-      const [dx, dy] = [body[2 * i + 2] - body[2 * i - 2], body[2 * i + 3] - body[2 * i - 1]];
-      const half = (0.05 * Math.sin((Math.PI * i) / 30)) / Math.hypot(dx, dy);
-      dash(ctx, p - dy * half, q + dx * half, p + dy * half, q - dx * half);
-    }
-    dash(ctx, a + 0.03, b - 0.02, a + 0.06, b - 0.02);
-    dash(ctx, a + 0.11, b, a + 0.22, b - 0.03);
-  });
-}
-
-// Somebody on the ridge, and the way that led there.
-function wanderer(ctx, { land, r, seed }, pal, eye) {
-  const seen = eye.see(1.1, 6, 11);
-  if (!seen) return;
-  const n = Math.round(r * 7);
-  const at = (t) => (t < 0.55 ? land.west(1 - 0.72 * (t / 0.55) ** 1.2, mix(0.34, 1, (t / 0.55) ** 0.8)) : land.ridge(mix(0.28, 0.02, (t - 0.55) / 0.45)));
-  ink(ctx, pal.soft, seen, () => {
-    for (let i = 0; i < n; i++) {
-      const [[a, b], [c, d]] = [at(i / n), at((i + 0.5) / n)];
-      const long = Math.hypot(c - a, d - b) || 1;
-      const off = (i % 2 ? 0.05 : -0.05) / long;
-      const [p, q] = [a - (d - b) * off, b + (c - a) * off];
-      lash(ctx, p - 0.04, q + 0.02, p + 0.06, q - 0.02, 0.05);
-    }
-  });
-  if (r > 6 && speck(seed, 61) < 0.6) put(ctx, 'camel', ...land.sky(0.27), pal, eye, { size: 1.15, shadow: false });
-  put(ctx, 'traveler', ...at(1), pal, eye, { shadow: false });
-}
-
-// The head of a king whose name nobody knows.
-function colossus(ctx, { x, y, r, seed, near }, pal, eye) {
-  put(ctx, 'head', x + r * 0.32, y + r * 0.2, pal, eye, { size: 2.3, lean: speck(seed, 62) < 0.5 ? 0.24 : -0.2, near });
-  const [a, b] = [x + r * 0.32, y + r * 0.2];
-  drift(ctx, a - 2.4, b + 0.35, a + 1.9, b + 0.25, 0.8, seed + 5, pal, eye, { peak: 0.3, near });
-  put(ctx, 'gazer', a + 2.6, b + 0.6, pal, eye, { turn: -1 });
-}
-
-function jar(ctx, { x, y, r, seed, near }, pal, eye) {
-  const [a, b] = [x + r * (speck(seed, 61) - 0.3), y + r * 0.2];
-  put(ctx, 'jar', a, b, pal, eye, { size: 1.35, lean: 0.55, near });
-  drift(ctx, a - 1.2, b + 0.22, a + 1.1, b + 0.22, 0.42, seed + 5, pal, eye, { peak: 0.4, low: 0.2, near });
 }
 
 // How many courses of stone a pyramid has. From further away one sees every
@@ -2915,7 +2843,7 @@ function breakIn(ctx, p, s, pal, eye) {
   if (!near || !eye.near(x, y, 6)) return;
   const at = (line) => line.map((v, i) => (i % 2 ? y - v : x + v));
   const rim = at([-1.5, -0.1, -1.7, 0.5, -1.3, 0.62, -1.42, 1.1, -0.9, 1.24, -0.8, 1.75, -0.1, 1.86, 0.1, 2.1, 0.7, 2, 0.8, 1.5, 1.3, 1.34, 1.2, 0.8, 1.6, 0.66, 1.5, 0.1, 1.1, -0.16, 0.2, -0.05, -0.7, -0.22]);
-  ink(ctx, wash(pal.shade, pal.land), near, () => trace(ctx, rim));
+  ink(ctx, tinted(pal.shade, pal.land), near, () => trace(ctx, rim));
   ink(ctx, black(pal), 0.86 * near, () => trace(ctx, at([-1, 0.1, -1.1, 0.5, -0.8, 0.66, -0.7, 1.2, -0.2, 1.3, 0.2, 1.5, 0.6, 1.35, 0.7, 0.9, 1.05, 0.7, 1, 0.2, 0.2, 0.06])));
   scratch(ctx, pal.ink, near, eye, () => {
     trace(ctx, [...rim, rim[0], rim[1]]);
@@ -2947,7 +2875,7 @@ function porch(ctx, p, s, pal, eye) {
   const part = (line, color = pal.card) => {
     solid(ctx, color, pal.ink, near, eye, () => trace(ctx, at(line)));
   };
-  const dark = wash(pal.shade, pal.land);
+  const dark = tinted(pal.shade, pal.land);
   // Its side, its hall, the roof and the steps.
   part([2.9, 0, 3.9, 0.55, 3.9, 3.3, 2.9, 2.95], dark);
   part([-2.9, 0.3, 2.9, 0.3, 2.9, 2.9, -2.9, 2.9], dark);
@@ -3003,7 +2931,7 @@ function gable(ctx, p, s, pal, eye) {
   };
   // The niche, and the shade that its left side throws into it.
   const niche = [-2.7, 0, -2.66, 0.8, -2.3, 0.84, -2.35, 1.7, -2.6, 1.75, -2.5, 2.5, -1.9, 2.55, -1.95, 3.3, -1.1, 3.36, -1, 4, 0.9, 4.05, 1, 3.4, 1.8, 3.3, 1.75, 2.6, 2.4, 2.5, 2.3, 1.7, 2.7, 1.62, 2.6, 0.8, 2.9, 0.75, 2.8, 0];
-  stone(niche, wash(pal.shade, pal.land));
+  stone(niche, tinted(pal.shade, pal.land));
   scratch(ctx, pal.ink, 0.8 * near, eye, () => rungs(5.3, 2.3, eye, (t, much, v) => {
     const u = v - 2.6;
     const top = 3.9 - 0.62 * Math.abs(u);
@@ -3120,7 +3048,7 @@ function obelisk(ctx, x, y, seed, pal, eye) {
   const foot = at([-0.66, 0, 0.36, 0, 0.36, 0.5, -0.66, 0.5]);
   const rest = at([0.36, 0, 0.68, 0.1, 0.68, 0.58, 0.36, 0.5]);
   for (const line of [front, cap, foot]) solid(ctx, pal.card, pal.ink, near, eye, () => trace(ctx, line));
-  for (const line of [side, rest, at([0.08, 5.2, -0.06, 5.75, 0.28, 5.25])]) solid(ctx, wash(pal.shade, pal.land), pal.ink, near, eye, () => trace(ctx, line));
+  for (const line of [side, rest, at([0.08, 5.2, -0.06, 5.75, 0.28, 5.25])]) solid(ctx, tinted(pal.shade, pal.land), pal.ink, near, eye, () => trace(ctx, line));
   scratch(ctx, pal.ink, near, eye, () => {
     rungs(4.6, 2.4, eye, (t, much, v) => dash(ctx, ...at([0.17 - 0.09 * t, 0.55 + v, 0.17 - 0.09 * t + 0.22 * much, 0.6 + v])));
   });
@@ -3340,7 +3268,7 @@ function lancet(ctx, x, y, wide, high, near, pal, eye) {
     return [...line, x + h + dx, y];
   };
   ink(ctx, pal.card, seen, () => trace(ctx, arch(1.34)));
-  ink(ctx, wash(pal.soft, pal.land, 0.5), seen, () => trace(ctx, arch(1)));
+  ink(ctx, tinted(pal.soft, pal.land, 0.5), seen, () => trace(ctx, arch(1)));
   ink(ctx, pal.land, seen, () => trace(ctx, arch(0.78, wide * 0.1)));
   scratch(ctx, pal.ink, seen, eye, () => {
     trace(ctx, [...arch(1.34), x - wide * 0.67, y]);

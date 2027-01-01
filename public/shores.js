@@ -1,9 +1,10 @@
 // Where the land meets the sea: the coast, its cliffs and the waves along it.
 
+import { HIGH, WIDE, node } from './grid.js';
 import { noise } from './noise.js';
-import { flick, lash, rough, speck, swell, trace } from './pen.js';
-import { TAU, along, bend, boat, clamp, collar, contour, gull, ink, lull, mix, perch, put, sailor, soft, solid, spar, white } from './seas.js';
-import { HIGH, WIDE, node } from './world.js';
+import { TAU, clamp, mix } from './numbers.js';
+import { channels, flick, lash, rough, speck, swell, trace, white } from './pen.js';
+import { along, bend, boat, collar, contour, gull, ink, lull, perch, put, sailor, soft, solid, spar } from './seas.js';
 
 const CLOSE = 1.7; // from here on the shore is more than one line
 const AWAY = 14; // how far beyond the picture a coast is still followed, in map units
@@ -488,7 +489,7 @@ export function rim(ctx, world, shape, pal, eye) {
     const canvas = new OffscreenCanvas(cols, rows);
     const paint = canvas.getContext('2d');
     const image = paint.createImageData(cols, rows);
-    const color = [1, 3, 5].map((c) => parseInt(pal.soft.slice(c, c + 2), 16));
+    const color = channels(pal.soft);
     for (let n = 0; n < far.length; n++) {
       if (far[n] > TINT) continue;
       const [x, y] = [((n % cols) + i) * step, (Math.floor(n / cols) + j) * step];
@@ -649,12 +650,12 @@ function lining(ctx, world, eye) {
     const grown = clamp(((own * k) / room - 1) * 1.6 + 0.02) * (1 - ease(d, 26, FARTHEST));
     if (grown > 0.03) kinds[m] = { grown, long: Math.min(16, 9 * own), off: d * 7.31, w: px * mix(1.05, 0.62, ease(d * k, 10, 190)), hold: mix(0.5, 0.02, ease(d * k, 30, 330)) };
   }
-  contours(world, water, gap, kinds, ({ grown, long, off, w, hold }, line) => {
+  contours(world, water, gap, kinds, ({ grown, long, off, w, hold }, line, ring) => {
     if (!passes(line, eye.box, water.step)) return;
     ribbon(ctx, line, (x, y, dark) => {
       const much = 0.7 * lull(x / long + off, y / long) + 0.45 * lull(x / (long * 3.1), y / (long * 3.1)) + hold - (1 - grown) * 0.8;
       return much > 0 ? w * (0.3 + 0.7 * Math.min(1, much * 2)) * Math.min(1, much * 7) * (0.8 + 0.35 * dark) * 0.5 : 0;
-    }, 0.06 * px);
+    }, 0.06 * px, ring);
   });
 }
 
@@ -714,33 +715,35 @@ function contours(world, { far, i0, j0, cols, rows, step }, gap, kinds, each) {
       return line;
     };
     for (const e of starts) if (!led[e] && next[e]) each(kinds[m], thin(follow(e), step));
-    // What is left goes around in a ring, a little further than its start so that it
-    // closes well. The smallest are only dots.
+    // What is left goes around in a ring. The smallest are only dots.
     for (const e of starts) {
       if (!next[e]) continue;
       const ring = follow(e);
-      if (ring.length > 6 * RING) each(kinds[m], thin([...ring, ...ring.slice(0, 9)], step));
+      if (ring.length > 6 * RING) each(kinds[m], thin(ring, step, true), true);
     }
   });
 }
 
 // Leaves out points that make no difference. Whether one may go is told by its
-// place on the grid, so that it is the same in every piece of the picture.
-function thin(line, step) {
-  const out = [line[0], line[1]];
-  const last = line.length - 3;
-  for (let i = 3; i < last; i += 3) {
-    const [ax, ay] = [line[i] - line[i - 3], line[i + 1] - line[i - 2]];
-    const [bx, by] = [line[i + 3] - line[i], line[i + 4] - line[i + 1]];
+// place on the grid, so that it is the same in every piece of the picture. A ring
+// ends where it starts, and that point is only looked at once.
+function thin(line, step, ring = false) {
+  const n = line.length - (ring ? 3 : 0);
+  const out = ring ? [] : [line[0], line[1]];
+  for (let i = ring ? 0 : 3; i < (ring ? n : n - 3); i += 3) {
+    const [p, q] = [(i || n) - 3, i + 3 < n ? i + 3 : 0];
+    const [ax, ay] = [line[i] - line[p], line[i + 1] - line[p + 1]];
+    const [bx, by] = [line[q] - line[i], line[q + 1] - line[i + 1]];
     if (line[i + 2] && Math.abs(ax * by - ay * bx) < 0.03 * step * Math.hypot(ax + bx, ay + by)) continue;
     out.push(line[i], line[i + 1]);
   }
-  if (last > 0) out.push(line[last], line[last + 1]);
+  if (ring) out.push(out[0], out[1]);
+  else if (n > 3) out.push(line[n - 3], line[n - 2]);
   return out;
 }
 
 // A line as wide at each point as `width` says, lifted where that is almost nothing.
-function ribbon(ctx, line, width, least) {
+function ribbon(ctx, line, width, least, ring = false) {
   const n = line.length / 2;
   let back = [];
   const end = () => {
@@ -752,7 +755,8 @@ function ribbon(ctx, line, width, least) {
   };
   let [lx, ly] = [0, 0];
   for (let i = 0; i < n; i++) {
-    const [a, b] = [Math.max(0, i - 1), Math.min(n - 1, i + 1)];
+    const a = i ? i - 1 : ring ? n - 2 : 0;
+    const b = i < n - 1 ? i + 1 : ring ? 1 : i;
     const [dx, dy] = [line[2 * b] - line[2 * a], line[2 * b + 1] - line[2 * a + 1]];
     const long = Math.sqrt(dx * dx + dy * dy) || 1;
     const [u, v] = [dy / long, -dx / long];
@@ -1187,7 +1191,7 @@ function fowler(ctx, face, pal, eye) {
     swell(ctx, [ax - 0.25, ay - 0.5, ax, ay, bx + 0.12, by - 0.95], Math.max(0.9 * eye.px, 0.045), { taper: 0 });
     flick(ctx, ax - 0.25, ay - 0.1, ax - 0.22, ay - 0.75, 0.16);
   });
-  sailor(ctx, bx, by, 1.1, { arm: [0.08, -0.32], cap: true, turn: 1, seed }, pal, eye);
+  sailor(ctx, bx, by, 1.1, { arm: [0.08, -0.32], cap: true, turn: 1 }, pal, eye);
   const basket = fit([-0.2, -0.24, 0.2, -0.24, 0.14, 0, -0.14, 0, -0.2, -0.24], 1, 1).map((v, i) => v + (i % 2 ? by - 0.2 : bx - 0.34));
   solid(ctx, pal.card, basket, near);
   ink(ctx, pal.ink, near, () => {
@@ -1270,7 +1274,7 @@ function stairs(ctx, face, pal, eye) {
   const [x, y] = turns[3];
   jetty(ctx, x - 0.4, y + 0.1, x + (flip ? -2.4 : 2.4), y + 0.75, near, pal, eye);
   boat(ctx, x + (flip ? -1.9 : 1.9), y + 1.7, 0.95, flip ? -1 : 1, near, pal, eye);
-  if (speck(seed, 10) < 0.7) sailor(ctx, ...spot(0.5, 0.2), 1.1, { arm: [0.3, 0.12], turn: flip ? 1 : -1, cap: speck(seed, 11) < 0.5, seed }, pal, eye);
+  if (speck(seed, 10) < 0.7) sailor(ctx, ...spot(0.5, 0.2), 1.1, { arm: [0.3, 0.12], turn: flip ? 1 : -1, cap: speck(seed, 11) < 0.5 }, pal, eye);
 }
 
 // Planks on piles, from one point to another.
@@ -1435,7 +1439,7 @@ function starfish(ctx, x, y, turn, seed, near, pal, eye) {
   });
 }
 
-function crab(ctx, x, y, turn, seed, near, pal, eye) {
+function crab(ctx, x, y, turn, seed, near, pal) {
   ink(ctx, pal.ink, near, () => {
     for (const way of [-1, 1]) {
       for (let k = 0; k < 3; k++) swell(ctx, [x + way * 0.1, y - 0.06, x + way * (0.2 + 0.02 * k), y - 0.13 + 0.05 * k, x + way * (0.25 + 0.015 * k), y + 0.02 + 0.04 * k], 0.03, { taper: 0.4 });
@@ -1492,7 +1496,7 @@ function landed(ctx, { x, y, seed, turn }, pal, eye) {
 }
 
 // Nets that hang to dry.
-function nets(ctx, { x, y, seed, turn }, pal, eye) {
+function nets(ctx, { x, y, seed }, pal, eye) {
   const near = eye.see(3, 12, 22);
   if (!near) return;
   const poles = [-1.5, 0.05, 1.45].map((o, k) => [x + o, y + 0.2 * speck(seed, k), 1.35 + 0.2 * speck(k, seed)]);
@@ -1719,7 +1723,7 @@ function swans(ctx, { x, y, seed, turn }, pal, eye) {
 }
 
 // He has stood there all morning.
-function heron(ctx, { x, y, seed, turn }, pal, eye) {
+function heron(ctx, { x, y, turn }, pal, eye) {
   const near = eye.see(1.4, 8, 15);
   if (!near) return;
   const at = (list) => soft(eye, list, x, y, 1.45, turn);
@@ -1743,7 +1747,7 @@ function angler(ctx, { x, y, seed, turn, out: [ox, oy] }, pal, eye) {
   const [ex, ey] = [x + ox * 2.6, y + oy * 2.1 + 0.2];
   jetty(ctx, x - ox * 0.4, y - oy * 0.4, ex, ey, near, pal, eye);
   const [sx, sy] = [mix(x, ex, 0.86), mix(y, ey, 0.86)];
-  sailor(ctx, sx, sy, 0.95, { arm: [0.3, 0.02], turn, seed, cap: speck(seed, 5) < 0.4 }, pal, eye);
+  sailor(ctx, sx, sy, 0.95, { arm: [0.3, 0.02], turn, cap: speck(seed, 5) < 0.4 }, pal, eye);
   const [tx, ty, fx, fy] = [sx + 1.75 * turn, sy - 1.45, sx + 2.1 * turn, sy + 0.95];
   ink(ctx, pal.ink, near, () => {
     swell(ctx, bend([sx + 0.24 * turn, sy - 0.6, sx + 1.05 * turn, sy - 1.2, tx, ty], 5 * eye.px), Math.max(0.045, 0.7 * eye.px), { taper: 0.4, from: 0.6 });

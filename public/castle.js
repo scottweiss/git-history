@@ -1,22 +1,16 @@
 // The castle: the trunk. Five towers behind one wall, with water around it.
 // From up close there is a yard, a chapel, a tree and people as well.
 
-import { Eye, flick, hatch, lash, rough, speck, spread, swell, trace } from './pen.js';
+import { TAU, clamp, mix } from './numbers.js';
+import { Eye, back, black, channels, flick, hatch, lash, rough, speck, spread, swell, trace } from './pen.js';
 
-const TAU = 2 * Math.PI;
 const QUARTER = Math.PI / 2;
-const mix = (a, b, t) => a + (b - a) * t;
-const clamp = (v, low = 0, high = 1) => Math.max(low, Math.min(high, v));
-
-// By moonlight the ink shines, and what is dark is the bare sheet.
-const black = (pal) => (pal.paint === 'screen' ? pal.sheet : pal.ink);
 
 // One color with some of another in it. A wash that is mixed first and painted
 // once is much quicker than one that is laid over what is there.
-const parts = (color) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
 function mixed(under, over, much) {
-  const top = parts(over);
-  return `#${parts(under).map((v, i) => Math.round(mix(v, top[i], clamp(much))).toString(16).padStart(2, '0')).join('')}`;
+  const top = channels(over);
+  return `#${channels(under).map((v, i) => Math.round(mix(v, top[i], clamp(much))).toString(16).padStart(2, '0')).join('')}`;
 }
 
 // Fills what `draw` puts in the path.
@@ -85,7 +79,6 @@ const ball = (ctx, x, y, r) => {
   ctx.arc(x, y, r, 0, TAU);
 };
 const curve = (n, at) => Array.from({ length: n + 1 }, (_, i) => at(i / n)).flat();
-const back = (line) => line.flatMap((v, i) => (i % 2 ? [] : [line[line.length - 2 - i], line[line.length - 1 - i]]));
 
 // A closed shape without corners: it runs halfway between its points.
 function round(ctx, line) {
@@ -108,8 +101,6 @@ function comb(from, to, pixels, eye, draw) {
     if (grown > 0.05) draw(j * gap, grown);
   }
 }
-
-// ---- What it is made of ----
 
 // Half the width of each tower, its height up to the eaves, and that of its
 // roof. Those that stand farther back come first.
@@ -293,23 +284,49 @@ function cast(ctx, line, pal, eye, seen) {
   scratch(ctx, pal.ink, 0.6 * seen, eye, () => hatch(ctx, line, 0.95, eye.gap(2.7), { cut: 0.2 }));
 }
 
-// ---- Small figures ----
-
 // The color of each part and the points it runs through. A person is 1.1 tall.
 const LEGS = ['line', [-0.07, -0.36, -0.09, 0, -0.02, 0], [0.06, -0.36, 0.09, 0, 0.17, 0]];
 const HEAD = ['card', [0.1, -0.9, 0.05, -0.8, -0.06, -0.8, -0.1, -0.9, -0.05, -0.99, 0.06, -0.99]];
 const TUNIC = [-0.09, -0.8, 0.08, -0.8, 0.16, -0.64, 0.11, -0.5, 0.19, -0.26, -0.18, -0.26, -0.12, -0.5, -0.16, -0.64];
 const HAT = ['soft', [-0.22, -0.9, -0.09, -0.95, -0.06, -1.1, 0.07, -1.1, 0.1, -0.95, 0.23, -0.9, 0, -0.87]];
 const FIGURES = {
-  guard: [LEGS, ['red', TUNIC], ['line', [0.27, -1.4, 0.27, 0], [0.06, -0.7, 0.18, -0.55, 0.27, -0.62]], ['card', [0.27, -1.66, 0.2, -1.42, 0.27, -1.34, 0.34, -1.42]], ['card', [-0.32, -0.64, -0.2, -0.68, -0.09, -0.62, -0.11, -0.4, -0.2, -0.26, -0.3, -0.42]], HEAD, ['card', [-0.13, -0.9, -0.11, -1.02, 0, -1.14, 0.11, -1.02, 0.15, -0.9, 0, -0.95]]],
+  guard: [
+    LEGS, ['red', TUNIC], ['line', [0.27, -1.4, 0.27, 0], [0.06, -0.7, 0.18, -0.55, 0.27, -0.62]],
+    ['card', [0.27, -1.66, 0.2, -1.42, 0.27, -1.34, 0.34, -1.42]],
+    ['card', [-0.32, -0.64, -0.2, -0.68, -0.09, -0.62, -0.11, -0.4, -0.2, -0.26, -0.3, -0.42]], HEAD,
+    ['card', [-0.13, -0.9, -0.11, -1.02, 0, -1.14, 0.11, -1.02, 0.15, -0.9, 0, -0.95]],
+  ],
   carrier: [LEGS, ['soft', TUNIC], ['card', [0.02, -0.92, 0.22, -0.84, 0.28, -0.6, 0.12, -0.44, -0.1, -0.48, -0.16, -0.74]], ['line', [-0.3, -1, -0.31, 0]], HAT],
   mason: [LEGS, ['card', TUNIC], ['line', [0.06, -0.72, 0.2, -0.9, 0.2, -1.12], [-0.06, -0.72, -0.2, -0.56, -0.14, -0.44]], HEAD, HAT],
-  maid: [['card', [-0.07, -0.8, 0.07, -0.8, 0.14, -0.62, 0.06, -0.48, 0.18, -0.2, 0.24, 0.02, -0.24, 0.02, -0.17, -0.2, -0.08, -0.48, -0.14, -0.62]], ['soft', [0.12, -0.46, 0.38, -0.46, 0.33, -0.27, 0.17, -0.27]], ['line', [0.05, -0.7, 0.16, -0.56, 0.24, -0.46]], HEAD, ['red', [0.1, -0.96, 0, -1.05, -0.12, -0.96, -0.14, -0.8, -0.06, -0.78, -0.03, -0.92]]],
-  king: [['red', [-0.1, -0.8, 0.1, -0.8, 0.22, -0.6, 0.24, 0, -0.24, 0, -0.22, -0.6]], ['card', [-0.15, -0.82, 0.15, -0.82, 0.19, -0.64, 0, -0.56, -0.19, -0.64]], HEAD, ['flat', [-0.11, -0.95, -0.14, -1.14, -0.06, -1.04, 0, -1.17, 0.06, -1.04, 0.14, -1.14, 0.11, -0.95]]],
-  dog: [['line', [-0.24, -0.2, -0.26, 0], [-0.16, -0.2, -0.14, 0], [0.12, -0.2, 0.1, 0], [0.2, -0.22, 0.22, 0], [-0.26, -0.3, -0.4, -0.42]], ['soft', [-0.32, -0.34, 0.14, -0.34, 0.24, -0.5, 0.36, -0.48, 0.48, -0.38, 0.34, -0.32, 0.26, -0.16, -0.3, -0.16]]],
-  cat: [['line', [-0.12, -0.03, -0.24, 0.02, -0.22, 0.26, -0.13, 0.33]], ['ink', [-0.17, 0.02, -0.19, -0.22, -0.06, -0.36, 0.02, -0.36, 0.15, -0.3, 0.1, -0.14, 0.16, 0.02]], ['ink', [0, -0.34, 0, -0.56, 0.08, -0.47, 0.16, -0.57, 0.2, -0.38, 0.1, -0.28]]],
-  swan: [['card', [0.36, 0, 0.42, -0.2, 0.1, -0.28, -0.2, -0.3, -0.56, -0.52, -0.46, -0.12, -0.3, 0.05, 0.1, 0.07]], ['card', [0.24, -0.1, 0.18, -0.42, 0.28, -0.68, 0.46, -0.7, 0.54, -0.56, 0.44, -0.58, 0.32, -0.56, 0.3, -0.36, 0.4, -0.12]], ['red', [0.48, -0.64, 0.66, -0.52, 0.46, -0.53]]],
-  dove: [['card', [-0.02, 0.02, 0.06, -0.14, 0.3, -0.3, 0.62, -0.32, 0.4, -0.16, 0.22, 0.04]], ['card', [0.34, 0.02, 0.26, -0.06, 0.1, -0.06, -0.12, 0.04, -0.36, 0.16, -0.28, 0.22, 0.06, 0.12, 0.24, 0.08]], ['card', [0.16, 0.02, 0.04, -0.16, -0.18, -0.34, -0.52, -0.4, -0.34, -0.2, -0.08, 0.06]]],
+  maid: [
+    ['card', [-0.07, -0.8, 0.07, -0.8, 0.14, -0.62, 0.06, -0.48, 0.18, -0.2, 0.24, 0.02, -0.24, 0.02, -0.17, -0.2, -0.08, -0.48, -0.14, -0.62]],
+    ['soft', [0.12, -0.46, 0.38, -0.46, 0.33, -0.27, 0.17, -0.27]], ['line', [0.05, -0.7, 0.16, -0.56, 0.24, -0.46]], HEAD,
+    ['red', [0.1, -0.96, 0, -1.05, -0.12, -0.96, -0.14, -0.8, -0.06, -0.78, -0.03, -0.92]],
+  ],
+  king: [
+    ['red', [-0.1, -0.8, 0.1, -0.8, 0.22, -0.6, 0.24, 0, -0.24, 0, -0.22, -0.6]],
+    ['card', [-0.15, -0.82, 0.15, -0.82, 0.19, -0.64, 0, -0.56, -0.19, -0.64]], HEAD,
+    ['flat', [-0.11, -0.95, -0.14, -1.14, -0.06, -1.04, 0, -1.17, 0.06, -1.04, 0.14, -1.14, 0.11, -0.95]],
+  ],
+  dog: [
+    ['line', [-0.24, -0.2, -0.26, 0], [-0.16, -0.2, -0.14, 0], [0.12, -0.2, 0.1, 0], [0.2, -0.22, 0.22, 0], [-0.26, -0.3, -0.4, -0.42]],
+    ['soft', [-0.32, -0.34, 0.14, -0.34, 0.24, -0.5, 0.36, -0.48, 0.48, -0.38, 0.34, -0.32, 0.26, -0.16, -0.3, -0.16]],
+  ],
+  cat: [
+    ['line', [-0.12, -0.03, -0.24, 0.02, -0.22, 0.26, -0.13, 0.33]],
+    ['ink', [-0.17, 0.02, -0.19, -0.22, -0.06, -0.36, 0.02, -0.36, 0.15, -0.3, 0.1, -0.14, 0.16, 0.02]],
+    ['ink', [0, -0.34, 0, -0.56, 0.08, -0.47, 0.16, -0.57, 0.2, -0.38, 0.1, -0.28]],
+  ],
+  swan: [
+    ['card', [0.36, 0, 0.42, -0.2, 0.1, -0.28, -0.2, -0.3, -0.56, -0.52, -0.46, -0.12, -0.3, 0.05, 0.1, 0.07]],
+    ['card', [0.24, -0.1, 0.18, -0.42, 0.28, -0.68, 0.46, -0.7, 0.54, -0.56, 0.44, -0.58, 0.32, -0.56, 0.3, -0.36, 0.4, -0.12]],
+    ['red', [0.48, -0.64, 0.66, -0.52, 0.46, -0.53]],
+  ],
+  dove: [
+    ['card', [-0.02, 0.02, 0.06, -0.14, 0.3, -0.3, 0.62, -0.32, 0.4, -0.16, 0.22, 0.04]],
+    ['card', [0.34, 0.02, 0.26, -0.06, 0.1, -0.06, -0.12, 0.04, -0.36, 0.16, -0.28, 0.22, 0.06, 0.12, 0.24, 0.08]],
+    ['card', [0.16, 0.02, 0.04, -0.16, -0.18, -0.34, -0.52, -0.4, -0.34, -0.2, -0.08, 0.06]],
+  ],
 };
 
 function figure(ctx, name, x, y, pal, eye, { turn = 1, size = 1 } = {}) {
@@ -322,8 +339,6 @@ function figure(ctx, name, x, y, pal, eye, { turn = 1, size = 1 } = {}) {
     else solid(ctx, color === 'ink' ? black(pal) : pal[color], pal, seen, eye, () => round(ctx, placed[0]));
   }
 }
-
-// ---- The towers ----
 
 // How much ink belongs on a round wall: none where it faces the sun, and most
 // of it a little before the far edge.
@@ -467,8 +482,6 @@ function crown(ctx, t, v, pal, eye, { out = 0.3, n = 11, tall = 1 } = {}) {
     comb(-1.5 * t.r, 1.5 * t.r, 9, eye, (u) => dash(ctx, at(u / t.r, v), at(u / t.r, v - 0.36)));
   });
 }
-
-// ---- The roofs ----
 
 // How much light or shade there is on a roof, by how far around it one is: below
 // nothing it is lit, and above it is dark.
@@ -630,8 +643,6 @@ function dormer(ctx, t, a, v, w, pal, eye) {
   });
 }
 
-// ---- The keep ----
-
 // Tall glass, parted by thin ribs of stone.
 function tracery(ctx, at, u, v, w, h, pal, eye) {
   const seen = eye.see(w, 3, 5.5);
@@ -780,8 +791,6 @@ function keep(ctx, t, pal, eye) {
   gallery(ctx, t, pal, eye);
 }
 
-// ---- The other towers ----
-
 // The windows of the tower with the winding stairs climb with them.
 function stairs(ctx, t, pal, eye) {
   const at = flat(t);
@@ -829,7 +838,10 @@ function oriel(ctx, t, pal, eye) {
   const wall = flat(t);
   cast(ctx, [...wall(u + half, high + 0.6), ...wall(u + half + 1, high - 0.5), ...wall(u + half + 1, low - 0.9), ...wall(u + 0.2, low - 1.7), ...wall(u + half, low)], pal, eye, seen);
   // Its foot gets narrower downwards.
-  solid(ctx, pal.card, pal, seen, eye, () => close(ctx, [...at(u - half, low), ...at(u - half * 0.7, low - 0.35), ...wall(u - half * 0.55, low - 0.75), ...wall(u - half * 0.2, low - 1.15), ...wall(u, low - 1.6), ...wall(u + half * 0.2, low - 1.15), ...wall(u + half * 0.55, low - 0.75), ...at(u + half * 0.7, low - 0.35), ...at(u + half, low)]));
+  const side = (s) => [...at(u + s * half, low), ...at(u + s * half * 0.7, low - 0.35), ...wall(u + s * half * 0.55, low - 0.75), ...wall(u + s * half * 0.2, low - 1.15)];
+  const right = side(1);
+  const back = [...right.slice(6), ...right.slice(4, 6), ...right.slice(2, 4), ...right.slice(0, 2)];
+  solid(ctx, pal.card, pal, seen, eye, () => close(ctx, [...side(-1), ...wall(u, low - 1.6), ...back]));
   scratch(ctx, pal.ink, 0.8 * seen, eye, () => {
     trace(ctx, [...at(u - half * 0.7, low - 0.35), ...at(u + half * 0.7, low - 0.35)]);
     trace(ctx, [...wall(u - half * 0.5, low - 0.8), ...wall(u + half * 0.5, low - 0.8)]);
@@ -881,8 +893,6 @@ function last(ctx, t, pal, eye) {
   light(ctx, at, -0.4, 7.9, 0.9, 1.6, pal, eye);
   crown(ctx, t, 11.7, pal, eye);
 }
-
-// ---- The yard ----
 
 // The chapel, of which one sees the gable between two towers.
 function chapel(ctx, pal, eye) {
@@ -976,8 +986,6 @@ function foliage(ctx, heaps, seed, pal, eye) {
 
 // The old linden of the realm looks over the wall.
 const linden = (ctx, pal, eye) => foliage(ctx, [[12.9, -8.2, 1.3], [10.2, -8.4, 1.3], [11.5, -9.9, 1.35], [10.4, -6.6, 1.35], [12.8, -6.5, 1.4], [11.6, -7.6, 1.5]], 5, pal, eye);
-
-// ---- The wall ----
 
 // The top of the wall from the left to the right, tooth by tooth.
 const TEETH = Array.from({ length: 14 }, (_, i) => [-HALF + 3 * i, i % 2 ? -SILL : -TOOTH]).flatMap(([u, v]) => [u, v, u + 3, v]);
@@ -1095,28 +1103,34 @@ function postern(ctx, pal, eye) {
 function ivy(ctx, pal, eye) {
   const seen = eye.see(4, 14, 30);
   if (!seen || !eye.near(17.5, 0, 6.5)) return;
-  const spots = [];
-  for (let i = 0; i < Math.min(360, 9 * eye.k + 130); i++) {
+  const tall = (t) => 11 * (0.2 + 0.8 * Math.abs(Math.sin(t * 8.4 + 0.9)) ** 1.5) * Math.min(1, 5 * t, 9 * (1 - t));
+  const at = (t, v) => front(13.4 + 7.4 * t + 0.35 * Math.sin(v * 1.3 + t * 9), v);
+  scratch(ctx, pal.ink, 0.8 * seen, eye, () => {
+    for (let t = 0.07; t < 1; t += 0.095) for (let v = 0; v < tall(t); v += 0.8) dash(ctx, at(t, v), at(t, v + 0.8));
+  });
+  const layers = [[], [], [], [], []];
+  for (let i = 0; i < Math.min(300, 7 * eye.k + 110); i++) {
     const t = spread(i);
-    const tall = 11 * (0.2 + 0.8 * Math.abs(Math.sin(t * 8.4 + 0.9)) ** 1.5) * Math.min(1, 5 * t, 9 * (1 - t));
-    const v = tall * speck(5, i) ** 1.4;
-    spots.push([...front(13.4 + 7.4 * t + 0.35 * Math.sin(v * 1.3 + t * 9), v), i]);
+    const size = 0.19 + 0.09 * speck(i, 4);
+    const a = 0.5 + 2.2 * speck(i, 2);
+    layers[i % 5].push([...at(t, tall(t) * speck(5, i) ** 1.4), Math.cos(a) * size, Math.sin(a) * size, i]);
   }
-  // Each leaf is a drop, and those below are larger and in the shade.
-  const leaf = (x, y, i, size) => {
-    const a = speck(i, 2) * 3;
-    const [c, d] = [Math.cos(a) * size, Math.sin(a) * size];
-    lash(ctx, x - c, y - d, x + c, y + d, size * 1.5);
-  };
-  scatter(ctx, pal.ink, 0.5 * seen, spots, ([x, y, i]) => leaf(x + 0.06, y + 0.05, i, 0.2 + 0.05 * speck(i, 4)));
+  const leaf = ([x, y, c, d], off = 0) => lash(ctx, x - c + off, y - d + off, x + c + off, y + d + off, 1.35 * Math.hypot(c, d));
+  // They hang over each other. Those in front have most of the light and throw
+  // a shadow on the others.
+  const tones = [mixed(pal.card, pal.ink, 0.74), mixed(pal.card, pal.soft, 0.5), mixed(pal.card, pal.soft, 0.14)];
   const near = eye.see(0.2, 2.2, 4) * seen;
-  const lit = spots.filter(([, , i]) => speck(i, 7) < 0.55);
-  const small = ([x, y, i]) => leaf(x - 0.05, y - 0.05, i, 0.12 + 0.05 * speck(2, i));
-  scatter(ctx, pal.card, near, lit, small);
-  scratch(ctx, pal.ink, near, eye, () => lit.forEach(small));
+  layers.forEach((leaves, layer) => {
+    if (layer > 1) scatter(ctx, pal.ink, 0.6 * seen, leaves, (l) => leaf(l, 0.07));
+    tones.forEach((tone, k) => scatter(ctx, tone, seen, leaves.filter((l) => Math.floor((layer + 1.7 * speck(l[4], 7)) / 2.1) === k), (l) => leaf(l)));
+    scratch(ctx, pal.ink, 0.8 * near, eye, () => {
+      for (const l of leaves) {
+        leaf(l);
+        dash(ctx, [l[0] - l[2], l[1] - l[3]], [l[0] + 0.5 * l[2], l[1] + 0.5 * l[3]]);
+      }
+    });
+  });
 }
-
-// ---- The gate ----
 
 const mouth = (ctx) => {
   ctx.moveTo(-3, 6);
@@ -1285,7 +1299,7 @@ function arms(ctx, pal, eye) {
 // The bridge lies down over the water, on its chains.
 function drawbridge(ctx, pal, eye) {
   const seen = eye.see(3, 6, 14);
-  if (!seen || !eye.near(0, 6, 7)) return;
+  if (!seen || !eye.near(0, 3.1, 6.7)) return;
   const [back, wide, y, z] = [2.6, 3.05, 6.15, 9.4];
   const at = (u, k) => [u * mix(back, wide, k), mix(y, z, k)];
   const floor = () => close(ctx, [...at(-1, 0), ...at(1, 0), ...at(1, 1), ...at(-1, 1)]);
@@ -1341,8 +1355,6 @@ function chain(ctx, s, x, y, pal, eye, seen) {
   ink(ctx, black(pal), seen, () => ctx.rect(s * 3.35 - 0.18, -3.25, 0.36, 0.5));
 }
 
-// ---- The ground ----
-
 // The water lies around the castle like a ring, whose far side is hidden. How far
 // out a spot in it is goes from 0 at our wall to 1 on the other bank.
 const [ISLE, SHORE] = [[24.2, 6.8], [27.2, 8.4]];
@@ -1363,7 +1375,7 @@ function moat(ctx, pal, eye) {
   // It is dark below the wall.
   for (const [from, to, much] of [[0.5, 1, 0], [0.32, 0.51, 0.16], [0.16, 0.33, 0.3], [0, 0.17, 0.44]]) ink(ctx, mixed(wet, pal.water, much), seen, () => close(ctx, [...line(from), ...back(line(to))]));
   ripples(ctx, line, pal, eye, seen);
-  mirror(ctx, pal, eye, eye.see(0.12, 1.2, 2.4));
+  mirror(ctx, pal, eye.see(0.12, 1.2, 2.4));
   ground(ctx, isle, pal, eye, seen);
   ink(ctx, pal.ink, seen, () => {
     swell(ctx, isle, 1.1 * eye.pen, { taper: 0.4 });
@@ -1401,7 +1413,7 @@ function ripples(ctx, line, pal, eye, seen) {
 }
 
 // The two half towers can be seen again in the water below them.
-function mirror(ctx, pal, eye, seen) {
+function mirror(ctx, pal, seen) {
   ink(ctx, pal.card, 0.55 * seen, () => {
     for (const s of [-1, 1]) for (let i = 0; i < 16; i++) {
       const [x, y] = [s * 5.2 + 0.5 * (speck(i, s) - 0.5), 7.75 + 0.075 * i - Math.abs(s * 5.2) * 0.02];
@@ -1476,7 +1488,7 @@ function rushes(ctx, x, y, many, seed, pal, eye) {
     return [a, y + 0.12 * speck(seed, i), a + 0.35 * (speck(i, seed + 1) - 0.4), y - tall, i];
   });
   ink(ctx, pal.ink, 0.9 * seen, () => {
-    for (const [a, b, c, d, i] of stems) flick(ctx, a, b, c, d, 1.3 * eye.px, 0.08);
+    for (const [a, b, c, d] of stems) flick(ctx, a, b, c, d, 1.3 * eye.px, 0.08);
     for (const [, , c, d, i] of stems) if (i % 3 === 0) lash(ctx, c, d - 0.12, c - 0.02, d + 0.34, 0.09);
   });
 }

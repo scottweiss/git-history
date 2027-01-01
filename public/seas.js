@@ -1,13 +1,11 @@
 // The open sea, and what is out there: ships, a serpent, and a few things that one
 // has to look for. Its pen strokes are used along the shores as well.
 
+import { CELL, COLS, HIGH, ROWS, WIDE } from './grid.js';
 import { noise } from './noise.js';
-import { down, flick, lash, speck, swell, trace } from './pen.js';
-import { CELL, COLS, HIGH, ROWS, WIDE } from './world.js';
+import { TAU, clamp, mix } from './numbers.js';
+import { black, down, flick, lash, speck, swell, trace, white } from './pen.js';
 
-export const TAU = 2 * Math.PI;
-export const clamp = (v, low = 0, high = 1) => Math.max(low, Math.min(high, v));
-export const mix = (a, b, t) => a + (b - a) * t;
 const bow = (a, c, b, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b;
 export const lull = noise('lulls');
 
@@ -143,7 +141,6 @@ export function deep(ctx, world, labels, pal, eye) {
   const free = room(labels, eye);
   ruffle(ctx, world, free, eye.see(12, 20, 44), pal, eye);
   chop(ctx, world, large, free, near, pal, eye);
-  finds(ctx, world, labels, free, pal, eye);
 }
 const roll = noise('waves');
 const box = (x, y, w, h) => {
@@ -151,11 +148,11 @@ const box = (x, y, w, h) => {
   p.rect(x, y, w, h);
   return p;
 };
-const offshore = (world, x, y) => world.offshore[clamp(Math.round(y / CELL), 0, ROWS - 1) * COLS + clamp(Math.round(x / CELL), 0, COLS - 1)];
+export const offshore = (world, x, y) => world.offshore[clamp(Math.round(y / CELL), 0, ROWS - 1) * COLS + clamp(Math.round(x / CELL), 0, COLS - 1)];
 
 // How free the water is at a spot, from 0 to 1. Nothing is drawn behind the title and
 // the rose, and whoever is out there brings waves of his own.
-function room({ list }, eye) {
+export function room({ list }, eye) {
   const taken = [];
   for (const { type, x, y, size: r } of list) {
     if (!r || !eye.near(x, y, 2 * r + 30)) continue;
@@ -280,7 +277,7 @@ export function serpent(ctx, { x, y, size: r }, pal, eye) {
   ctx.save();
   ctx.translate(x, y);
   // Three coils out of the water, each smaller than the last.
-  const coils = [[0.98, 0.42], [0.42, 0.62], [-0.22, 0.8]].map(([at, k]) => coil(at * r, r * 0.34 * k, r * 0.58 * k, k));
+  const coils = [[0.98, 0.42], [0.42, 0.62], [-0.22, 0.8]].map(([at, k]) => coil(at * r, r * 0.34 * k, r * 0.58 * k, k, eye));
   for (const c of coils) loop(ctx, s, c, pal, eye);
   harpoon(ctx, coils[1], pal, eye);
   head(ctx, s, pal, eye);
@@ -290,13 +287,18 @@ export function serpent(ctx, { x, y, size: r }, pal, eye) {
 
 const cube = (a, b, c, d, t) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d;
 
+// What is round meets the water in a bow. Up close one sees that: `sag` is how far down
+// the middle of it goes, at the ends of a body where `u` is 0 or 1.
+const sag = (u, v) => 2 * Math.sqrt(clamp(v * (1 - v))) * clamp(1 - Math.min(u, 1 - u) / 0.07) ** 2;
+
 // A coil is an arch. A spot on it is told by how far along it is, from its left foot
 // to the right one, and how far from its back to its belly.
-function coil(at, a, b, k) {
+function coil(at, a, b, k, eye) {
+  const low = 0.066 * a * eye.see(0.3 * b, 6, 16);
   const spot = (u, v) => {
     const [ox, oy] = [cube(-a, -a, a, a, u), cube(0, -b * 1.3, -b * 1.3, 0, u)];
     const [ix, iy] = [cube(-a * 0.45, -a * 0.42, a * 0.42, a * 0.45, u), cube(0, -b * 0.72, -b * 0.72, 0, u)];
-    return [at + mix(ox, ix, v), mix(oy, iy, v)];
+    return [at + mix(ox, ix, v), mix(oy, iy, v) + low * sag(u, v)];
   };
   return { at, a, b, spot, long: 2.5 * b, wide: 0.62 * a, belly: 0.76, seed: Math.round(k * 100) };
 }
@@ -343,7 +345,7 @@ function loop(ctx, s, c, pal, eye) {
   });
   const many = 30;
   const [back, belly] = [along(many, (t) => spot(t, 0)), along(many, (t) => spot(1 - t, 1))];
-  solid(ctx, pal.sheet, [...back, ...belly]);
+  solid(ctx, pal.sheet, [...back, ...along(8, (t) => spot(1, t)), ...belly, ...along(8, (t) => spot(0, 1 - t))]);
   hide(ctx, s, c, pal, eye);
   if (live) ink(ctx, pal.ink, 1, () => {
     contour(ctx, back, pen, live);
@@ -496,13 +498,13 @@ function harpoon(ctx, { spot }, pal, eye) {
 // The neck and head.
 function head(ctx, s, pal, eye) {
   const { r, live, pen } = s;
+  const near = eye.see(0.5 * r, 40, 90);
   const spot = (u, v) => {
     const [bx, by] = [cube(-0.62, -0.6, -0.98, -0.86, u), cube(0, -0.4, -0.42, -0.76, u)];
     const [fx, fy] = [cube(-0.88, -0.86, -1.14, -1.06, u), cube(0, -0.3, -0.38, -0.64, u)];
-    return [mix(bx, fx, v) * r, mix(by, fy, v) * r];
+    return [mix(bx, fx, v) * r, (mix(by, fy, v) + (u < 0.5 ? 0.031 * near * sag(u, v) : 0)) * r];
   };
   const at = (a, b) => [a * r, b * r];
-  const near = eye.see(0.5 * r, 40, 90);
   mane(ctx, s, spot, near, pal, eye);
   // On the whole map it has a beak, and one can make out its jaws when one comes closer.
   const beak = [
@@ -519,7 +521,7 @@ function head(ctx, s, pal, eye) {
   const skull = soft(eye, beak.map((v, i) => mix(v, jaws[i], eye.see(0.5 * r, 24, 40))), 0, 0, r);
   const [back, front] = [along(40, (t) => spot(t, 0)), along(40, (t) => spot(1 - t, 1))];
   mouth(ctx, r, near, pal, eye);
-  solid(ctx, pal.sheet, [...back, ...skull, ...front]);
+  solid(ctx, pal.sheet, [...back, ...skull, ...front, ...along(8, (t) => spot(0, 1 - t))]);
   hide(ctx, s, { spot, long: 0.8 * r, wide: 0.22 * r, belly: 0.72, seed: 7 }, pal, eye);
   // The skull covers the end of the neck. It has smaller scales, and larger ones
   // along the jaw.
@@ -548,7 +550,7 @@ function head(ctx, s, pal, eye) {
 function mouth(ctx, r, near, pal, eye) {
   if (!near) return;
   const at = (a, b) => [a * r, b * r];
-  solid(ctx, pal.ink, [...at(-1.18, -0.692), ...at(-1.3, -0.712), ...at(-1.29, -0.7), ...at(-1.215, -0.68), ...at(-1.29, -0.615), ...at(-1.18, -0.66)], 0.8 * near);
+  solid(ctx, black(pal), [...at(-1.18, -0.692), ...at(-1.3, -0.712), ...at(-1.29, -0.7), ...at(-1.215, -0.68), ...at(-1.29, -0.615), ...at(-1.18, -0.66)], 0.8 * near);
   ink(ctx, pal.red, near, () => {
     swell(ctx, soft(eye, [-1.2, -0.672, -1.25, -0.668, -1.3, -0.652, -1.35, -0.66, -1.385, -0.682], 0, 0, r), 0.018 * r, { taper: 0.3 });
     flick(ctx, ...at(-1.375, -0.674), ...at(-1.425, -0.692), 0.013 * r, 0.12);
@@ -651,7 +653,6 @@ function face(ctx, { pen, r }, at, near, pal, eye) {
   ink(ctx, pal.ink, near, () => {
     contour(ctx, gill, 0.75 * pen);
     contour(ctx, eyeball, 0.7 * pen);
-    lash(ctx, ...at(-1.083, -0.809), ...at(-1.077, -0.775), 0.012 * r, 0.05);
     swell(ctx, line([-1.13, -0.795, -1.1, -0.822, -1.06, -0.832, -1.02, -0.818, -0.995, -0.79]), 1.35 * pen, { taper: 0.8 });
     // Nostril, lips and jaw.
     lash(ctx, ...at(-1.312, -0.748), ...at(-1.285, -0.752), 0.011 * r, 0.35);
@@ -675,6 +676,10 @@ function face(ctx, { pen, r }, at, near, pal, eye) {
       swell(ctx, line([mix(-1.165, -1.1, t), mix(-0.683, -0.65, t), mix(-1.15, -1.09, t), mix(-0.668, -0.632, t), mix(-1.15, -1.1, t) - 0.01, mix(-0.645, -0.61, t)]), 0.5 * px, { taper: 0.9 });
       lash(ctx, ...at(mix(-1.115, -1.01, t), mix(-0.813, -0.812, t) - 0.01 * Math.sin(Math.PI * t)), ...at(mix(-1.11, -1.012, t), mix(-0.803, -0.796, t) - 0.008 * Math.sin(Math.PI * t)), 0.55 * px, 0.05);
     }
+  });
+  ink(ctx, black(pal), near, () => {
+    lash(ctx, ...at(-1.083, -0.809), ...at(-1.077, -0.775), 0.012 * r, 0.05);
+    lash(ctx, ...at(-1.309, -0.7485), ...at(-1.288, -0.7525), 0.0075 * r, 0.3);
   });
   ink(ctx, white(pal), near, () => ctx.arc(-1.0855 * r, -0.7985 * r, 0.0035 * r, 0, TAU));
 }
@@ -727,29 +732,50 @@ export function collar(ctx, x, y, half, seed, pal, eye, { here = () => true, dee
   const near = eye.see(half, 5, 12);
   if (!near || !here(x, y, half * 3 + 4)) return;
   const lobes = Math.max(4, Math.round(half * 2));
-  const many = lobes * 9;
   const at = (t, wide, far) => [x - Math.cos(Math.PI * t) * half * wide, y + Math.sin(Math.PI * t) * half * far * deep];
-  const bows = (t) => Math.abs(Math.sin(Math.PI * lobes * (t + 0.06 * lull(t * 3, seed)))) ** 0.7;
   const size = Math.min(1, 0.22 + half * 0.2);
-  const full = (t) => Math.sin(Math.PI * t) ** 0.4;
-  const top = along(many, (t) => {
-    const [a, b] = at(t, 1.2, 1);
-    return [a, b - size * full(t) * (0.1 + 0.8 * bows(t) * (0.7 + 0.6 * lull(t * 4, seed + 1)))];
-  });
-  const low = along(many, (t) => {
-    const [a, b] = at(1 - t, 1.32 + 0.2 * lull(t * 5, seed + 3), 1.5);
-    return [a, b + size * full(t) * (0.5 + 0.5 * lull(t * 6, seed + 2))];
-  });
-  froth(ctx, [...top, ...low], near, pal);
-  ink(ctx, pal.ink, 0.75 * near, () => {
-    contour(ctx, top, 0.6 * eye.pen);
-    for (let k = 0; k < lobes * 3; k++) {
-      const [t, d] = [(k + speck(k, seed)) / lobes / 3, speck(seed, k)];
-      const [[ax, ay], [bx, by]] = [at(t, 1.2, 1), at(t, 1.35, 1.5)];
-      const l = size * (0.2 + 0.35 * speck(k, 8));
-      lash(ctx, mix(ax, bx, d) - l, mix(ay, by, d) + 0.3 * d * size, mix(ax, bx, d) + l, mix(ay, by, d) + 0.3 * d * size, 0.55 * eye.px, k % 3 ? 0.32 : -0.2);
-    }
-  });
+  const full = (t) => Math.sin(Math.PI * t) ** 0.55;
+  // Three rows, each in front of the last one and smaller. Both ends of a row are pointed,
+  // and below it hangs over in small bows.
+  const seen = eye.see(size, 4, 9);
+  for (const [j, high] of [1, 0.62, 0.42].entries()) {
+    const much = near * (j ? seen : 1);
+    if (!much) break;
+    const many = Math.round(lobes * (1 + 0.45 * j)) + j;
+    const bows = (t, n) => Math.abs(Math.sin(Math.PI * n * (t + 0.06 * lull(t * 3 + 2 * j, seed)))) ** 0.7;
+    const row = (t) => at(t, 1.2 + 0.09 * j, 1 + 0.35 * j);
+    const top = along(many * 9, (t) => {
+      const [a, b] = row(t);
+      return [a, b + size * full(t) * (0.3 * j - high * (0.1 + 0.8 * bows(t, many) * (0.7 + 0.6 * lull(t * 4 + j, seed + 1))))];
+    });
+    const low = along(many * 9, (t) => {
+      const [a, b] = row(1 - t);
+      return [a, b + size * full(t) * (0.3 * j + 0.2 + 0.17 * bows(1 - t, many * 0.8) * (0.7 + 0.9 * lull(t * 5 + j, seed + 2)) + 0.16 * lull(t * 7 + j, seed + 3))];
+    });
+    froth(ctx, [...top, ...low], much, pal);
+    ink(ctx, pal.ink, 0.75 * much, () => {
+      contour(ctx, top, (0.6 - 0.11 * j) * eye.pen);
+      // Each bow is round, and a few have bubbles on them.
+      for (let k = 0; k < many; k++) {
+        const t = (k + 0.5) / many;
+        const [a, b] = row(t);
+        const w = ((half * 2.1) / many) * full(t) * (0.3 + 0.3 * speck(k, seed + j));
+        const c = b + size * full(t) * (0.3 * j - high * (0.1 + 0.3 * speck(seed + j, k)));
+        lash(ctx, a - w, c, a + w, c, 0.5 * eye.px, 0.26);
+        if (speck(k + 3, seed + j) < 0.5) lash(ctx, a - w * 0.2, c + 0.14 * size, a + w * 1.1, c + 0.14 * size, 0.5 * eye.px, k % 2 ? 0.24 : -0.2);
+      }
+    });
+  }
+  if (seen) {
+    // What has come off it drifts on the water.
+    const flecks = Array.from({ length: lobes * 3 }, (_, k) => {
+      const [t, far, l] = [0.04 + 0.92 * speck(k, seed + 5), speck(seed + 5, k), size * (0.07 + 0.25 * speck(k, 6) ** 2)];
+      const [a, b] = at(t, 1.34 + 0.3 * far, 1.5 + 1.2 * far);
+      return [a, b + size * full(t) * (0.9 + 0.4 * far), l];
+    });
+    for (const [a, b, l] of flecks) froth(ctx, along(10, (t) => [a - Math.cos(t * TAU) * l, b + Math.sin(t * TAU) * l * 0.34]), near * seen, pal);
+    ink(ctx, pal.ink, 0.7 * near * seen, () => { for (const [a, b, l] of flecks) lash(ctx, a - l, b, a + l, b, 0.5 * eye.px, -0.3); });
+  }
   ink(ctx, pal.soft, 0.95 * near, () => {
     for (let j = 1; j <= rings; j++) {
       const wide = 1.35 + (0.9 * j * (1 + 0.12 * j)) / Math.sqrt(half + 0.6);
@@ -797,8 +823,8 @@ export function perch(ctx, x, y, h, turn, pal, eye) {
     flick(ctx, ...put([0.38, -0.88], x, y, h, turn), ...put([0.62, -0.82], x, y, h, turn), 0.1 * h);
   });
   solid(ctx, white(pal), bird, near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, bird, w * 1.2);
+  ink(ctx, pal.ink, near, () => contour(ctx, bird, w * 1.2));
+  ink(ctx, black(pal), near, () => {
     trace(ctx, at([0.04, -0.62, -0.2, -0.5, -0.8, -0.34, -0.3, -0.36, 0, -0.42, 0.04, -0.62]));
     ctx.closePath();
     ctx.rect(x + turn * 0.27 * h, y - 0.9 * h, 0.05 * h, 0.05 * h);
@@ -1184,7 +1210,7 @@ function ports(ctx, spot, seed, pal, eye) {
   for (let i = 0; i < 11; i++) {
     const s = 0.24 + i * 0.05;
     const hole = along(10, (t) => { const [a, b] = spot(s, 0.17); return [a + Math.cos(t * TAU) * 0.27, b + Math.sin(t * TAU) * 0.3]; });
-    solid(ctx, pal.ink, hole, 0.7 * near);
+    solid(ctx, black(pal), hole, 0.7 * near);
     ink(ctx, pal.ink, near, () => {
       const [a, b] = spot(s, 0.17);
       swell(ctx, along(12, (t) => [a + Math.cos(t * TAU) * 0.42, b + Math.sin(t * TAU) * 0.45]), 0.5 * eye.pen, { taper: 0.2 });
@@ -1198,7 +1224,7 @@ function castles(ctx, { r, seed, pen }, pal, eye) {
   if (!near) return;
   const at = (list) => put(list, 0, 0, r);
   const [stern, front] = [at([-0.845, -0.36, -0.47, -0.3, -0.45, -0.12, -0.74, -0.15, -0.845, -0.36]), at([0.55, -0.235, 0.905, -0.335, 0.83, -0.2, 0.57, -0.12, 0.55, -0.235])];
-  sailor(ctx, -0.62 * r, -0.325 * r, 1.15, { arm: [0.42, 0.28], cap: true, seed: seed + 1 }, pal, eye);
+  sailor(ctx, -0.62 * r, -0.325 * r, 1.15, { arm: [0.42, 0.28], cap: true }, pal, eye);
   if (speck(seed, 8) < 0.5) washing(ctx, r, pal, eye);
   lantern(ctx, -0.835 * r, -0.36 * r, pal, eye);
   for (const [k, shape] of [stern, front].entries()) {
@@ -1375,7 +1401,7 @@ function pennant(ctx, { r }, pal, eye) {
 }
 
 // A tiny man. `arm` is where his hand is, seen from his shoulder.
-export function sailor(ctx, x, y, h, { arm = [0.2, 0.4], cap = false, glass = false, turn = 1, seed = 0 }, pal, eye) {
+export function sailor(ctx, x, y, h, { arm = [0.2, 0.4], cap = false, glass = false, turn = 1 }, pal, eye) {
   const near = eye.see(h, 5, 9);
   if (!near) return;
   const coat = soft(eye, [-0.1, -0.76, 0, -0.8, 0.1, -0.76, 0.13, -0.5, 0.18, -0.3, 0, -0.27, -0.17, -0.3, -0.12, -0.5, -0.1, -0.76], x, y, h, turn);
@@ -1409,16 +1435,13 @@ export function sailor(ctx, x, y, h, { arm = [0.2, 0.4], cap = false, glass = fa
 function crew(ctx, { r, seed }, pal, eye) {
   if (!eye.see(1.1, 5, 9)) return;
   const t = 0.12 + 0.12 * speck(seed, 31);
-  sailor(ctx, mix(-0.415, -0.012, t) * r, mix(-0.145, -1.23, t) * r, 1.1, { arm: [0.12, -0.36], seed }, pal, eye);
+  sailor(ctx, mix(-0.415, -0.012, t) * r, mix(-0.145, -1.23, t) * r, 1.1, { arm: [0.12, -0.36] }, pal, eye);
   [[-0.41, -0.135], [-0.17, -0.115], [0.06, -0.103], [0.3, -0.108], [0.49, -0.13]].forEach(([a, b], i) => {
     if (speck(seed + i, 21) < 0.2) return;
     const [out, up] = [speck(i, seed), speck(seed, i + 4)];
     sailor(ctx, (a + 0.04 * out) * r, b * r, 1.1, { arm: [0.36 - 0.2 * up, 0.32 - 0.75 * up * out], cap: up > 0.8, turn: speck(seed, i) < 0.5 ? -1 : 1, seed: seed + i }, pal, eye);
   });
 }
-
-// By moonlight foam is what shines.
-export const white = (pal) => (pal.paint === 'screen' ? pal.ink : pal.card);
 
 // The water breaks at the bow, runs along the side and closes behind the stern.
 function swash(ctx, { r, seed, near: here }, pal, eye) {
@@ -1508,316 +1531,4 @@ export function gull(ctx, x, y, s, seed, pal, eye) {
     }
     contour(ctx, body, w * 0.9);
   });
-}
-
-// What else there is at sea: in large squares of water, and rarely. Each square has
-// its size, how often there is something in it, and how large that may be.
-const SQUARES = [
-  [92, 0.42, 9, (luck) => [whale, smack, whale, arms][Math.floor(luck * 4)]],
-  [31, 0.2, 3, (luck) => [dolphins, flock, turtle, raft, dolphins][Math.floor(luck * 5)]],
-  [11.5, 0.12, 0.8, (luck) => [fish, barrel, fish, bottle, afloat][Math.floor(luck * 5)]],
-];
-
-function finds(ctx, world, labels, free, pal, eye) {
-  const { left, top, right, low } = eye.box;
-  const names = labels.list.filter((l) => l.type === 'sea').map(({ x, y, text, size, w = 0.42 * size * text.length }) => [x, y, w / 2, size / 2]);
-  SQUARES.forEach(([size, often, r, kind], n) => {
-    if (!eye.see(r, 4, 5)) return;
-    // Nobody swims behind a name. The smaller they are, the later one sees them, and
-    // the less of the sea it covers by then.
-    const part = 1.35 * Math.max(2, 7 / r) ** -0.74;
-    const named = (x, y) => names.some(([a, b, w, h]) => Math.abs(x - a) < w * part + 1.7 * r && Math.abs(y - b) < h * part + 1.2 * r);
-    for (let j = Math.floor(top / size) - 1; j * size < low + size; j++) {
-      for (let i = Math.floor(left / size) - 1; i * size < right + size; i++) {
-        const luck = speck(i * 3.1 + n, j * 5.3 + n * 7);
-        const [x, y] = [(i + 0.2 + 0.6 * speck(j, i + n)) * size, (j + 0.2 + 0.6 * speck(i + n, j)) * size];
-        if (luck > often || !eye.near(x, y, r * 2.4 + 2) || free(x, y, r * 2) < 1 || named(x, y) || x < 60 || y < 60 || x > WIDE - 60 || y > HIGH - 60 || offshore(world, x, y) < 12 + r * 2) continue;
-        kind(luck / often)(ctx, x, y, luck * 9000, speck(j, i) < 0.5 ? -1 : 1, pal, eye);
-      }
-    }
-  });
-}
-
-function whale(ctx, x, y, seed, turn, pal, eye) {
-  const s = mix(5.4, 8, speck(seed, 1));
-  const near = eye.see(2 * s, 14, 30);
-  if (!near) return;
-  const outline = [-1.02, 0.06, -0.72, -0.07, -0.42, -0.18, -0.34, -0.205, -0.385, -0.3, -0.26, -0.235, -0.1, -0.265, 0.2, -0.3, 0.48, -0.31, 0.6, -0.325, 0.68, -0.29, 0.86, -0.17, 0.97, 0.06];
-  const back = soft(eye, outline, x, y, s, turn);
-  const tail = soft(eye, [-1.36, 0.05, -1.4, -0.12, -1.41, -0.26, -1.55, -0.38, -1.74, -0.36, -1.62, -0.44, -1.46, -0.43, -1.375, -0.35, -1.27, -0.46, -1.13, -0.5, -1.05, -0.42, -1.22, -0.36, -1.32, -0.25, -1.28, -0.1, -1.2, 0.05], x, y, s, turn);
-  const top = (u) => y - s * (0.31 * Math.sin(Math.PI * clamp(0.08 + 0.86 * u ** 1.15)) ** 0.8 - 0.02);
-  const spot = (u, v) => [x + turn * s * mix(-0.98, 0.95, u), mix(top(u), y + 0.05 * s, v)];
-  for (const shape of [back, tail]) solid(ctx, pal.sheet, shape, near);
-  solid(ctx, pal.shade, [...along(16, (t) => spot(t, 0.6)), ...along(4, (t) => spot(1 - t, 1))], near);
-  solid(ctx, pal.shade, tail.slice(Math.round(tail.length / 4) * 2), near);
-  ink(ctx, pal.ink, 0.85 * near, () => {
-    contour(ctx, back, 0.95 * eye.pen);
-    contour(ctx, tail, 0.95 * eye.pen);
-    // Shade in long lines from head to tail, more of them near the water.
-    const gap = eye.gap(3.2) / (0.34 * s);
-    for (let v = Math.ceil(0.3 / gap) * gap; v < 0.98; v += gap) {
-      for (let k = 0; k < 5; k++) {
-        const luck = speck(v * 64 + k, seed);
-        if (luck > 0.15 + 0.85 * v) continue;
-        const from = (k + 0.5 * luck) / 5;
-        const to = Math.min(0.98, from + (0.08 + 0.2 * speck(seed, v * 64 + k)) * (0.4 + v));
-        swell(ctx, along(8, (t) => spot(mix(from, to, t), v)), 0.6 * eye.px, { taper: 0.9 });
-      }
-    }
-    const fine = eye.see(0.3 * s, 14, 28);
-    if (!fine) return;
-    // The eye, the mouth, and what has settled on its head.
-    const at = (a, b) => [x + turn * a * s, y + b * s];
-    swell(ctx, soft(eye, [0.96, -0.03, 0.8, -0.075, 0.62, -0.03, 0.55, 0.03], x, y, s, turn), 0.7 * eye.pen * fine, { taper: 0.8 });
-    lash(ctx, ...at(0.52, -0.045), ...at(0.565, -0.05), 0.016 * s * fine, 0.3);
-    lash(ctx, ...at(0.505, -0.066), ...at(0.58, -0.075), 0.5 * eye.pen * fine, turn * 0.25);
-    for (let k = 0; k < 9; k++) {
-      const [a, b] = at(0.62 + 0.24 * speck(k, seed), -0.13 - 0.1 * speck(seed, k));
-      const w = (0.008 + 0.008 * speck(k, 3)) * s;
-      swell(ctx, along(8, (t) => [a + Math.cos(t * TAU) * w, b + Math.sin(t * TAU) * w]), 0.5 * eye.px * fine, { taper: 0 });
-    }
-    for (let k = 0; k < 7; k++) swell(ctx, soft(eye, [mix(-1.35, -1.28, k / 6), -0.3 + 0.02 * k, mix(-1.5, -1.24, k / 6), -0.37, mix(-1.62, -1.12, k / 6), -0.39 - 0.04 * speck(k, 4)], x, y, s, turn), 0.5 * eye.px * fine, { taper: 0.9 });
-  });
-  blow(ctx, x + turn * 0.6 * s, y - 0.32 * s, 0.6 * s, seed, near, pal, eye);
-  collar(ctx, x - turn * 0.02 * s, y, 0.82 * s, seed, pal, eye, { deep: 0.05 });
-  collar(ctx, x - turn * 1.29 * s, y, 0.1 * s, seed + 1, pal, eye);
-}
-
-// Its breath: water that shoots up and falls to both sides.
-function blow(ctx, x, y, h, seed, near, pal, eye) {
-  const jets = [];
-  for (let k = 0; k < 9; k++) {
-    const [way, up, out] = [k % 2 ? 1 : -1, h * (0.7 + 0.5 * speck(k, seed)), h * (0.08 + 0.42 * speck(seed, k))];
-    jets.push([x, y, x + way * out * 0.35, y - up * 0.8, x + way * out * 0.8, y - up, x + way * out * 1.2, y - up * (0.86 - 0.3 * speck(k, 5))]);
-  }
-  ink(ctx, white(pal), 0.8 * near, () => { for (const j of jets) swell(ctx, bend(j, 6 * eye.px), 0.09 * h, { taper: 0.6 }); });
-  ink(ctx, pal.ink, 0.7 * near, () => {
-    for (const j of jets) swell(ctx, bend(j, 6 * eye.px), 0.6 * eye.pen, { taper: 0.9 });
-    for (let k = 0; k < 12; k++) {
-      const [a, b] = [x + (speck(k, seed + 3) - 0.5) * 1.3 * h, y - (0.45 + 0.75 * speck(seed + 3, k)) * h];
-      lash(ctx, a, b, a + 0.01 * h, b + 0.06 * h, 0.014 * h);
-    }
-  });
-}
-
-// Arms, and nobody knows what they belong to.
-function arms(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(9, 14, 30);
-  if (!near) return;
-  const all = [
-    [[-3.4, 0.2, -3.7, -2.2, -2.6, -4.6, -2.9, -6.6, -4.4, -7, -4.9, -5.9, -4.2, -5.3, -3.7, -5.8], 0.85],
-    [[3, 0.2, 3.7, -1.9, 2.8, -3.8, 3.6, -5.6, 5.1, -5.7, 5.3, -4.6, 4.5, -4.4], 0.75],
-    [[0, 0.2, -0.5, -3.2, 0.9, -5.6, 0.4, -8.4, 1.4, -9.8, 2.6, -9.2, 2.3, -8.2, 1.7, -8.6], 1.05],
-    [[5.8, 0.2, 6.2, -1.1, 7.2, -1.7, 7.8, -1, 7.3, -0.5], 0.45],
-  ];
-  for (const [list, thick] of all) {
-    const line = soft(eye, list, x, y, 1, turn);
-    const n = line.length / 2 - 1;
-    const edge = (way) => along(n, (t) => {
-      const i = Math.round(t * n);
-      const [a, b] = [Math.max(0, i - 1), Math.min(n, i + 1)];
-      const [dx, dy] = [line[2 * b] - line[2 * a], line[2 * b + 1] - line[2 * a + 1]];
-      const w = (way * thick * (1 - 0.97 * t ** 0.9)) / (Math.hypot(dx, dy) || 1);
-      return [line[2 * i] + dy * w, line[2 * i + 1] - dx * w];
-    });
-    const [left, right] = [edge(-1), edge(1)];
-    const back = [];
-    for (let i = right.length - 2; i >= 0; i -= 2) back.push(right[i], right[i + 1]);
-    solid(ctx, pal.sheet, [...left, ...back], near);
-    const spot = (t, v) => { const [[ax, ay], [bx, by]] = [down(left, t), down(right, t)]; return [mix(ax, bx, v), mix(ay, by, v)]; };
-    ink(ctx, pal.ink, 0.85 * near, () => {
-      contour(ctx, left, 0.8 * eye.pen);
-      contour(ctx, back, 0.8 * eye.pen);
-      const long = 1.15 * thick * 11;
-      const gap = eye.gap(3.4) / long;
-      for (let t = gap; t < 0.93; t += gap) swell(ctx, along(4, (q) => spot(t + 0.01 * Math.sin(Math.PI * q), mix(0.98, 0.5 + 0.25 * speck(t * 64, seed), q))), 0.55 * eye.px, { taper: 0.8, from: 0.4 });
-      const cups = eye.see(0.5 * thick, 5, 10);
-      for (let k = 0; k < 16 && cups; k++) {
-        const t = 0.12 + (0.8 * k) / 16;
-        const [a, b] = spot(t, 0.2 + 0.06 * (k % 2));
-        const w = 0.2 * thick * (1 - 0.8 * t) * cups;
-        for (const o of [1, 0.45]) swell(ctx, along(9, (q) => [a + Math.cos(q * TAU) * w * o, b + Math.sin(q * TAU) * w * o]), 0.6 * eye.px, { taper: 0 });
-      }
-    });
-    collar(ctx, x + turn * list[0], y, thick * 1.1, seed + thick, pal, eye);
-  }
-}
-
-// A fishing boat with a patched sail and a net over its side.
-function smack(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(5, 12, 24);
-  if (!near) return;
-  const at = (list) => put(list, x, y, 1, turn);
-  const canvas = soft(eye, [0.1, -5, 0.9, -3.6, 1.5, -2.2, 1.75, -0.9, 0.6, -0.75, -0.9, -0.95, -1.75, -1.35, -0.9, -2.9, 0.1, -5], x, y, 1, turn);
-  spar(ctx, at([0.25, 0]), at([0.05, -4.6]), 0.24, 0.14, 0.8 * eye.pen, pal, eye);
-  solid(ctx, pal.card, canvas, near);
-  solid(ctx, pal.shade, soft(eye, [0.1, -5, 0.9, -3.6, 1.5, -2.2, 1.75, -0.9, 1, -0.8, 0.9, -2.2, 0.1, -5], x, y, 1, turn), near);
-  ink(ctx, pal.ink, 0.9 * near, () => {
-    contour(ctx, canvas, 0.8 * eye.pen);
-    swell(ctx, at([0.4, -5.4, -2, -0.95]), 0.16, { taper: 0.4 });
-    for (const t of [0.2, 0.4, 0.6, 0.8]) swell(ctx, soft(eye, [mix(0.1, -1.75, t), mix(-5, -1.35, t), mix(0.9, 0.2, t), mix(-3.4, -1.5, t), mix(1.7, 0.6, t), mix(-1.2, -0.78, t)], x, y, 1, turn), 0.5 * eye.px * eye.see(1, 5, 10), { taper: 0.4 });
-  });
-  sailor(ctx, x - turn * 1.45, y + 0.12, 1.1, { arm: [0.38, 0.16], turn, cap: true }, pal, eye);
-  sailor(ctx, x + turn * 1.3, y + 0.12, 1.1, { arm: [0.45, 0.3], turn }, pal, eye);
-  boat(ctx, x, y, 2.35, turn, near, pal, eye);
-  // The net, held up by corks.
-  const net = eye.see(2, 16, 30);
-  if (!net) return;
-  ink(ctx, pal.ink, 0.7 * net, () => {
-    for (let k = 0; k < 5; k++) lash(ctx, ...at([1.6 + 0.12 * k, -0.45]), ...at([2.1 + 0.5 * k, 0.5]), 0.45 * eye.px, 0.12);
-    for (let k = 1; k < 5; k++) swell(ctx, soft(eye, [1.62 + 0.08 * k, -0.45 + 0.18 * k, 2 + 0.16 * k, -0.4 + 0.2 * k, 2.3 + 0.36 * k, -0.2 + 0.18 * k], x, y, 1, turn), 0.4 * eye.px);
-    for (let k = 0; k < 9; k++) {
-      const [a, b] = at([2 + 0.42 * k, 0.55 + 0.35 * Math.sin(k * 0.5)]);
-      ctx.moveTo(a + 0.11, b);
-      ctx.ellipse(a, b, 0.11, 0.08, 0, 0, TAU);
-    }
-  });
-}
-
-const turned = (list, a) => list.map((v, i) => (i % 2 ? list[i - 1] * Math.sin(a) + v * Math.cos(a) : v * Math.cos(a) - list[i + 1] * Math.sin(a)));
-
-// Three of them in a row: one comes up, one flies, one goes down.
-function dolphins(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(2.5, 9, 18);
-  if (!near) return;
-  const outline = [
-    0.52, 0.1, 0.45, 0.02, 0.36, -0.075, 0.2, -0.17, 0.06, -0.21, -0.03, -0.28, -0.1, -0.33, -0.085, -0.2, -0.25, -0.14, -0.41, 0,
-    -0.58, -0.02, -0.5, 0.07, -0.51, 0.2, -0.4, 0.075, -0.2, -0.02, 0, -0.055, 0.09, -0.045, 0.05, 0.09, 0.17, -0.03, 0.3, 0.02,
-    0.42, 0.09, 0.52, 0.1,
-  ];
-  for (let i = 0; i < 3; i++) {
-    const s = 2.3 + 0.5 * speck(seed, i);
-    const [a, b, lean] = [x + turn * (i - 1) * 2.5, y + (i - 1) * 0.7 - 0.9, [-0.55, 0.05, 0.6][i]];
-    collar(ctx, a - turn * [0.2, 0.9, -0.8][i], b + 1.15, [0.5, 0.3, 0.42][i], seed + i, pal, eye);
-    const shape = soft(eye, turned(outline, lean), a, b, s, turn);
-    solid(ctx, pal.sheet, shape, near);
-    ink(ctx, pal.ink, 0.9 * near, () => {
-      contour(ctx, shape, Math.min(0.9 * eye.pen, 0.05 * s));
-      const fine = eye.see(0.2 * s, 6, 12);
-      if (!fine) return;
-      for (let k = 0; k < 14; k++) {
-        const t = k / 13;
-        lash(ctx, ...put(turned([mix(0.34, -0.36, t), -0.02 - 0.09 * Math.sin(Math.PI * (0.15 + 0.7 * t)), mix(0.28, -0.4, t), 0.02 - 0.075 * Math.sin(Math.PI * (0.15 + 0.7 * t))], lean), a, b, s, turn), 0.5 * eye.px * fine);
-      }
-      const [ex, ey] = put(turned([0.33, -0.015], lean), a, b, s, turn);
-      ctx.moveTo(ex + 0.013 * s, ey);
-      ctx.arc(ex, ey, 0.013 * s, 0, TAU);
-      swell(ctx, soft(eye, turned([0.52, 0.09, 0.44, 0.055, 0.37, 0.05], lean), a, b, s, turn), 0.5 * eye.px * fine);
-    });
-  }
-}
-
-function flock(ctx, x, y, seed, turn, pal, eye) {
-  for (let i = 0; i < 6; i++) {
-    const a = x + turn * (1.5 * i - 3) + 1.4 * speck(seed, i);
-    if (i % 3 === 2) afloat(ctx, a, y + 1.2 + speck(i, seed), seed + i, turn, pal, eye);
-    else gull(ctx, a, y - 1 - 1.6 * Math.abs(i - 2) + 1.2 * speck(i, seed), 0.55 + 0.15 * speck(i, 7), seed + i, pal, eye);
-  }
-}
-
-// A gull that rests on the water.
-function afloat(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(0.8, 6, 11);
-  if (!near) return;
-  const bird = soft(eye, [0.5, -0.5, 0.36, -0.6, 0.2, -0.55, 0.17, -0.38, 0.02, -0.26, -0.3, -0.24, -0.72, -0.34, -0.5, -0.08, -0.2, 0.04, 0.2, 0.04, 0.42, -0.1, 0.4, -0.34, 0.5, -0.44, 0.5, -0.5], x, y, 0.62, turn);
-  solid(ctx, white(pal), bird, near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, bird, Math.min(0.8 * eye.px, 0.06));
-    flick(ctx, x + turn * 0.29, y - 0.3, x + turn * 0.42, y - 0.26, 0.05);
-    trace(ctx, soft(eye, [0.08, -0.2, -0.3, -0.2, -0.76, -0.33, -0.35, -0.07, 0.08, -0.2], x, y, 0.62, turn));
-    ctx.closePath();
-    ctx.rect(x + turn * 0.2, y - 0.33, 0.03, 0.03);
-  });
-  collar(ctx, x - turn * 0.05, y + 0.02, 0.3, seed, pal, eye);
-}
-
-function turtle(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(1.6, 9, 17);
-  if (!near) return;
-  const shell = soft(eye, [-0.92, 0.08, -0.72, -0.24, -0.3, -0.46, 0.16, -0.46, 0.56, -0.22, 0.7, 0.08], x, y, 1, turn);
-  const skin = [[0.62, -0.02, 0.78, -0.26, 1.04, -0.34, 1.16, -0.2, 1.02, -0.06, 0.7, 0.1], [0.36, 0.02, 0.62, 0.22, 0.5, 0.42, 0.24, 0.34, 0.1, 0.08], [-0.74, 0.02, -0.98, 0.14, -0.94, 0.26, -0.66, 0.14]];
-  for (const part of skin) solid(ctx, pal.card, soft(eye, part, x, y, 1, turn), near);
-  ink(ctx, pal.ink, near, () => { for (const part of skin) contour(ctx, soft(eye, part, x, y, 1, turn), 0.7 * eye.pen); });
-  solid(ctx, pal.sheet, shell, near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, shell, 0.85 * eye.pen);
-    const fine = eye.see(0.4, 6, 12);
-    for (const part of [[-0.8, 0.02, -0.3, -0.1, 0.2, -0.1, 0.62, 0], [-0.36, -0.44, -0.42, -0.24, -0.34, -0.1], [0.14, -0.46, 0.16, -0.26, 0.1, -0.1], [-0.42, -0.24, -0.7, -0.22], [0.16, -0.26, 0.5, -0.24], [-0.34, -0.1, -0.4, 0.06], [0.1, -0.1, 0.14, 0.06]]) swell(ctx, soft(eye, part, x, y, 1, turn), 0.55 * eye.pen * fine, { taper: 0.6 });
-    if (fine) ctx.rect(x + turn * 0.98, y - 0.23, 0.045, 0.045);
-  });
-  collar(ctx, x - turn * 0.1, y + 0.06, 0.7, seed, pal, eye, { deep: 0.1 });
-}
-
-// Someone who will be found. Or so he hopes.
-function raft(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(2.6, 11, 20);
-  if (!near) return;
-  const at = (list) => put(list, x, y, 1, turn);
-  collar(ctx, x, y + 0.2, 1.4, seed, pal, eye, { deep: 0.12 });
-  for (let k = 0; k < 5; k++) {
-    const log = at([-1.3 + 0.13 * k, -0.34 + 0.12 * k, 1.12 + 0.13 * k + 0.1 * speck(k, seed), -0.36 + 0.12 * k, 1.14 + 0.13 * k, -0.22 + 0.12 * k, -1.32 + 0.13 * k, -0.2 + 0.12 * k, -1.3 + 0.13 * k, -0.34 + 0.12 * k]);
-    solid(ctx, pal.card, log, near);
-    ink(ctx, pal.ink, near, () => contour(ctx, log, 0.7 * eye.pen));
-  }
-  const shirt = soft(eye, [-0.72, -2.5, -0.3, -2.62, 0.12, -2.44, 0.42, -2.52, 0.36, -1.98, 0.02, -1.92, -0.36, -2.06, -0.72, -1.96, -0.72, -2.5], x, y, 1, turn);
-  solid(ctx, pal.card, shirt, near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, shirt, 0.7 * eye.pen);
-    swell(ctx, at([-0.72, -0.1, -0.74, -2.62]), 0.11, { taper: 0.2 });
-    for (const a of [-0.9, 0.9]) swell(ctx, at([a - 0.12, -0.36, a + 0.42, 0.26]), 0.09, { taper: 0.2 });
-  });
-  sailor(ctx, x + turn * 0.35, y - 0.02, 1.1, { arm: [0.2, -0.42], turn }, pal, eye);
-}
-
-function fish(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(0.9, 8, 15);
-  if (!near) return;
-  const lean = mix(-0.6, 0.6, speck(seed, 3));
-  const outline = [0.5, 0.02, 0.36, -0.1, 0.14, -0.17, 0.02, -0.26, -0.1, -0.15, -0.34, -0.05, -0.54, -0.18, -0.47, 0, -0.54, 0.16, -0.34, 0.05, -0.08, 0.1, 0.02, 0.18, 0.1, 0.1, 0.34, 0.08, 0.5, 0.02];
-  const shape = soft(eye, turned(outline, lean), x, y - 0.65, 0.9, turn);
-  solid(ctx, pal.card, shape, near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, shape, Math.min(0.8 * eye.pen, 0.05));
-    for (const [a, b, c, d] of [[0.28, -0.1, 0.27, 0.06], [0.1, -0.1, 0.04, 0.04], [-0.05, -0.08, -0.1, 0.03], [-0.2, -0.05, -0.24, 0.02]]) lash(ctx, ...put(turned([a, b, c, d], lean), x, y - 0.65, 0.9, turn), 0.5 * eye.px, 0.2);
-    const [ex, ey] = put(turned([0.37, -0.02], lean), x, y - 0.65, 0.9, turn);
-    ctx.moveTo(ex + 0.025, ey);
-    ctx.arc(ex, ey, 0.025, 0, TAU);
-  });
-  collar(ctx, x - turn * 0.5, y, 0.26, seed, pal, eye);
-}
-
-function barrel(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(1.1, 8, 15);
-  if (!near) return;
-  const lean = 0.35 * (speck(seed, 4) - 0.3);
-  const at = (list) => soft(eye, turned(list, lean), x, y - 0.1, 1, turn);
-  const body = at([-0.55, 0.12, -0.6, -0.14, -0.5, -0.4, -0.2, -0.5, 0.16, -0.5, 0.42, -0.4]).concat(at([0.42, -0.4, 0.54, -0.16, 0.44, 0.14]));
-  solid(ctx, pal.card, body, near);
-  solid(ctx, pal.soft, body, 0.22 * near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, body, 0.85 * eye.pen);
-    swell(ctx, at([0.42, -0.4, 0.32, -0.14, 0.4, 0.14]), 0.6 * eye.pen);
-    for (const a of [-0.36, 0.14]) for (const o of [0, 0.1]) swell(ctx, at([a + o, -0.49 + 0.03 * o, a + o - 0.08, -0.16, a + o - 0.02, 0.14]), 0.6 * eye.pen, { taper: 0.2 });
-    const fine = eye.see(0.2, 4, 8);
-    for (const v of [-0.34, -0.2, -0.05]) swell(ctx, at([-0.56, v, -0.1, v - 0.03, 0.36, v]), 0.45 * eye.px * fine, { taper: 0.5 });
-  });
-  collar(ctx, x, y, 0.55, seed, pal, eye);
-}
-
-// With a letter in it.
-function bottle(ctx, x, y, seed, turn, pal, eye) {
-  const near = eye.see(0.8, 9, 16);
-  if (!near) return;
-  const lean = -0.5;
-  const at = (list) => soft(eye, turned(list, lean), x, y - 0.12, 0.85, turn);
-  const glass = at([-0.4, 0.13, -0.42, -0.1, -0.3, -0.15, 0.02, -0.15, 0.14, -0.06, 0.4, -0.055, 0.4, 0.055, 0.14, 0.06, 0.02, 0.15, -0.3, 0.15, -0.4, 0.13]);
-  solid(ctx, pal.water, glass, 0.25 * near);
-  solid(ctx, pal.card, at([-0.32, -0.07, 0.02, -0.08, 0.02, 0.05, -0.32, 0.06]), near);
-  ink(ctx, pal.ink, near, () => {
-    contour(ctx, glass, 0.75 * eye.pen);
-    trace(ctx, at([0.4, -0.05, 0.5, -0.045, 0.5, 0.045, 0.4, 0.05]));
-    ctx.closePath();
-    for (const v of [-0.045, 0, 0.035]) swell(ctx, at([-0.27, v, -0.04, v]), 0.4 * eye.px);
-  });
-  collar(ctx, x - turn * 0.08, y + 0.06, 0.34, seed, pal, eye);
 }

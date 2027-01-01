@@ -1,12 +1,8 @@
 // What runs across the land: rivers, borders and roads.
 
-import { flick, lash, smooth, speck, spread, swell, trace } from './pen.js';
+import { TAU, clamp, ease, mix } from './numbers.js';
+import { channels, flick, lash, smooth, speck, spread, swell, trace } from './pen.js';
 import { bridge } from './towns.js';
-
-const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
-const mix = (a, b, t) => a + (b - a) * t;
-const ease = (t) => t * t * (3 - 2 * t);
-const TAU = 2 * Math.PI;
 
 // A number from -1 to 1 that wavers as one goes along.
 function waver(s, seed) {
@@ -183,7 +179,7 @@ function some(many, mark) {
 const beds = new WeakMap();
 function bed(river) {
   if (beds.has(river)) return beds.get(river);
-  const { line, size } = river;
+  const { line, size, hidden } = river;
   const seed = Math.round(line[0] * 3 + line[1] * 7);
   const strip = new Strip(smooth(line, 3));
   const n = size.length;
@@ -194,7 +190,7 @@ function bed(river) {
     return (0.5 + Math.min(1.6, ((t * (n - 1)) / n) * 1.3) + 0.5 * Math.sqrt(mix(size[Math.floor(i)], size[Math.floor(i) + 1], i % 1))) / 2;
   };
   strip.stray((s) => ease(clamp(Math.min(s, strip.long - s) / 9, 0, 1)) * (0.7 * waver(s / 8.7, seed) + 0.3 * waver(s / 3.9, seed + 1)));
-  const out = { strip, half, seed, long: strip.long, stones: new Map() };
+  const out = { strip, half, seed, hidden, long: strip.long, stones: new Map() };
   beds.set(river, out);
   return out;
 }
@@ -333,18 +329,18 @@ export function rivers(ctx, world, pal, eye) {
       for (const b of all) {
         const end = mix(b.long, b.mouth?.s ?? b.long - b.half(b.long), open);
         for (const [from, to] of b.parts) if (from < end) b.strip.band(ctx, from, Math.min(to, end), gap, (s) => bank(b, 1, s, eye) + out, (s) => bank(b, -1, s, eye) - out, end, b.mouth ? 1 - open : 1);
-        if (pool && !b.parts[0][0]) basin(ctx, b, pool, out, eye);
+        if (pool && !b.hidden && !b.parts[0][0]) basin(ctx, b, pool, out);
       }
     });
   }
   if (!open) return;
   for (const b of all) water(ctx, { ...b, from: POOL[0], to: b.mouth?.top ?? b.end }, pal, eye);
-  for (const b of all) if (!b.parts[0][0]) spring(ctx, b, pal, eye);
+  for (const b of all) if (!b.hidden && !b.parts[0][0]) spring(ctx, b, pal, eye);
 }
 
 // The pool in which a river rises.
 const POOL = [1.35, 0.85];
-function basin(ctx, { strip, seed }, grown, out, eye) {
+function basin(ctx, { strip, seed }, grown, out) {
   const [x, y] = strip.at(0.3);
   const n = 24;
   for (let i = 0; i < n; i++) {
@@ -420,9 +416,9 @@ function mouths(ctx, world, pal, eye) {
 }
 
 // Colors as red, green and blue.
-const channels = (hex) => (typeof hex === 'string' ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : hex);
-const blend = (a, b, t) => channels(a).map((v, i) => Math.round(mix(v, channels(b)[i], t)));
-const tint = (color, alpha) => `rgba(${channels(color)}, ${alpha})`;
+const rgb = (color) => (typeof color === 'string' ? channels(color) : color);
+const blend = (a, b, t) => rgb(a).map((v, i) => Math.round(mix(v, rgb(b)[i], t)));
+const tint = (color, alpha) => `rgba(${rgb(color)}, ${alpha})`;
 
 // Strokes that belong together are one path, as that is quicker.
 function ink(ctx, color, draw, alpha = 1) {
@@ -981,6 +977,8 @@ export function borders(ctx, world, pal, eye) {
   ctx.globalAlpha = 1;
 }
 
+const borderlines = (list, eye) => list.map(march).map((m) => ({ ...m, parts: m.strip.shown(eye, 4) }));
+
 function marks(ctx, world, pal, eye) {
   const { nearer, unit, next } = steps(eye);
   const hand = Math.min(1, nearer);
@@ -992,8 +990,7 @@ function marks(ctx, world, pal, eye) {
     const much = river(x, y, 0.4) ? dry : 1;
     if (much && eye.near(x, y, long)) dash(ctx, m, s, long * much, wide * much, hand);
   };
-  const lines = (list) => list.map(march).map((m) => ({ ...m, parts: m.strip.shown(eye, 4) }));
-  const [bounds, frontiers] = [lines(world.bounds), lines(world.frontiers)];
+  const [bounds, frontiers] = [world.bounds, world.frontiers].map((list) => borderlines(list, eye));
   ink(ctx, pal.soft, () => {
     const every = 1.8 * unit;
     for (const m of bounds) along(m.parts, every, 1, (i) => mark(m, 0.2 + i * every, 0.4 * 2 ** -nearer, 0.6 * eye.pen * (i % 2 ? next : 1)));
@@ -1007,15 +1004,6 @@ function marks(ctx, world, pal, eye) {
       });
     }
   }, 0.75);
-  // What people have put up along them.
-  if (eye.see(1.1, 6, 11)) for (const m of bounds) along(m.parts, 23, 2, (i) => post(ctx, m, (i + 0.3 + 0.4 * speck(i, m.seed + 1)) * 23, i, river, landmark, pal, eye));
-  if (eye.see(2.2, 9, 15)) for (const m of frontiers) along(m.parts, 17, 2, (i) => post(ctx, m, (i + 0.3 + 0.4 * speck(i, m.seed + 1)) * 17, i, river, speck(i, m.seed + 3) < 0.25 ? cairn : pale, pal, eye));
-}
-
-function post(ctx, { strip, seed }, s, i, river, draw, pal, eye) {
-  if (s < 4 || s > strip.long - 4) return;
-  const [x, y] = strip.at(s);
-  if (!river(x, y, 1.6)) draw(ctx, x, y, Math.round(speck(i, seed + 2) * 1e5), pal, eye);
 }
 
 // A stone between two provinces, with a sign cut into it.
@@ -1145,8 +1133,7 @@ export function roads(ctx, list, pal, eye) {
   const net = eye.k > CLOSE && network(list);
   if (near) tracks(ctx, net, near, pal, eye);
   if (net) for (const w of net.ways) if (w.sea) ferry(ctx, w, pal, eye);
-  for (const r of list) for (const [x, y, turn] of r.bridges) bridge(ctx, { x, y, turn }, pal, eye);
-  if (near) wayside(ctx, net, pal, eye);
+  for (const r of list) for (const [x, y, turn, flow] of r.bridges) bridge(ctx, { x, y, turn, flow }, pal, eye);
 }
 
 // The parts of a road that can be seen, without those that are bridges.
@@ -1432,18 +1419,30 @@ function gull(ctx, x, y, w, pal, eye) {
   }, seen);
 }
 
-function wayside(ctx, net, pal, eye) {
-  if (!eye.see(2.2, 9, 15)) return;
+// What people have put up along roads and borders, from the back to the front, as trees and
+// dunes stand in between.
+export function wayside(world, roads, eye) {
+  if (!eye.see(2.2, 9, 15)) return [];
   const list = [];
+  const put = (draw, x, y, seed, turns) => eye.near(x, y, 3) && list.push({ x, y, draw: (ctx, pal) => draw(ctx, x, y, Math.round(seed), pal, eye, turns) });
+  const river = inRiver(world);
+  const net = network(roads);
+  const mark = ({ strip, seed }, s, i, draw) => {
+    if (s < 4 || s > strip.long - 4) return;
+    const [x, y] = strip.at(s);
+    if (!river(x, y, 1.6) && !net.crossed(x, y, -1, 0.7)) put(draw, x, y, speck(i, seed + 2) * 1e5);
+  };
+  for (const m of borderlines(world.bounds, eye)) along(m.parts, 23, 2, (i) => mark(m, (i + 0.3 + 0.4 * speck(i, m.seed + 1)) * 23, i, landmark));
+  for (const m of borderlines(world.frontiers, eye)) along(m.parts, 17, 2, (i) => mark(m, (i + 0.3 + 0.4 * speck(i, m.seed + 1)) * 17, i, speck(i, m.seed + 3) < 0.25 ? cairn : pale));
+
   for (const f of net.forks) {
     // Where there is the most room between two of the ways.
     const turns = f.map((e) => e.turn).sort((a, b) => a - b);
     const [wide, turn] = turns.map((a, i) => [(turns[(i + 1) % turns.length] - a + TAU) % TAU || TAU, a]).sort((a, b) => b[0] - a[0])[0];
-    const seed = Math.round(f[0].x * 3 + f[0].y);
     const at = (r) => [f[0].x + r * Math.cos(turn + wide / 2), f[0].y + r * Math.sin(turn + wide / 2) + 0.4];
     let r = 1.8;
     while (r < 6 && net.crossed(...at(r), -1)) r += 0.3;
-    list.push({ draw: signpost, x: at(r)[0], y: at(r)[1], seed, turns });
+    put(signpost, ...at(r), f[0].x * 3 + f[0].y, turns);
   }
   for (const w of net.ways) {
     if (w.sea) continue;
@@ -1453,7 +1452,7 @@ function wayside(ctx, net, pal, eye) {
     const beside = (s, side, room, draw, id) => {
       if (s < 7 || s > strip.long - 7 || w.cuts.some(([a, b]) => s > a - 2 && s < b + 2)) return;
       const [x, y] = strip.at(s, side * (w.half + room));
-      if (!net.crossed(x, y, w.id)) list.push({ draw, x, y: y + (y > strip.at(s)[1] ? 0.5 : 0), seed: Math.round(id * 1e5), turns: [] });
+      if (!net.crossed(x, y, w.id)) put(draw, x, y + (y > strip.at(s)[1] ? 0.5 : 0), id * 1e5);
     };
     if (worn > 0.35) along(parts, 52, 2, (i) => beside((i + 0.5) * 52, speck(i, seed + 201) < 0.5 ? 1 : -1, 0.55, landmark, speck(i, seed + 202)));
     along(parts, 37, 2, (i) => {
@@ -1461,8 +1460,7 @@ function wayside(ctx, net, pal, eye) {
       if (k < 0.6) beside((i + 0.2 + 0.4 * speck(i, seed + 204)) * 37, speck(i, seed + 206) < 0.5 ? 1 : -1, 0.9, SIGHTS[Math.floor((k / 0.6) * SIGHTS.length)], speck(i, seed + 205));
     });
   }
-  list.sort((a, b) => a.y - b.y);
-  for (const o of list) if (eye.near(o.x, o.y, 3)) o.draw(ctx, o.x, o.y, o.seed, pal, eye, o.turns);
+  return list.sort((a, b) => a.y - b.y);
 }
 
 // It has an arm for each of the ways.

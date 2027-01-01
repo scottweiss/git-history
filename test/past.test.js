@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Past, pace } from '../public/past.js';
-import { build, node } from '../public/world.js';
+import { node } from '../public/grid.js';
+import { letter } from '../public/names.js';
+import { build } from '../public/world.js';
 import { survey } from '../src/survey.js';
+import { Canvas } from './canvas.js';
 import { files } from './helpers.js';
 
 const DAY = 86400;
 const START = Date.UTC(2026, 0, 1) / 1000;
+
+// The scribe works away from the page. What goes from one to the other is copied.
+const heard = [];
+Object.assign(globalThis, { self: globalThis, fonts: { add() {} }, FontFace: class { load = async () => this; }, onmessage: null, postMessage: (news) => heard.push(structuredClone(news)) });
+await import('../public/scribe.js');
+const scribe = async (data) => {
+  await globalThis.onmessage({ data });
+  return heard.pop();
+};
 
 // A realm of three folders that are still there and one that was lost. The
 // first day brings app and old, the tenth server and docs, and on the 20th old
@@ -67,6 +79,22 @@ test('a lost folder has an island clear of the land of today', () => {
   assert.ok(cells.every((i) => gone.world.high[i] <= 0), 'the island is still there');
 });
 
+test('at the end every land has its name again', () => {
+  // So many small ones that the names of most stand beside them, out on the water.
+  const list = [...files(200, 'app/core'), ...Array.from({ length: 16 }, (_, i) => files(6, `part-number-${i}-of-it`)).flat()];
+  const land = { name: 'Test', provinces: survey(list, null, 'Test').provinces };
+  const world = build(land);
+  const labels = letter(new Canvas().getContext(), world);
+  const all = (from, to) => Array.from({ length: to - from }, (_, i) => [from + i, 90]).flat();
+  const deeds = [[START, 0, all(0, 200)], [START + 9 * DAY, 0, all(200, list.length)]];
+  const past = new Past(world, land, { paths: list.map((f) => f.path), kinds: 'r'.repeat(list.length), houses: ['Ada'], deeds }, labels);
+  const named = (frame) => frame.labels.list.filter((l) => l.rows).map((l) => l.path);
+  const today = labels.list.filter((l) => l.rows).map((l) => l.path);
+  assert.equal(today.length, 17);
+  assert.deepEqual(named(past.frame(START + 9 * DAY)), today);
+  assert.deepEqual(named(past.frame(START)), ['app/core']);
+});
+
 test('a moment looks the same whichever way it is reached', () => {
   const { past } = realm();
   const see = () => {
@@ -103,4 +131,29 @@ test('the show goes through all of time, slower on busy days', () => {
   assert.ok(spent(0) > 3 * spent(150));
   // One commit is enough for a show.
   assert.ok(Number.isFinite(pace(deeds.slice(0, 1)).at(3)));
+});
+
+test('the scribe draws every moment, and the names there are in the smoke once more', async () => {
+  const { land, world, deeds, paths, past } = realm();
+  // One mountain that everybody works on.
+  const peak = world.features.find((f) => f.type === 'peak');
+  const busy = Array.from({ length: 9 }, (_, i) => [START + (11 + i) * DAY, i % 2, [paths.indexOf(peak.path), 600]]);
+  const annals = { ...past.annals, deeds: [...deeds, ...busy].sort((a, b) => a[0] - b[0]) };
+  const labels = letter(new Canvas().getContext(), world);
+  const { ready } = await scribe({ open: { land, annals, labels, trunk: 'main', tints: { day: ['#a63a2b', '#2f6f8f'], moon: ['#d98a7b', '#8fc7df'] } } });
+  assert.equal(ready.x.length, annals.deeds.length);
+  const how = { half: 5 * DAY, only: null, view: { k: 0.8, x: 0, y: 0 }, width: 1600, height: 1000, dpr: 2, fit: 0.8 };
+  const draw = async (day, more) => (await scribe({ draw: { id: day, at: START + day * DAY, names: 1, moon: false, ...how, ...more } })).picture;
+  const [early, late, night, bare] = [await draw(0), await draw(21), await draw(21, { moon: true }), await draw(21, { names: 0 })];
+  for (const p of [early, late, night, bare]) assert.ok(p.picture.width === 3200 && p.picture.height === 2000 && p.picture.marks > 2000);
+  assert.deepEqual([early.files, late.files], [130, 160]);
+  assert.equal(new Set([early, late, night, bare].map((p) => p.picture.sum)).size, 4);
+  // It burns by now, and the page draws the smoke, which hides names up close.
+  assert.ok(!early.fires.length && late.fires.length);
+  const view = { k: 8, x: 800 - 8 * peak.x, y: 500 - 8 * (peak.y - peak.h) };
+  const [close, silent] = [await draw(21, { view }), await draw(21, { view, names: 0 })];
+  assert.ok(close.above.length && !silent.above.length);
+  for (const { picture, x, y, width, height } of close.above) assert.ok(picture.marks > 2 && picture.width === 2 * width && picture.height === 2 * height && x >= 0 && y >= 0 && x + width <= 1601 && y + height <= 1001);
+  // What cannot be drawn is told of.
+  assert.ok((await scribe({ draw: { id: 9, at: START, ...how, view: null } })).trouble);
 });

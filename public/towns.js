@@ -1,7 +1,10 @@
 // Towns and hamlets: folders. And the bridges on the way there.
 
+import { measured, spot } from './grid.js';
 import { dice, hash } from './noise.js';
-import { smooth, speck, spread, swell } from './pen.js';
+import { mix } from './numbers.js';
+import { black, moonlit, smooth, speck, spread, swell, tinted, white } from './pen.js';
+import { tree } from './woods.js';
 
 // Houses: their fronts, sides and roofs, and the few strokes that all
 // buildings are drawn with. Everything is seen from one spot a little above,
@@ -24,24 +27,17 @@ const KINDS = {
   lodge: { roof: 'hip', cover: 'tiles', wall: 'plaster' },
   church: { roof: 'gable', cover: 'tiles', wall: 'stone' },
   chapel: { roof: 'gable', cover: 'tiles', wall: 'stone' },
+  croft: { roof: 'gable', cover: 'thatch', wall: 'stone' },
+  farmhouse: { roof: 'half', cover: 'thatch', wall: 'timber' },
+  byre: { roof: 'gable', cover: 'tiles', wall: 'boards' },
+  shed: { roof: 'half', cover: 'thatch', wall: 'boards' },
+  cabin: { roof: 'gable', cover: 'tiles', wall: 'logs' },
+  granary: { roof: 'gable', cover: 'tiles', wall: 'boards' },
+  dovecote: {},
 };
 
 // Lines this thin are drawn ten times as fast as wider ones, so all texture is.
 const hair = (eye) => eye.px * 0.5;
-
-const channels = (c) => (c[0] === '#' ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c.match(/[\d.]+/g).map(Number));
-const mixed = new Map();
-
-// A wash of one color over another, so that nothing shows through.
-function mix(over, under, much = 1) {
-  const key = `${over} ${under} ${much}`;
-  if (!mixed.has(key)) {
-    const [r, g, b, a = 1] = channels(over);
-    const base = channels(under);
-    mixed.set(key, `rgb(${[r, g, b].map((v, i) => Math.round(v * a * much + base[i] * (1 - a * much))).join(', ')})`);
-  }
-  return mixed.get(key);
-}
 
 // From afar a house is as it always was. Then it grows solid.
 const grown = (eye) => eye.see(28, 28, 50);
@@ -276,11 +272,15 @@ function thatch(ctx, at, { deep, from, to, seed = 1, sight = 1, bare = 0.5 }, pa
   scratch(ctx, pal, eye, near * 0.9);
 }
 
+// Straw and old tiles are more brown than red.
+const aged = ({ old }, pal) => (old ? tinted(pal.soft, pal.red, old) : pal.red);
+
 // A roof is washed twice, and the second wash runs down from the ridge.
 function roofing(ctx, line, at, o, sunny, pal, eye) {
   const { deep, from, to, seed, grow = 1 } = o;
+  const red = aged(o, pal);
   const tone = 0.52 + 0.02 * Math.floor(10 * speck(seed, 2)); // some roofs are older than others
-  fill(ctx, line, sunny ? mix(pal.red, pal.land, tone) : mix(pal.shade, mix(pal.red, pal.land, tone + 0.08), 0.8), grow);
+  fill(ctx, line, sunny ? tinted(red, pal.land, tone) : tinted(pal.shade, tinted(red, pal.land, tone + 0.08), 0.8), grow);
   const wet = eye.see(deep, 12, 22);
   if (wet) {
     const low = [];
@@ -289,7 +289,7 @@ function roofing(ctx, line, at, o, sunny, pal, eye) {
       low.push(...at(from(v) + ((to(v) - from(v)) * i) / 6, v));
     }
     for (let i = 6; i >= 0; i--) low.push(...at(from(deep) + ((to(deep) - from(deep)) * i) / 6, deep));
-    fill(ctx, low, pal.red, 0.28 * wet);
+    fill(ctx, low, red, 0.28 * wet);
   }
   (o.cover === 'thatch' ? thatch : courses)(ctx, at, o, pal, eye);
 }
@@ -340,7 +340,7 @@ function windows(ctx, at, list, { lit = false, shutters = 0, sharp = false } = {
     if (shutters) {
       ctx.beginPath();
       for (const [u, v, w, h] of list) for (const p of [u - w * 0.5 - 0.03, u + w * 1.04 + 0.03]) piece(ctx, at, p, v - 0.02, w * 0.46, h + 0.04);
-      ctx.fillStyle = mix(shutters > 1 ? pal.red : pal.soft, pal.card, 0.6);
+      ctx.fillStyle = tinted(shutters > 1 ? pal.red : pal.soft, pal.card, 0.6);
       ctx.globalAlpha = panes;
       ctx.fill();
       for (const [u, v, w, h] of list) for (const p of [u - w * 0.27, u + w * 1.27]) {
@@ -369,7 +369,7 @@ function door(ctx, at, u, w, h, { round = false, open = false, lit = false, step
     round ? arch(ctx, at, u, 0, w, h, round === 'sharp' ? 0.7 : 0) : piece(ctx, at, u, 0, w, h);
   };
   path();
-  ctx.fillStyle = open ? (lit ? LIT : pal.ink) : mix(pal.soft, pal.card, 0.85);
+  ctx.fillStyle = open ? (lit ? LIT : pal.ink) : tinted(pal.soft, pal.card, 0.85);
   ctx.globalAlpha = seen * (open && !lit ? 0.85 : 1);
   ctx.fill();
   const near = eye.see(w, 6, 11);
@@ -416,11 +416,11 @@ function door(ctx, at, u, w, h, { round = false, open = false, lit = false, step
 function home(x, y, r, seed, kind, { turn = 1, long, lit = false, grow = 1 } = {}) {
   const roll = dice(seed);
   const high = 1.1 * r;
-  return {
+  const o = {
     x, y, r, kind, turn, lit, grow, seed: seed % 9973, high, top: high + 1.25 * r, ...KINDS[kind],
     long: long ?? r * (1.6 + 0.8 * roll()),
     side: roll() < 0.5 ? -1 : 1, // where the door is
-    stack: ['barn', 'church', 'chapel'].includes(kind) || roll() < 0.12 ? 0 : 0.15 + 0.6 * roll(), // where the chimney is
+    stack: ['barn', 'church', 'chapel', 'byre', 'shed', 'granary'].includes(kind) || roll() < 0.12 ? 0 : 0.15 + 0.6 * roll(), // where the chimney is
     behind: roll() < 0.5, // whether the ridge hides its foot
     frame: Math.floor(roll() * 3),
     jetty: r > 1.75 ? Math.max(1.3, 0.8 * r) : high,
@@ -432,16 +432,21 @@ function home(x, y, r, seed, kind, { turn = 1, long, lit = false, grow = 1 } = {
     wing: 0,
     sign: { inn: 3, workshop: Math.floor(roll() * 3), merchant: 4 + Math.round(roll()) }[kind],
   };
+  // Nothing hides the foot of a chimney where the ridge has come to its end.
+  if (o.roof === 'hip' && o.stack * o.long > crest(o) - 0.35) o.behind = false;
+  return o;
 }
 
-// Spots on a house that others need: along the ridge, and the chimney's top.
+// How far the ridge of a roof goes back. Then spots on a house that others need: along
+// the ridge, and the chimney's top.
+const crest = ({ r, long, roof }) => (roof === 'hip' ? long - 0.62 * r : long);
 const ridge = ({ x, y, top, turn, sag, long }, u) => [x + turn * ASIDE * u, y - top - UP * u + (sag * 4 * u * (long - u)) / long ** 2];
 const smokestack = (o) => [o.x + o.turn * ASIDE * o.long * o.stack + 0.08, o.y - o.top - UP * o.long * o.stack - o.tall - 0.1];
 
 // The room it takes on the sheet: left, top, right and low.
 function extent(o) {
   const [back, away] = [o.long * ASIDE, o.wing && o.wing + 0.2 - 0.25 * o.r];
-  return [o.x - 1.25 * o.r - (o.turn < 0 ? back : away), o.y - 2.3 * o.r, o.x + 1.25 * o.r + (o.turn < 0 ? away : back), o.y + 0.1];
+  return [o.x - 1.25 * o.r - (o.turn < 0 ? back : away), o.y - (o.rise ?? 2.3 * o.r), o.x + 1.25 * o.r + (o.turn < 0 ? away : back), o.y + 0.1];
 }
 
 // The timber in a front with a gable.
@@ -495,6 +500,32 @@ function planks(ctx, at, from, to, up, seed, pal, eye) {
   scratch(ctx, pal, eye, seen * 0.85);
 }
 
+// Logs on top of each other, whose ends cross at the corners.
+function logs(ctx, at, from, to, up, corners, seed, pal, eye) {
+  const seen = eye.see(0.24, 2, 4);
+  if (!seen) return;
+  ctx.beginPath();
+  for (let v = 0.24, i = 0; v < up(0); v += 0.24, i++) {
+    let [a, b] = [from, to];
+    while (a < 0 && up(a) < v) a += 0.06;
+    while (b > a && up(b) < v) b -= 0.06;
+    const gap = a + (b - a) * (0.2 + 0.6 * speck(seed, i));
+    dash(ctx, at(a, v), at(gap - 0.1, v));
+    dash(ctx, at(gap + 0.1, v), at(b, v));
+  }
+  scratch(ctx, pal, eye, 0.9 * seen);
+  ctx.beginPath();
+  for (const u of corners) for (let v = 0.12; v < up(u) - 0.1; v += 0.24) {
+    const [a, b] = at(u, v);
+    ctx.moveTo(a + 0.11, b);
+    ctx.arc(a, b, 0.11, 0, 7);
+  }
+  ctx.fillStyle = pal.card;
+  ctx.globalAlpha = seen;
+  ctx.fill();
+  scratch(ctx, pal, eye, seen);
+}
+
 // The shadow a building throws on the ground, in level lines.
 function cast(ctx, x, y, long, seen, pal, eye) {
   const at = plane(x, y, ASIDE, -UP, 1, 0);
@@ -507,19 +538,19 @@ function cast(ctx, x, y, long, seen, pal, eye) {
 
 // The long side of a house, going back from us, with its roof.
 function side(ctx, o, pal, eye) {
-  const { x, y, r, turn, long, high, top, roof, seed, wall, kind, grow } = o;
+  const { x, y, r, turn, long, high, top, seed, wall, kind, grow } = o;
   const at = plane(x + turn * r, y, ASIDE * turn, -UP, 0, -1);
   const deep = 1.768 * r;
   const slope = (u, v) => {
     const t = u / long;
     return [x + turn * (u * ASIDE + v * 0.707), y - top - u * UP + v * 0.707 + o.sag * 4 * t * (1 - t) * (1 - (v / deep) * 0.5)];
   };
-  const back = roof === 'hip' ? 0.62 * r : 0;
+  const back = long - crest(o);
   const end = (v) => long - back * (1 - v / deep);
   const face = [...at(0, 0), ...at(0, high + 0.1 * r), ...at(long, high + 0.1 * r), ...at(long, 0)];
   const near = eye.see(r, 9, 18);
   if (turn > 0) cast(ctx, x + r, y, long, grow, pal, eye);
-  fill(ctx, face, turn > 0 ? mix(pal.shade, pal.land, 0.8) : pal.land, grow);
+  fill(ctx, face, turn > 0 ? tinted(pal.shade, pal.land, 0.8) : pal.land, grow);
   if (turn > 0) hatching(ctx, long, 3.6, 0.45 * eye.see(r, 16, 30), pal, eye, (u) => {
     go(ctx, at(u, high));
     on(ctx, at(u, high * 0.45 * speck(u + 1, seed)));
@@ -532,6 +563,7 @@ function side(ctx, o, pal, eye) {
     beams(ctx, at, list, pal, eye);
   } else if (wall === 'stone') courses(ctx, at, { deep: high, from: () => 0, to: () => long, step: 0.3, each: 0.55, bare: 0.1, sight: 0.8, seed }, pal, eye);
   else if (wall === 'boards') planks(ctx, at, 0, long, () => high, seed, pal, eye);
+  else if (wall === 'logs') logs(ctx, at, 0, long, () => high, [], seed, pal, eye);
   if (kind === 'church') buttresses(ctx, at, o, pal, eye);
   else if (wall !== 'boards') {
     const n = Math.max(1, Math.round(long / 1.5));
@@ -548,7 +580,7 @@ function side(ctx, o, pal, eye) {
   const line = [];
   for (let i = 0; i <= 4; i++) line.push(...slope((end(0) * i) / 4, 0));
   for (let i = 4; i >= 0; i--) line.push(...slope((long * i) / 4, deep));
-  roofing(ctx, line, slope, { cover: o.cover, deep, from: () => 0, to: end, sight: 0.72, bare: turn > 0 ? 0.75 : 0.35, seed, grow }, turn < 0, pal, eye);
+  roofing(ctx, line, slope, { cover: o.cover, deep, from: () => 0, to: end, sight: 0.72, bare: turn > 0 ? 0.75 : 0.35, seed, grow, old: o.old }, turn < 0, pal, eye);
   outline(ctx, [line], pal, eye, { alpha: grow });
   const eaves = [...slope(0, deep), ...slope(long * 0.5, deep), ...slope(long, deep)];
   const foot = [...at(0, 0), ...at(long, 0)];
@@ -581,9 +613,9 @@ function dormer(ctx, { turn, long, dormer: where, lit, seed }, slope, deep, pal,
   const face = [p, q, p, q - h, a, b - peak, a + step[0], b + step[1] - h, a + step[0], b + step[1]];
   const roof = [p, q - h + 0.04, a, b - peak, a - turn * peak, b - peak, p - turn * h, q - h + 0.04];
   fill(ctx, cheek, pal.land, seen);
-  fill(ctx, face, turn > 0 ? mix(pal.shade, pal.land) : pal.card, seen);
+  fill(ctx, face, turn > 0 ? tinted(pal.shade, pal.land) : pal.card, seen);
   windows(ctx, plane(a, b, ASIDE * turn, -UP, 0, -1), [[-w * 0.36, 0.12, w * 0.72, 0.36]], { lit }, pal, eye);
-  fill(ctx, roof, mix(pal.red, pal.land, 0.62), seen);
+  fill(ctx, roof, tinted(pal.red, pal.land, 0.62), seen);
   courses(ctx, (u, v) => [a - turn * peak * (1 - u) + (p - a) * v + (v * turn * (peak - h)) * (1 - u), b - peak + (q - h - b + peak) * v], { deep: 1, from: () => 0, to: () => 1, step: 0.34, each: 0.3, bare: 0.8, sight: 0.6, seed }, pal, eye);
   outline(ctx, [cheek, face, roof], pal, eye, { width: 0.38, alpha: seen });
 }
@@ -608,9 +640,9 @@ function front(ctx, o, pal, eye) {
     footing(ctx, at, o, pal, eye);
     openings(ctx, at, o, pal, eye);
     outline(ctx, [body], pal, eye);
-    roofing(ctx, cap, (u, v) => [x + u, y - top + v], { cover: o.cover, deep: top - high, from: (v) => -v, to: (v) => v, bare: 0.3, seed: seed + 5, grow }, true, pal, eye);
+    roofing(ctx, cap, (u, v) => [x + u, y - top + v], { cover: o.cover, deep: top - high, from: (v) => -v, to: (v) => v, bare: 0.3, seed: seed + 5, grow, old: o.old }, true, pal, eye);
     outline(ctx, [cap], pal, eye);
-    if (o.cover === 'thatch') fringe(ctx, x, y - high, 1.25 * r, seed, pal, eye);
+    if (o.cover === 'thatch') fringe(ctx, x, y - high, 1.25 * r, seed, aged(o, pal), pal, eye);
     else lines.push([cap[0], cap[1], x, y - high, cap[4], cap[5]]);
     press(ctx, lines, pal, eye, grow);
     return;
@@ -636,12 +668,12 @@ function front(ctx, o, pal, eye) {
     on(ctx, at(s * u, v - (s > 0 ? 0.16 : 0.3) - 0.1 * speck(u, seed)));
   });
   const verge = [cap[0], cap[1], cap[2], cap[3], cap[4], cap[5], cap[4], cap[5] + under, x, y - top + under * 1.3, cap[0], cap[1] + under];
-  fill(ctx, verge, mix(pal.red, pal.land, 0.8), grow);
+  fill(ctx, verge, tinted(aged(o, pal), pal.land, 0.8), grow);
   outline(ctx, [verge], pal, eye, { alpha: grow * eye.see(r, 5, 9) });
   if (roof === 'half') {
     const deep = 0.6 * r;
     const hood = [x - deep * 1.12, y - top + deep, x, y - top, x + deep * 1.12, y - top + deep];
-    roofing(ctx, hood, (u, v) => [x + u, y - top + v], { cover: o.cover, deep, from: (v) => -v * 1.1, to: (v) => v * 1.1, bare: 0.4, seed, grow }, true, pal, eye);
+    roofing(ctx, hood, (u, v) => [x + u, y - top + v], { cover: o.cover, deep, from: (v) => -v * 1.1, to: (v) => v * 1.1, bare: 0.4, seed, grow, old: o.old }, true, pal, eye);
     outline(ctx, [hood], pal, eye, { alpha: grow });
   }
   lines.push([x, y - top + under * 1.3, cap[4], cap[5] + under]);
@@ -649,11 +681,11 @@ function front(ctx, o, pal, eye) {
 }
 
 // The cut ends of the straw along the eaves.
-function fringe(ctx, x, y, half, seed, pal, eye) {
+function fringe(ctx, x, y, half, seed, red, pal, eye) {
   const seen = eye.see(0.2, 1.6, 3.2);
   if (!seen) return;
   const band = [x - half, y, x + half, y, x + half - 0.08, y + 0.17, x, y + 0.2, x - half + 0.08, y + 0.17];
-  fill(ctx, band, mix(pal.red, pal.card, 0.45), seen);
+  fill(ctx, band, tinted(red, pal.card, 0.45), seen);
   outline(ctx, [band], pal, eye, { width: 0.35, alpha: seen });
   hatching(ctx, 2 * half - 0.1, 2.4, 0.7 * seen, pal, eye, (u) => {
     ctx.moveTo(x - half + 0.05 + u, y + 0.02);
@@ -718,9 +750,11 @@ function footing(ctx, at, { r, high, wall, seed, luck }, pal, eye) {
 
 function walls(ctx, at, o, pal, eye) {
   const { r, high, wall, seed, top } = o;
-  if (wall !== 'stone') footing(ctx, at, o, pal, eye);
+  if (wall !== 'stone' && wall !== 'logs') footing(ctx, at, o, pal, eye);
   if (wall === 'timber') return beams(ctx, at, timbers(o), pal, eye);
-  if (wall === 'boards') return planks(ctx, at, -r, r, (u) => Math.min(top - 0.3 - Math.abs(u), top), seed, pal, eye);
+  const gable = (u) => top - 0.3 - Math.abs(u); // how high the wall is there
+  if (wall === 'boards') return planks(ctx, at, -r, r, gable, seed, pal, eye);
+  if (wall === 'logs') return logs(ctx, at, -r, r, gable, [0.1 - r, r - 0.1], seed, pal, eye);
   if (wall !== 'stone') return;
   const half = (v) => Math.min(r, Math.max(0.1, 1.25 * r - 0.2 - (v - high)));
   courses(ctx, at, { deep: top - 0.3, from: (v) => -half(v), to: half, step: 0.3, each: 0.5, bare: -0.15, seed }, pal, eye);
@@ -749,8 +783,9 @@ function openings(ctx, at, o, pal, eye) {
     rose(ctx, ...at(0, high + 0.32), 0.24, lit, pal, eye);
     return cross(ctx, at, top, pal, eye);
   }
-  if (kind === 'barn') {
-    door(ctx, at, -0.8, 1.6, Math.min(1.35, high * 0.9), { open: lit, lit }, pal, eye);
+  if (kind === 'barn' || kind === 'byre') {
+    const w = Math.min(0.8, 0.72 * r);
+    door(ctx, at, -w, 2 * w, Math.min(1.35, high * 0.9), { open: lit, lit }, pal, eye);
     if (lit) glow(ctx, at, main);
     if (eye.see(1, 5, 9)) windows(ctx, at, [[-0.26, high + 0.25 * r, 0.52, 0.5]], {}, pal, eye);
     return;
@@ -798,7 +833,7 @@ function flowers(ctx, at, [u, v, w], seed, pal, eye) {
   if (!seen) return;
   ctx.beginPath();
   piece(ctx, at, u - 0.03, v - 0.2, w + 0.06, 0.15);
-  ctx.fillStyle = mix(pal.soft, pal.card, 0.8);
+  ctx.fillStyle = tinted(pal.soft, pal.card, 0.8);
   ctx.globalAlpha = seen;
   ctx.fill();
   for (let i = 0; i < 9; i++) {
@@ -995,7 +1030,7 @@ function wing(ctx, o, pal, eye) {
   const [c] = at(-0.6 * r, 0);
   const roof = [a, b, a + tilt, b - lift, c + tilt, b - lift, c, b];
   const long = Math.abs(a - c);
-  roofing(ctx, roof, (u, v) => [a - s * u + tilt * (1 - v / 2), b - lift * (1 - v / 2)], { cover: o.cover, deep: 2, from: () => 0, to: () => long, sight: lift / 2, bare: 0.3, seed: seed + 9, grow }, true, pal, eye);
+  roofing(ctx, roof, (u, v) => [a - s * u + tilt * (1 - v / 2), b - lift * (1 - v / 2)], { cover: o.cover, deep: 2, from: () => 0, to: () => long, sight: lift / 2, bare: 0.3, seed: seed + 9, grow, old: o.old }, true, pal, eye);
   outline(ctx, [roof], pal, eye, { alpha: grow });
   press(ctx, [[a, b, (a + c) / 2, b, c, b], [...at(0, 0), ...at(w, 0)]], pal, eye, grow);
 }
@@ -1006,12 +1041,12 @@ function chimney(ctx, o, pal, eye) {
   const { x, y, top, turn, long, stack, behind, tall: h } = o;
   const [a, b] = [x + turn * ASIDE * long * stack, y - top - UP * long * stack];
   const w = 0.4;
-  const low = behind ? 0.1 : 0.6;
+  const low = behind ? 0.4 : 0.6;
   const lean = behind ? 0 : 0.2 * turn;
   const face = [a - w / 2, b + low - lean, a - w / 2, b - h, a + w / 2, b - h, a + w / 2, b + low + lean];
   const flank = [a + w / 2, b + low + lean, a + w / 2, b - h, a + w / 2 + 0.2, b - h - 0.1, a + w / 2 + 0.2, b + low - 0.1];
-  fill(ctx, flank, mix(pal.shade, mix(pal.red, pal.land, 0.3), 2.2), seen);
-  fill(ctx, face, mix(pal.red, pal.land, 0.26), seen);
+  fill(ctx, flank, tinted(pal.shade, tinted(pal.red, pal.land, 0.3), 2.2), seen);
+  fill(ctx, face, tinted(pal.red, pal.land, 0.26), seen);
   courses(ctx, (u, v) => [a - w / 2 + u, b - h + v], { deep: h + low - 0.1, from: () => 0, to: () => w, step: 0.12, each: 0.2, bare: 0.3, seed: o.seed }, pal, eye);
   outline(ctx, [face, flank], pal, eye, { width: 0.4, alpha: seen });
   const cap = [a - w / 2 - 0.06, b - h + 0.08, a - w / 2 - 0.06, b - h - 0.04, a + w / 2 + 0.26, b - h - 0.14, a + w / 2 + 0.26, b - h - 0.02, a + w / 2 + 0.05, b - h + 0.08];
@@ -1038,8 +1073,8 @@ function smoke(ctx, x, y, seed, pal, eye) {
   bow(ctx, spot(1.17, -0.4), spot(1.13, 0.05));
   bow(ctx, spot(1.09, 0.45), edge(0.95, 1));
   for (let i = 6; i >= 0; i--) bow(ctx, puff((i + 0.65) / 7, 1), edge(Math.max(0, i / 7 - 0.05), 1));
-  ctx.fillStyle = pal.card;
-  ctx.globalAlpha = 0.6 * seen;
+  ctx.fillStyle = white(pal);
+  ctx.globalAlpha = (moonlit(pal) ? 0.28 : 0.6) * seen;
   ctx.fill();
   go(ctx, spot(1.13, 0.05));
   bow(ctx, spot(1.02, 0.12), spot(1.02, -0.1));
@@ -1073,6 +1108,8 @@ const HELD = {
   barrow: [['line', 'hair', 6, [[0.12, -0.5, 0.62, -0.38], [0.55, -0.4, 0.55, -0.05]]], ['soft', 'card', 6, [0.3, -0.42, 0.3, -0.62, 0.55, -0.66, 0.75, -0.5, 0.7, -0.34, 0.4, -0.3]], ['soft', 'card', 6, oval(0.72, -0.12, 0.12)]],
   fork: [['line', 'hair', 6, [[0.25, -1.15, 0.24, 0]]], ['line', 'hair', 9, [[0.18, -1.32, 0.19, -1.17, 0.31, -1.17, 0.33, -1.32], [0.25, -1.34, 0.25, -1.15]]]],
   hoop: [['line', 'hair', 7, [[0.2, -0.5, 0.42, -0.42]]], ['soft', '', 7, oval(0.5, -0.3, 0.3)]],
+  hammer: [['line', 'hair', 6, [[0.2, -0.5, 0.36, -0.8]]], ['flat', 'ink', 6, [0.24, -0.84, 0.46, -0.74, 0.5, -0.84, 0.28, -0.94]]],
+  axe: [['line', 'hair', 6, [[0.2, -0.5, 0.4, -1.08]]], ['flat', 'soft', 6, [0.34, -1.12, 0.58, -1.14, 0.6, -0.92, 0.4, -0.96]]],
 };
 const DRESS = [-0.06, -0.8, 0.07, -0.8, 0.12, -0.66, 0.06, -0.52, 0.17, -0.25, 0.22, 0.01, 0, 0.03, -0.21, 0.01, -0.14, -0.25, -0.07, -0.52, -0.12, -0.66];
 const TUNIC = [-0.08, -0.8, 0.07, -0.8, 0.14, -0.66, 0.1, -0.5, 0.16, -0.3, 0, -0.28, -0.16, -0.3, -0.1, -0.5, -0.14, -0.66];
@@ -1105,6 +1142,19 @@ function someone(seed) {
 }
 const guard = person({ hat: 5, hold: 'spear', dress: 'red' });
 const child = person({ hat: 1, hold: 'hoop', dress: 'card' });
+const smith = person({ hat: 0, hold: 'hammer', dress: 'card' });
+const hewer = person({ hat: 4, hold: 'axe', dress: 'soft' });
+const shepherd = person({ hat: 4, hold: 'staff', dress: 'soft' });
+const carrier = person({ hat: 1, hold: 'sack', dress: 'card' });
+const gardener = person({ hat: 4, hold: 'barrow', dress: 'red' });
+const fellow = person({ hat: 1, hold: 'fork', dress: 'card' });
+const monk = [
+  ['soft', 'soft', 4.5, DRESS],
+  ['line', 'hair', 7, [[0.06, -0.7, 0.17, -0.56, 0.06, -0.5]]],
+  ['line', 'hair', 11, [[-0.1, -0.48, 0.1, -0.48], [0.08, -0.48, 0.1, -0.24], [-0.06, -0.36, -0.1, -0.04], [0.04, -0.34, 0.08, -0.04]]],
+  ['soft', 'card', 4.5, oval(0.01, -0.885, 0.085)],
+  ...HATS[3],
+];
 // Three balls in the air, and one in each hand.
 const juggler = [
   ...person({ hat: 0, dress: 'red' }),
@@ -1138,7 +1188,8 @@ const THINGS = {
     ['line', 'hair', 12, [[-0.06, -0.02, -0.17, -0.02, -0.2, -0.1]]],
   ],
   pigeon: [
-    ['soft', 'soft', 12, [0.1, -0.16, 0.16, -0.12, 0.09, -0.04, -0.04, 0, -0.2, 0.02, -0.08, -0.08, 0.02, -0.11]],
+    ['soft', 'soft', 10, [0.05, -0.22, 0.13, -0.28, 0.2, -0.2, 0.15, -0.1, 0.06, -0.02, -0.08, -0.02, -0.3, 0.02, -0.17, -0.1, -0.02, -0.15]],
+    ['line', 'hair', 16, [[-0.16, -0.05, -0.02, -0.08, 0.06, -0.06], [0.01, -0.03, 0.01, 0.03], [0.06, -0.03, 0.06, 0.03]]],
   ],
   hen: [
     ['soft', 'card', 9, [0.12, -0.3, 0.17, -0.26, 0.12, -0.16, 0.02, -0.06, -0.1, -0.1, -0.18, -0.26, -0.06, -0.2, 0.05, -0.2]],
@@ -1172,7 +1223,7 @@ const THINGS = {
     ['flat', 'card', 3, [-0.5, -0.52, -0.5, -0.08, -0.3, 0.06, 0, 0.1, 0.3, 0.06, 0.5, -0.08, 0.5, -0.52]],
     ['flat', 'shade', 3, [0.15, -0.4, 0.5, -0.5, 0.5, -0.08, 0.3, 0.06, 0.12, 0.09]],
     ['line', 'hair', 9, [[-0.5, -0.31, -0.25, -0.18, 0.1, -0.15, 0.32, -0.2, 0.5, -0.31], [-0.32, -0.36, -0.32, -0.21], [-0.05, -0.31, -0.05, -0.16], [0.25, -0.34, 0.25, -0.18], [-0.2, -0.17, -0.2, 0.06], [0.12, -0.14, 0.12, 0.07], [0.38, -0.23, 0.38, 0]]],
-    ['soft', 'ink', 4, oval(0, -0.52, 0.4, 0.14)],
+    ['soft', 'dark', 4, oval(0, -0.52, 0.4, 0.14)],
     ['line', 'hair', 7, [[-0.5, -0.52, -0.3, -0.38, 0, -0.33, 0.3, -0.38, 0.5, -0.52]]],
     ['line', 'post', 4, [[-0.44, -0.5, -0.44, -1.25], [0.44, -0.5, 0.44, -1.25]]],
     ['line', 'hair', 8, [[-0.44, -1.02, 0.6, -1.02, 0.6, -0.86]]],
@@ -1205,9 +1256,14 @@ const THINGS = {
     ['soft', 'card', 9, oval(0, -0.57, 0.17, 0.05)],
   ],
   sacks: [
-    ['soft', 'card', 7, [-0.4, 0, -0.1, 0.02, -0.04, -0.24, -0.16, -0.46, -0.26, -0.54, -0.36, -0.44, -0.46, -0.24]],
-    ['soft', 'card', 7, [0.02, 0.04, 0.32, 0.02, 0.38, -0.2, 0.26, -0.42, 0.16, -0.5, 0.06, -0.4, -0.04, -0.2]],
-    ['line', 'hair', 13, [[-0.32, -0.42, -0.2, -0.42], [0.1, -0.38, 0.22, -0.38], [-0.3, -0.3, -0.34, -0.1], [0.18, -0.3, 0.2, -0.06]]],
+    ...[[0.02, -0.1, 'soft'], [-0.24, 0, 'card'], [0.27, 0.04, 'card']].flatMap(([a, b, color]) => {
+      const moved = (l) => l.map((v, i) => v + (i % 2 ? b : a));
+      return [
+        ['soft', color, 6, moved([-0.08, -0.4, -0.16, -0.56, -0.02, -0.5, 0.13, -0.57, 0.08, -0.4])],
+        ['soft', color, 5, moved([-0.2, 0.01, -0.2, 0.01, 0.2, 0.01, 0.2, 0.01, 0.25, -0.2, 0.17, -0.4, 0.05, -0.44, -0.05, -0.44, -0.17, -0.4, -0.25, -0.2])],
+        ['line', 'hair', 12, [moved([-0.08, -0.43, 0.08, -0.43]), moved([0.1, -0.34, 0.15, -0.08]), moved([0.02, -0.36, 0.04, -0.2])]],
+      ];
+    }),
   ],
   bench: [
     ['line', 'post', 7, [[-0.5, -0.28, -0.5, 0], [0.5, -0.28, 0.5, 0]]],
@@ -1252,7 +1308,7 @@ const THINGS = {
     ['flat', 'soft', 7, [-0.38, -0.3, 0.38, -0.3, 0.38, -0.22, -0.38, -0.22]],
     ['soft', 'card', 6, [-0.27, -0.3, -0.27, -0.3, -0.27, -0.56, -0.1, -0.76, 0.1, -0.76, 0.27, -0.56, 0.27, -0.3, 0.27, -0.3]],
     ['line', 'hair', 11, [[-0.27, -0.4, 0, -0.37, 0.27, -0.4], [-0.25, -0.5, 0, -0.47, 0.25, -0.5], [-0.2, -0.6, 0, -0.57, 0.2, -0.6], [-0.12, -0.69, 0, -0.67, 0.12, -0.69]]],
-    ['soft', 'ink', 12, oval(0, -0.33, 0.06, 0.04)],
+    ['soft', 'dark', 12, oval(0, -0.33, 0.06, 0.04)],
   ],
   washing: [
     ['line', 'post', 5, [[-1.3, 0, -1.3, -1.25], [1.3, 0, 1.3, -1.25]]],
@@ -1270,10 +1326,17 @@ const THINGS = {
     ['line', 'hair', 8, [[-0.98, -1.1, -0.4, -1.12, 0, -1.2, 0.5, -1.1, 0.99, -1.1], [-0.94, -0.8, -0.4, -0.78, 0, -0.9, 0.5, -0.76, 0.95, -0.8], [-0.8, -1.36, -0.72, -0.44], [-0.5, -1.3, -0.45, -0.32], [-0.22, -1.36, -0.2, -0.42], [0.3, -1.38, 0.26, -0.42], [0.55, -1.3, 0.52, -0.3], [0.8, -1.35, 0.74, -0.4]]],
     ['line', 'hair', 14, [[-1, -1.26, -0.4, -1.24, 0, -1.34, 0.5, -1.22, 1, -1.26], [-0.96, -0.95, -0.4, -0.95, 0, -1.05, 0.5, -0.93, 0.97, -0.95], [-0.92, -0.64, -0.4, -0.6, 0, -0.74, 0.5, -0.58, 0.93, -0.64], [-0.9, -1.38, -0.82, -0.47], [-0.65, -1.33, -0.6, -0.38], [-0.36, -1.33, -0.33, -0.36], [-0.09, -1.42, -0.09, -0.5], [0.17, -1.42, 0.13, -0.48], [0.43, -1.34, 0.4, -0.34], [0.67, -1.33, 0.64, -0.34], [0.92, -1.38, 0.84, -0.45]]],
   ],
+  // A boat on the shore, held up by a post, with its oars in it.
   boat: [
-    ['soft', 'soft', 4, [-1.1, -0.2, -1.1, -0.2, -0.7, -0.52, 0, -0.62, 0.7, -0.52, 1.1, -0.2, 1.1, -0.2, 0.6, -0.04, 0, 0, -0.6, -0.04]],
-    ['line', 'hair', 6, [[-1.1, -0.22, -0.5, -0.44, 0, -0.5, 0.5, -0.44, 1.1, -0.22]]],
-    ['line', 'hair', 9, [[-0.95, -0.2, -0.4, -0.3, 0.1, -0.33, 0.9, -0.2], [-0.8, -0.12, -0.3, -0.17, 0.2, -0.18, 0.75, -0.12], [-0.4, -0.5, -0.42, -0.06], [0.42, -0.5, 0.44, -0.06]]],
+    ['line', 'post', 6, [[0.72, -0.3, 0.86, 0.02]]],
+    ['flat', 'dark', 4, [-1.24, -0.82, -0.66, -0.66, 0, -0.6, 0.66, -0.62, 1.14, -0.7, 1.12, -0.56, 0.6, -0.44, 0, -0.4, -0.6, -0.48]],
+    ['flat', 'card', 7, [-0.62, -0.63, -0.42, -0.61, -0.34, -0.45, -0.56, -0.48]],
+    ['flat', 'card', 7, [0.14, -0.58, 0.36, -0.59, 0.42, -0.43, 0.2, -0.42]],
+    ['line', 'hair', 6, [[0.06, -0.42, 1.42, -0.92], [-0.02, -0.46, 1.36, -0.99]]],
+    ['flat', 'card', 7, [1.36, -0.95, 1.72, -1.08, 1.74, -1, 1.4, -0.88]],
+    ['flat', 'soft', 4, [-1.24, -0.84, -0.6, -0.5, 0, -0.42, 0.6, -0.46, 1.14, -0.6, 1.08, -0.24, 0.76, -0.04, 0.2, 0.02, -0.5, 0, -0.9, -0.14, -1.12, -0.44]],
+    ['line', 'hair', 9, [[-1.18, -0.68, -0.6, -0.36, 0, -0.28, 0.6, -0.31, 1.12, -0.46], [-1.1, -0.5, -0.56, -0.22, 0, -0.14, 0.58, -0.17, 1.08, -0.32]]],
+    ['flat', 'shade', 7, [0.3, -0.42, 0.94, -0.5, 0.94, -0.22, 0.7, -0.05, 0.22, 0]],
   ],
   anvil: [
     ['flat', 'soft', 7, [-0.2, -0.3, 0.2, -0.3, 0.24, 0, -0.24, 0]],
@@ -1287,6 +1350,247 @@ const THINGS = {
     ['soft', 'card', 8, [-0.14, 0, -0.14, 0, -0.14, -0.38, 0, -0.52, 0.14, -0.38, 0.14, 0, 0.14, 0]],
     ['line', 'hair', 15, [[0, -0.36, 0, -0.18], [-0.06, -0.3, 0.06, -0.3]]],
   ],
+  // What is only found in hamlets.
+  cow: [
+    ['line', 'hair', 7, [[-0.6, -0.86, -0.72, -0.72, -0.69, -0.3]]],
+    ['line', 'leg', 5, [[-0.5, -0.5, -0.54, -0.26, -0.5, 0], [-0.36, -0.44, -0.38, 0], [0.26, -0.44, 0.27, 0], [0.42, -0.5, 0.44, 0]]],
+    ['soft', 'card', 4, [-0.62, -0.92, -0.25, -0.89, 0.2, -0.92, 0.48, -1, 0.64, -1.1, 0.8, -1.06, 0.98, -0.78, 0.9, -0.68, 0.74, -0.74, 0.62, -0.64, 0.5, -0.46, 0.1, -0.38, -0.3, -0.38, -0.56, -0.44, -0.68, -0.68]],
+    ['soft', 'soft', 6, [-0.44, -0.87, -0.14, -0.88, -0.12, -0.68, -0.28, -0.6, -0.46, -0.7]],
+    ['soft', 'soft', 6, [0.16, -0.9, 0.44, -0.94, 0.42, -0.66, 0.24, -0.58, 0.14, -0.72]],
+    ['line', 'hair', 8, [[0.66, -1.06, 0.6, -1.2, 0.68, -1.27], [0.77, -1.05, 0.86, -1.15, 0.84, -1.25], [0.6, -1, 0.5, -0.96, 0.58, -0.9], [-0.3, -0.38, -0.27, -0.3, -0.16, -0.3, -0.12, -0.38]]],
+  ],
+  duck: [
+    ['soft', 'card', 8, [-0.26, -0.17, -0.1, -0.14, 0.04, -0.16, 0.07, -0.27, 0.15, -0.31, 0.21, -0.25, 0.3, -0.22, 0.2, -0.19, 0.18, -0.06, 0.08, 0.01, -0.12, 0.01, -0.2, -0.06]],
+    ['line', 'hair', 12, [[-0.14, -0.1, 0, -0.06, 0.08, -0.1], [-0.36, 0.05, 0.3, 0.05], [-0.2, 0.1, 0.44, 0.1]]],
+  ],
+  table: [
+    ['line', 'post', 6, [[-0.62, -0.46, -0.78, 0], [-0.74, -0.46, -0.58, 0], [0.72, -0.46, 0.56, 0], [0.6, -0.46, 0.76, 0]]],
+    ['flat', 'card', 5, [-0.92, -0.5, -0.76, -0.72, 0.98, -0.72, 0.84, -0.5]],
+    ['flat', 'soft', 5, [-0.92, -0.5, 0.84, -0.5, 0.84, -0.43, -0.92, -0.43]],
+    ['soft', 'soft', 9, [-0.5, -0.56, -0.28, -0.56, -0.25, -0.74, -0.34, -0.9, -0.44, -0.9, -0.53, -0.74]],
+    ['flat', 'card', 10, [-0.12, -0.58, 0, -0.58, 0, -0.73, -0.12, -0.73]],
+    ['flat', 'card', 10, [0.5, -0.55, 0.62, -0.55, 0.62, -0.7, 0.5, -0.7]],
+    ['soft', 'red', 10, [0.12, -0.56, 0.4, -0.56, 0.38, -0.68, 0.14, -0.68]],
+    ['line', 'post', 7, [[-0.64, 0.04, -0.64, 0.2], [0.58, 0.04, 0.58, 0.2]]],
+    ['flat', 'soft', 6, [-0.82, -0.04, 0.76, -0.04, 0.76, 0.05, -0.82, 0.05]],
+  ],
+  casks: [
+    ...[[-0.32, -0.26], [0.26, -0.26], [-0.03, -0.72]].flatMap(([a, b]) => [
+      ['soft', 'soft', 6, [a - 0.08, b - 0.27, a + 0.18, b - 0.4, a + 0.46, b - 0.38, a + 0.56, b - 0.16, a + 0.44, b + 0.08, a + 0.08, b + 0.27, a - 0.2, b]],
+      ['line', 'hair', 13, [[a + 0.16, b - 0.38, a + 0.34, b - 0.14, a + 0.2, b + 0.2], [a + 0.32, b - 0.39, a + 0.48, b - 0.14, a + 0.36, b + 0.12]]],
+      ['soft', 'card', 6, oval(a, b, 0.24)],
+      ['soft', '', 12, oval(a, b, 0.18)],
+      ['line', 'hair', 15, [[a - 0.06, b - 0.16, a - 0.06, b + 0.16], [a + 0.06, b - 0.16, a + 0.06, b + 0.16]]],
+    ]),
+  ],
+  wheel: [
+    ['soft', 'soft', 5, oval(0.05, -0.41, 0.37, 0.41)],
+    ['soft', 'card', 5, oval(0, -0.41, 0.36, 0.41)],
+    ['soft', 'card', 9, oval(0, -0.41, 0.28, 0.32)],
+    ['line', 'hair', 7, [0, 1, 2, 3, 4].map((i) => [0.28 * Math.cos(i * 0.628 + 0.2), -0.41 + 0.32 * Math.sin(i * 0.628 + 0.2), -0.28 * Math.cos(i * 0.628 + 0.2), -0.41 - 0.32 * Math.sin(i * 0.628 + 0.2)])],
+    ['soft', 'ink', 9, oval(0, -0.41, 0.06, 0.07)],
+  ],
+  // A cart that has one of its wheels so far, and no boards.
+  frame: [
+    ['line', 'post', 5, [[0.6, -0.58, 1.5, -0.06], [0.5, -0.5, 1.3, 0]]],
+    ['line', 'post', 5, [[-0.6, -0.5, -0.76, 0], [-0.68, -0.5, -0.5, 0]]],
+    ['line', 'post', 6, [[-0.66, -0.62, -0.74, -1.12], [-0.34, -0.62, -0.38, -1.12], [-0.02, -0.62, -0.03, -1.12], [0.3, -0.62, 0.32, -1.12], [0.62, -0.62, 0.7, -1.12]]],
+    ['flat', 'card', 6, [-0.82, -1.06, 0.38, -1.06, 0.38, -0.95, -0.82, -0.95]],
+    ['flat', 'soft', 4, [-0.78, -0.66, 0.72, -0.66, 0.72, -0.5, -0.78, -0.5]],
+    ['soft', 'card', 4, oval(0.3, -0.36, 0.36)],
+    ['soft', 'card', 10, oval(0.3, -0.36, 0.28)],
+    ['line', 'hair', 7, [[0.02, -0.36, 0.58, -0.36], [0.3, -0.64, 0.3, -0.08], [0.1, -0.56, 0.5, -0.16], [0.5, -0.56, 0.1, -0.16]]],
+    ['soft', 'ink', 9, oval(0.3, -0.36, 0.055)],
+  ],
+  sawbuck: [
+    ['line', 'post', 6, [[-0.5, 0, -0.16, -0.72], [-0.1, 0, -0.46, -0.72], [0.18, 0, 0.5, -0.72], [0.56, 0, 0.2, -0.72], [-0.3, -0.34, 0.36, -0.34]]],
+    ['flat', 'card', 5, [-0.84, -0.66, 0.78, -0.68, 0.8, -0.46, -0.82, -0.42]],
+    ['soft', 'card', 8, oval(-0.83, -0.54, 0.08, 0.12)],
+    ['line', 'hair', 13, [[-0.6, -0.6, -0.1, -0.61], [-0.4, -0.5, 0.02, -0.52], [0.3, -0.61, 0.7, -0.62], [0.2, -0.53, 0.62, -0.54]]],
+    ['line', 'hair', 7, [[0.1, -1.12, 0.1, -0.4], [0.04, -1.1, 0.34, -1.06], [0.3, -1.08, 0.26, -0.52], [0.1, -0.46, 0.32, -0.54]]],
+  ],
+  // Firewood under a roof of its own.
+  stack: [
+    ['flat', 'shade', 5, [-0.74, 0, -0.74, -0.86, 0.74, -0.86, 0.74, 0]],
+    ...Array.from({ length: 32 }, (_, i) => ['soft', 'card', 7, oval(-0.64 + (i % 8) * 0.183 + 0.03 * Math.sin(i * 7), -0.1 - (i >> 3) * 0.19 + 0.02 * Math.sin(i * 5), 0.088, 0.085)]),
+    ['line', 'post', 5, [[-0.78, 0, -0.78, -0.96], [0.78, 0, 0.78, -0.96]]],
+    ['flat', 'red', 4, [-0.98, -0.84, -0.8, -1.2, 0.84, -1.2, 1, -0.84]],
+    ['line', 'hair', 10, [[-0.92, -0.96, 0.94, -0.96], [-0.86, -1.08, 0.89, -1.08], [-0.6, -0.84, -0.56, -0.96], [-0.2, -0.84, -0.19, -0.96], [0.3, -0.84, 0.29, -0.96], [0.7, -0.84, 0.67, -0.96], [-0.4, -0.96, -0.37, -1.08], [0.06, -0.96, 0.05, -1.08], [0.5, -0.96, 0.47, -1.08], [-0.62, -1.08, -0.57, -1.2], [-0.14, -1.08, -0.13, -1.2], [0.3, -1.08, 0.28, -1.2]]],
+  ],
+  trunk: [
+    ['line', 'post', 6, [[0.34, -0.3, 0.5, -0.56], [-0.24, -0.3, -0.36, -0.5]]],
+    ['flat', 'card', 5, [-1.12, -0.34, 1.1, -0.27, 1.12, -0.03, -1.1, 0.04]],
+    ['soft', 'card', 7, oval(-1.11, -0.15, 0.1, 0.19)],
+    ['soft', '', 13, oval(-1.11, -0.15, 0.05, 0.1)],
+    ['line', 'hair', 9, [[-0.9, -0.24, -0.4, -0.23], [-0.7, -0.12, -0.1, -0.12], [-0.3, -0.2, 0.2, -0.2], [0.1, -0.1, 0.7, -0.1], [0.5, -0.2, 0.98, -0.2], [-0.95, -0.05, -0.5, -0.04]]],
+  ],
+  stump: [
+    ['flat', 'card', 7, [-0.19, -0.28, 0.19, -0.28, 0.2, -0.1, 0.32, 0.02, 0.12, -0.02, 0, 0.06, -0.12, -0.02, -0.32, 0.03, -0.2, -0.1]],
+    ['soft', 'card', 7, oval(0, -0.28, 0.19, 0.07)],
+    ['line', 'hair', 13, [[-0.08, -0.2, -0.1, -0.06], [0.06, -0.2, 0.08, -0.04], [-0.06, -0.28, 0.02, -0.25, 0.07, -0.29]]],
+  ],
+  grindstone: [
+    ['line', 'post', 6, [[0.36, 0, 0.1, -0.5], [-0.14, 0, 0.1, -0.5]]],
+    ['soft', 'soft', 6, oval(0.06, -0.5, 0.3, 0.31)],
+    ['soft', 'card', 6, oval(0, -0.49, 0.29, 0.31)],
+    ['soft', '', 12, oval(0, -0.49, 0.2, 0.22)],
+    ['line', 'post', 6, [[-0.4, 0, -0.04, -0.5], [0.14, 0, -0.04, -0.5], [-0.34, -0.1, 0.34, -0.1]]],
+    ['line', 'hair', 8, [[-0.04, -0.49, -0.34, -0.56, -0.34, -0.7]]],
+  ],
+  millstone: [
+    ['soft', 'soft', 5, oval(0.1, -0.43, 0.42, 0.43)],
+    ['soft', 'card', 5, oval(0, -0.42, 0.4, 0.42)],
+    ['soft', 'dark', 8, oval(0, -0.42, 0.08, 0.09)],
+    ['line', 'hair', 11, [0, 1, 2, 3, 4, 5, 6].map((i) => [0.14 * Math.cos(i * 0.9), -0.42 + 0.14 * Math.sin(i * 0.9), 0.36 * Math.cos(i * 0.9 + 0.25), -0.42 + 0.38 * Math.sin(i * 0.9 + 0.25)])],
+  ],
+  // A boat that lies with its keel up.
+  keel: [
+    ['flat', 'dark', 6, [-0.9, 0, -0.5, -0.1, 0.5, -0.1, 0.9, 0]],
+    ['flat', 'soft', 4, [-1.26, 0, -1.16, -0.24, -0.9, -0.44, -0.5, -0.58, 0, -0.64, 0.5, -0.6, 0.94, -0.5, 1.16, 0, 0.6, -0.08, 0, -0.1, -0.7, -0.07]],
+    ['flat', 'shade', 6, [0.3, -0.6, 0.86, -0.43, 1.08, -0.04, 0.5, -0.07]],
+    ['line', 'post', 6, [[-1.2, -0.16, -0.92, -0.44, -0.5, -0.59, 0, -0.65, 0.5, -0.61, 0.96, -0.5]]],
+    ['line', 'hair', 8, [[-1.22, -0.08, -0.7, -0.22, 0, -0.27, 0.6, -0.24, 1.1, -0.13], [-1.18, -0.18, -0.66, -0.35, 0, -0.42, 0.56, -0.39, 1.04, -0.27], [-1.06, -0.3, -0.6, -0.47, 0, -0.54, 0.54, -0.51, 0.98, -0.4]]],
+    ['line', 'hair', 13, [[-0.3, -0.27, -0.31, -0.41], [0.24, -0.13, 0.25, -0.26], [0.5, -0.4, 0.52, -0.51], [-0.62, -0.1, -0.64, -0.21]]],
+  ],
+  // Fish that hang up to dry.
+  rack: [
+    ['line', 'post', 5, [[-0.86, 0, -0.78, -1.36], [0.86, 0, 0.78, -1.36], [-0.92, -1.26, 0.92, -1.26], [-0.9, -0.7, 0.9, -0.7]]],
+    ...Array.from({ length: 11 }, (_, i) => [-0.62 + (i % 6) * 0.25 + (i > 5 ? 0.12 : 0), i > 5 ? -0.68 : -1.24])
+      .map(([a, b]) => ['soft', 'card', 7, [a, b, a + 0.08, b + 0.14, a + 0.05, b + 0.3, a + 0.1, b + 0.42, a, b + 0.37, a - 0.1, b + 0.42, a - 0.05, b + 0.3, a - 0.08, b + 0.14]]),
+  ],
+  baskets: [
+    ...[[-0.3, 0, 1], [0.26, 0.06, 0.85]].flatMap(([a, b, k]) => [
+      ['soft', 'soft', 6, [[-0.3, -0.36], [0, -0.33], [0.3, -0.36], [0.24, -0.02], [0, 0.04], [-0.24, -0.02]].flatMap(([u, v]) => [a + u * k, b + v * k])],
+      ['soft', 'card', 7, oval(a, b - 0.37 * k, 0.28 * k, 0.1 * k)],
+      ['line', 'hair', 13, [[-0.28, -0.26, 0, -0.21, 0.28, -0.26], [-0.26, -0.14, 0, -0.09, 0.26, -0.14], [-0.14, -0.3, -0.12, 0], [0, -0.28, 0, 0.02], [0.14, -0.3, 0.12, 0]].map((l) => l.map((v, n) => (n % 2 ? b : a) + v * k))],
+      ['soft', 'red', 11, oval(a - 0.08 * k, b - 0.41 * k, 0.07 * k)],
+      ['soft', 'red', 11, oval(a + 0.07 * k, b - 0.42 * k, 0.07 * k)],
+    ]),
+  ],
+  scarecrow: [
+    ['line', 'post', 5, [[0, 0, 0, -1.2]]],
+    ['line', 'hair', 7, [[-0.48, -0.9, -0.64, -0.84], [-0.48, -0.88, -0.62, -0.76], [0.5, -0.96, 0.66, -0.98], [0.5, -0.93, 0.64, -0.86]]],
+    ['flat', 'soft', 5, [-0.5, -1, -0.1, -1.03, 0.5, -1.05, 0.52, -0.86, 0.17, -0.78, 0.22, -0.36, 0.1, -0.44, 0.02, -0.32, -0.08, -0.43, -0.2, -0.34, -0.15, -0.76, -0.5, -0.8]],
+    ['soft', 'card', 5, oval(0, -1.17, 0.11, 0.12)],
+    ['soft', 'red', 5, [-0.26, -1.22, -0.1, -1.27, -0.06, -1.46, 0.1, -1.42, 0.12, -1.27, 0.26, -1.24, 0, -1.21]],
+    ['line', 'hair', 13, [[-0.16, -0.66, 0.16, -0.64], [0.02, -1, 0.02, -0.66], [-0.05, -1.18, -0.03, -1.18], [0.04, -1.18, 0.06, -1.18]]],
+  ],
+  oven: [
+    ['flat', 'card', 5, [0.12, -0.8, 0.12, -1.2, 0.38, -1.2, 0.38, -0.7]],
+    ['soft', 'card', 4, [-0.66, 0.02, -0.66, 0.02, -0.64, -0.46, -0.38, -0.82, 0.02, -0.94, 0.4, -0.8, 0.62, -0.44, 0.64, 0.02, 0.64, 0.02]],
+    ['soft', 'shade', 4, [0.2, 0, 0.4, -0.5, 0.16, -0.9, 0.42, -0.78, 0.62, -0.44, 0.64, 0.02]],
+    ['soft', 'dark', 5, [-0.34, -0.16, -0.34, -0.16, -0.34, -0.42, -0.1, -0.58, 0.14, -0.42, 0.14, -0.16, 0.14, -0.16]],
+    ['line', 'hair', 10, [[-0.44, -0.16, -0.44, -0.46, -0.1, -0.69, 0.24, -0.46, 0.24, -0.16], [-0.3, -0.5, -0.36, -0.58], [-0.1, -0.58, -0.1, -0.69], [0.1, -0.5, 0.16, -0.58], [-0.34, -0.32, -0.44, -0.34], [0.14, -0.32, 0.24, -0.34], [0.3, -0.24, 0.5, -0.24], [0.36, -0.1, 0.56, -0.1], [0.34, -0.5, 0.5, -0.46]]],
+    ['flat', 'card', 6, [-0.46, -0.16, 0.26, -0.16, 0.26, -0.06, -0.46, -0.06]],
+  ],
+  // Bees that are kept out of the rain.
+  shelter: [
+    ['flat', 'shade', 5, [-0.94, -1.1, 0.94, -1.1, 0.94, -0.32, -0.94, -0.32]],
+    ...[-0.6, 0, 0.6].flatMap((a) => [
+      ['soft', 'card', 6, [-0.25, -0.36, -0.25, -0.36, -0.25, -0.62, -0.09, -0.82, 0.09, -0.82, 0.25, -0.62, 0.25, -0.36, 0.25, -0.36].map((v, n) => v + (n % 2 ? 0 : a))],
+      ['line', 'hair', 11, [[a - 0.25, -0.47, a, -0.44, a + 0.25, -0.47], [a - 0.23, -0.57, a, -0.54, a + 0.23, -0.57], [a - 0.18, -0.67, a, -0.64, a + 0.18, -0.67]]],
+      ['soft', 'dark', 12, oval(a, -0.39, 0.055, 0.04)],
+    ]),
+    ['flat', 'soft', 5, [-1.02, -0.36, 1.02, -0.36, 1.02, -0.26, -1.02, -0.26]],
+    ['line', 'post', 5, [[-0.94, 0, -0.94, -1.14], [0.94, 0, 0.94, -1.14]]],
+    ['flat', 'red', 4, [-1.18, -1.04, -0.94, -1.46, 0.98, -1.46, 1.2, -1.04]],
+    ['line', 'hair', 9, [[-1.1, -1.18, 1.12, -1.18], [-1.02, -1.32, 1.05, -1.32], [-0.7, -1.04, -0.67, -1.18], [-0.2, -1.04, -0.2, -1.18], [0.4, -1.04, 0.38, -1.18], [0.86, -1.04, 0.82, -1.18], [-0.45, -1.18, -0.42, -1.32], [0.1, -1.18, 0.1, -1.32], [0.62, -1.18, 0.59, -1.32], [-0.66, -1.32, -0.6, -1.46], [0.3, -1.32, 0.29, -1.46]]],
+  ],
+  // Where a shepherd sleeps in summer.
+  wagon: [
+    ['flat', 'card', 4, [-0.8, -0.42, -0.8, -1.2, 0.8, -1.2, 0.8, -0.42]],
+    ['line', 'hair', 10, [[-0.6, -0.42, -0.6, -1.2], [0.16, -0.42, 0.16, -1.2], [0.32, -0.42, 0.32, -0.6], [0.5, -0.42, 0.5, -0.6], [0.66, -0.42, 0.66, -1.2], [0.24, -1, 0.24, -1.2]]],
+    ['flat', 'soft', 6, [-0.5, -0.42, -0.5, -1.08, -0.08, -1.08, -0.08, -0.42]],
+    ['flat', 'dark', 7, [0.28, -0.64, 0.28, -0.96, 0.58, -0.96, 0.58, -0.64]],
+    ['soft', 'red', 4, [-0.98, -1.16, -0.98, -1.16, -0.56, -1.5, 0, -1.6, 0.56, -1.5, 0.98, -1.16, 0.98, -1.16]],
+    ['line', 'hair', 10, [[-0.5, -1.18, -0.3, -1.54], [0, -1.18, 0, -1.58], [0.5, -1.18, 0.3, -1.54]]],
+    ...[-0.52, 0.52].flatMap((a) => [['soft', 'card', 5, oval(a, -0.26, 0.26)], ['line', 'hair', 9, [[a - 0.2, -0.26, a + 0.2, -0.26], [a, -0.46, a, -0.06]]]]),
+    ['flat', 'card', 8, [-0.42, 0.06, -0.42, -0.12, -0.16, -0.12, -0.16, 0.06]],
+    ['line', 'post', 6, [[0.8, -0.44, 1.3, -0.02]]],
+  ],
+  bell: [
+    ['line', 'post', 5, [[-0.38, 0, -0.38, -1.44], [0.38, 0, 0.38, -1.44], [-0.38, -1.3, 0.38, -1.3], [-0.38, -0.44, -0.64, 0], [0.38, -0.44, 0.64, 0], [-0.38, -0.3, 0.38, -0.3]]],
+    ['line', 'hair', 9, [[0, -0.84, 0, -0.72], [0.02, -0.78, 0.1, -0.1]]],
+    ['soft', 'soft', 5, [-0.07, -1.28, 0.07, -1.28, 0.13, -1.06, 0.24, -0.86, 0, -0.82, -0.24, -0.86, -0.13, -1.06]],
+    ['flat', 'red', 4, [-0.7, -1.38, 0, -1.94, 0.7, -1.38]],
+    ['line', 'hair', 10, [[-0.52, -1.52, 0.52, -1.52], [-0.33, -1.67, 0.33, -1.67], [-0.3, -1.38, -0.28, -1.52], [0.2, -1.38, 0.19, -1.52], [0, -1.52, 0, -1.67]]],
+  ],
+  maypole: [
+    ['line', 'hair', 5, [[0, -3.3, -0.8, -2.2, -1.35, -0.7], [0, -3.3, 0.76, -2.2, 1.3, -0.7], [0, -3.3, -0.34, -2, -0.55, -0.62], [0, -3.3, 0.36, -2, 0.62, -0.62]]],
+    ['line', 'post', 4, [[0, 0.02, 0, -3.6]]],
+    ['soft', '', 4, oval(0, -2.86, 0.5, 0.15)],
+    ['soft', '', 7, oval(0, -2.86, 0.42, 0.1)],
+    ['line', 'hair', 7, [[-0.5, -2.86, 0, -3.3, 0.5, -2.86], [-0.24, -2.76, 0, -3.3, 0.24, -2.76]]],
+    ...[-0.44, -0.22, 0, 0.22, 0.44].map((a) => ['soft', 'red', 8, oval(a, -2.86 + 0.14 * Math.sqrt(1 - (a / 0.5) ** 2), 0.07)]),
+    ['flat', 'red', 5, [0, -3.6, 0.52, -3.52, 0.34, -3.44, 0.5, -3.34, 0, -3.34]],
+  ],
+  plough: [
+    ['line', 'post', 5, [[-0.95, -0.72, -0.42, -0.24, 0.7, -0.3], [-0.9, -0.5, -0.38, -0.16]]],
+    ['flat', 'soft', 6, [-0.42, -0.3, 0, -0.26, 0.24, 0.02, -0.16, 0.02]],
+    ['line', 'post', 7, [[0.22, -0.28, 0.3, 0]]],
+    ['soft', 'card', 6, oval(0.66, -0.2, 0.2)],
+    ['line', 'hair', 9, [[0.46, -0.2, 0.86, -0.2], [0.66, -0.4, 0.66, 0], [0.7, -0.32, 1.1, -0.34]]],
+  ],
+  // A well whose bucket hangs from a long pole.
+  sweep: [
+    ['line', 'post', 4, [[1, 0, 0.98, -1.36], [0.98, -1.18, 1.1, -1.44]]],
+    ['line', 'post', 4, [[0, -2, 1.9, -0.78]]],
+    ['soft', 'soft', 5, [1.7, -0.96, 1.94, -0.88, 1.98, -0.6, 1.8, -0.54, 1.68, -0.7]],
+    ['line', 'hair', 5, [[0, -2, 0, -0.76]]],
+    ['flat', 'card', 3, [-0.46, -0.44, -0.46, -0.06, -0.28, 0.06, 0, 0.1, 0.28, 0.06, 0.46, -0.06, 0.46, -0.44]],
+    ['flat', 'shade', 3, [0.15, -0.34, 0.46, -0.42, 0.46, -0.06, 0.28, 0.06, 0.12, 0.09]],
+    ['soft', 'dark', 4, oval(0, -0.44, 0.37, 0.13)],
+    ['line', 'hair', 9, [[-0.46, -0.24, -0.2, -0.12, 0.1, -0.1, 0.46, -0.24], [-0.3, -0.3, -0.3, -0.16], [-0.04, -0.26, -0.04, -0.11], [0.24, -0.28, 0.24, -0.15], [-0.18, -0.12, -0.18, 0.07], [0.12, -0.1, 0.12, 0.08]]],
+    ['flat', 'soft', 7, [-0.1, -0.8, 0.1, -0.8, 0.07, -0.58, -0.07, -0.58]],
+  ],
+  // A cross on steps.
+  column: [
+    ['flat', 'card', 5, [-0.62, 0.06, 0.62, 0.06, 0.62, -0.12, -0.62, -0.12]],
+    ['flat', 'card', 5, [-0.44, -0.12, 0.44, -0.12, 0.44, -0.3, -0.44, -0.3]],
+    ['flat', 'card', 5, [-0.27, -0.3, 0.27, -0.3, 0.27, -0.48, -0.27, -0.48]],
+    ['flat', 'card', 5, [-0.1, -0.48, 0.1, -0.48, 0.07, -1.58, -0.07, -1.58]],
+    ['flat', 'shade', 6, [0.01, -0.48, 0.1, -0.48, 0.07, -1.58, 0.01, -1.58]],
+    ['flat', 'card', 5, [-0.17, -1.58, 0.17, -1.58, 0.13, -1.72, -0.13, -1.72]],
+    ['flat', 'card', 5, [-0.05, -1.72, -0.05, -1.9, -0.2, -1.9, -0.2, -2, -0.05, -2, -0.05, -2.18, 0.05, -2.18, 0.05, -2, 0.2, -2, 0.2, -1.9, 0.05, -1.9, 0.05, -1.72]],
+  ],
+  shrine: [
+    ['flat', 'card', 5, [-0.2, 0, -0.16, -0.86, 0.16, -0.86, 0.2, 0]],
+    ['flat', 'card', 5, [-0.26, -0.84, -0.26, -1.34, 0.26, -1.34, 0.26, -0.84]],
+    ['soft', 'dark', 7, [-0.14, -0.9, -0.14, -0.9, -0.14, -1.14, 0, -1.28, 0.14, -1.14, 0.14, -0.9, 0.14, -0.9]],
+    ['flat', 'red', 4, [-0.4, -1.28, 0, -1.66, 0.4, -1.28]],
+    ['line', 'hair', 6, [[0, -1.66, 0, -1.94], [-0.09, -1.84, 0.09, -1.84]]],
+    ['line', 'hair', 11, [[-0.18, -0.4, 0.18, -0.4], [0.04, -0.4, 0.04, -0.64], [-0.17, -0.64, 0.17, -0.64], [-0.06, -0.2, -0.06, -0.4], [-0.19, -0.2, 0.19, -0.2]]],
+  ],
+  // The back of an open shed, once with a hearth, and the roof that goes before it.
+  hearth: [
+    ['flat', 'shade', 4, [-1.1, 0.4, -1.1, -1.3, 1.1, -1.3, 1.1, 0.4]],
+    ['line', 'post', 5, [[-1.08, 0.1, -1.08, -1.3], [1.08, 0.1, 1.08, -1.3]]],
+    ['flat', 'card', 4, [-0.92, 0.05, -0.92, -0.58, -0.72, -1.05, -0.72, -1.72, -0.3, -1.72, -0.3, -1.05, -0.1, -0.58, -0.1, 0.05]],
+    ['flat', 'dark', 6, [-0.8, -0.6, -0.68, -0.84, -0.34, -0.84, -0.22, -0.6]],
+    ['line', 'hair', 10, [[-0.92, -0.58, -0.1, -0.58], [-0.92, -0.28, -0.1, -0.28], [-0.6, -0.28, -0.6, -0.58], [-0.34, -0.28, -0.34, -0.58], [-0.74, 0.05, -0.74, -0.28], [-0.44, 0.05, -0.44, -0.28], [-0.72, -1.54, -0.3, -1.54], [-0.5, -1.54, -0.5, -1.72]]],
+  ],
+  rear: [
+    ['flat', 'shade', 4, [-1.1, 0.4, -1.1, -1.3, 1.1, -1.3, 1.1, 0.4]],
+    ['line', 'post', 5, [[-1.08, 0.1, -1.08, -1.3], [1.08, 0.1, 1.08, -1.3]]],
+    ['flat', 'card', 6, [0.3, 0.1, 0.52, -1.2, 0.66, -1.2, 0.46, 0.1]],
+    ['flat', 'card', 6, [0.5, 0.12, 0.7, -1.1, 0.84, -1.1, 0.66, 0.12]],
+    ['line', 'hair', 11, [[0.44, -0.1, 0.56, -0.9], [0.64, -0.1, 0.74, -0.8]]],
+  ],
+  canopy: [
+    ['line', 'post', 4, [[-1.28, 0, -1.28, -1.25], [1.28, 0, 1.28, -1.25]]],
+    ['line', 'post', 6, [[-1.28, -0.86, -0.92, -1.2], [1.28, -0.86, 0.92, -1.2]]],
+    ['flat', 'red', 4, [-1.5, -1.14, -1.2, -1.86, 1.2, -1.86, 1.5, -1.14]],
+    ['line', 'hair', 9, [[-1.43, -1.32, 1.43, -1.32], [-1.35, -1.5, 1.35, -1.5], [-1.28, -1.68, 1.28, -1.68], ...Array.from({ length: 22 }, (_, i) => [-1.26 + (i % 6) * 0.48 + (i > 5 && i < 12 ? 0.22 : 0), -1.14 - Math.floor(i / 6) * 0.18]).map(([a, b]) => [a, b, a * 0.96, b - 0.18])]],
+  ],
+  plank: [
+    ['flat', 'card', 5, [-0.42, 0.44, -0.14, -0.5, 0.42, -0.5, 0.2, 0.44]],
+    ['line', 'hair', 9, [0, 1, 2, 3, 4, 5].map((i) => [-0.4 + i * 0.046, 0.32 - i * 0.15, 0.22 + i * 0.036, 0.32 - i * 0.15])],
+  ],
+  // Nine pins and a ball.
+  pins: [
+    ...[[-0.3, -0.3], [-0.06, -0.3], [0.18, -0.3], [0.42, -0.3], [-0.18, -0.16], [0.06, -0.16], [0.3, -0.16], [-0.06, -0.02], [0.18, -0.02]].map(([a, b]) => ['soft', 'card', 9, [a - 0.05, b, a - 0.06, b - 0.14, a - 0.03, b - 0.22, a, b - 0.3, a + 0.03, b - 0.22, a + 0.06, b - 0.14, a + 0.05, b]]),
+    ['soft', 'soft', 9, oval(-0.9, -0.02, 0.1)],
+  ],
   nest: [
     ['line', 'hair', 6, [[0.02, -0.1, 0.02, -0.34], [0.1, -0.1, 0.09, -0.32]]],
     ['soft', 'card', 6, [-0.2, -0.36, -0.02, -0.3, 0.2, -0.34, 0.26, -0.48, 0.2, -0.62, 0.28, -0.68, 0.5, -0.56, 0.26, -0.58, 0.16, -0.5, 0, -0.5, -0.12, -0.44]],
@@ -1296,7 +1600,10 @@ const THINGS = {
   ],
 };
 
-// Boards that hang over a door: a boot, a key, a horseshoe, a mug, a fish and a star.
+// Some stalls sell bread and pots under plain cloth.
+THINGS.booth = THINGS.stall.map(([how, color, ...rest]) => [how, color === 'red' ? 'soft' : color, ...rest]);
+
+// Boards that hang over a door: a boot, a key, a horseshoe, a mug, a fish, a star and a wheel.
 const SIGNS = [
   [['flat', 'ink', 12, [-0.09, -0.15, 0.03, -0.15, 0.04, -0.01, 0.15, 0.06, 0.15, 0.13, -0.09, 0.13]]],
   [['line', 'hair', 12, [[-0.02, 0, 0.15, 0, 0.15, 0.08], [0.09, 0, 0.09, 0.06]]], ['soft', '', 12, oval(-0.09, 0, 0.065)]],
@@ -1304,6 +1611,7 @@ const SIGNS = [
   [['flat', 'ink', 12, [-0.1, -0.09, 0.05, -0.09, 0.04, 0.12, -0.09, 0.12]], ['line', 'hair', 12, [[0.05, -0.05, 0.12, -0.03, 0.11, 0.05, 0.04, 0.07]]]],
   [['flat', 'ink', 12, [-0.15, 0, -0.04, -0.08, 0.07, -0.01, 0.15, -0.08, 0.15, 0.08, 0.07, 0.01, -0.04, 0.08]]],
   [['flat', 'ink', 12, [0, -0.15, 0.04, -0.04, 0.15, -0.04, 0.06, 0.03, 0.1, 0.14, 0, 0.08, -0.1, 0.14, -0.06, 0.03, -0.15, -0.04, -0.04, -0.04]]],
+  [['soft', '', 12, oval(0, 0, 0.14)], ['line', 'hair', 12, [[-0.14, 0, 0.14, 0], [0, -0.14, 0, 0.14], [-0.1, -0.1, 0.1, 0.1], [0.1, -0.1, -0.1, 0.1]]]],
 ];
 const board = SIGNS.map((parts, i) => [
   ['line', 'hair', 6, [[0, 0, 0.62, 0], [0, 0.3, 0.3, 0], [0.3, 0, 0.3, 0.1], [0.5, 0, 0.5, 0.1]]],
@@ -1316,18 +1624,19 @@ const board = SIGNS.map((parts, i) => [
 const sign = (what) => board[what];
 
 // Draws one of the small things.
-function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0 } = {}) {
-  if (!eye.near(x, y, 2.6 * size)) return;
+function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high = 0 } = {}) {
+  if (!eye.near(x, y, Math.max(2.6, high + 0.2) * size)) return;
+  let way = turn;
   const run = (line, close) => {
-    ctx.moveTo(x + line[0] * size * turn, y + line[1] * size);
-    for (let i = 2; i < line.length; i += 2) ctx.lineTo(x + line[i] * size * turn, y + line[i + 1] * size);
+    ctx.moveTo(x + line[0] * size * way, y + line[1] * size);
+    for (let i = 2; i < line.length; i += 2) ctx.lineTo(x + line[i] * size * way, y + line[i + 1] * size);
     if (close) ctx.closePath();
   };
   // Runs halfway between the points, so the line is soft.
   const soft = (line) => {
     const n = line.length;
     for (let i = 0; i <= n; i += 2) {
-      const [a, b, c, d] = [x + line[i % n] * size * turn, y + line[(i + 1) % n] * size, x + line[(i + 2) % n] * size * turn, y + line[(i + 3) % n] * size];
+      const [a, b, c, d] = [x + line[i % n] * size * way, y + line[(i + 1) % n] * size, x + line[(i + 2) % n] * size * way, y + line[(i + 3) % n] * size];
       if (i) ctx.quadraticCurveTo(a, b, (a + c) / 2, (b + d) / 2);
       else ctx.moveTo((a + c) / 2, (b + d) / 2);
     }
@@ -1341,6 +1650,7 @@ function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0 } = {}
     if (!seen) continue;
     ctx.globalAlpha = seen;
     ctx.beginPath();
+    way = color === 'shade' ? 1 : turn; // whichever way it stands, the light comes from the left
     if (how === 'line') {
       for (const l of line) run(l);
       ctx.lineWidth = wide[color];
@@ -1350,7 +1660,7 @@ function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0 } = {}
     if (how === 'soft') soft(line);
     else run(line, true);
     if (color) {
-      ctx.fillStyle = color === 'shade' ? pal.shade : color === 'card' ? pal.card : color === 'ink' ? pal.ink : mix(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
+      ctx.fillStyle = color === 'dark' ? black(pal) : ['shade', 'card', 'ink'].includes(color) ? pal[color] : tinted(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
       ctx.fill();
     }
     if (color === 'shade') continue;
@@ -1431,15 +1741,17 @@ function leaves(ctx, heaps, m, seed, pal, eye, seen) {
     const [u, v] = [(x - own[0]) / own[2], (y - own[1]) / own[2]];
     const luck = speck(seed, i);
     if (luck > 0.14 + 0.75 * (u * 0.8 + v) + 0.8 * ((x - mid[0]) / wide) + 0.8 * (1 - gap) + 0.9 * ((y - mid[1]) / tall)) continue;
-    // Two lobes side by side, bent the way the heap is.
-    const a = Math.atan2(v, u) + (speck(luck, i) - 0.5) * 1.3;
-    const long = leaf * (0.75 + 0.6 * speck(i, luck));
-    const [c, d, p, q] = [-Math.sin(a) * long, Math.cos(a) * long, Math.cos(a) * long * 1.1, Math.sin(a) * long * 1.1];
-    ctx.moveTo(x - c, y - d);
-    ctx.quadraticCurveTo(x - c * 0.6 + p, y - d * 0.6 + q, x, y);
-    ctx.quadraticCurveTo(x + c * 0.6 + p, y + d * 0.6 + q, x + c, y + d);
+    sprig(ctx, x, y, Math.atan2(v, u) + (speck(luck, i) - 0.5) * 1.3, leaf * (0.75 + 0.6 * speck(i, luck)));
   }
   scratch(ctx, pal, eye, seen);
+}
+
+// Two lobes side by side, bent the way the branch is.
+function sprig(ctx, x, y, a, long) {
+  const [c, d, p, q] = [-Math.sin(a) * long, Math.cos(a) * long, Math.cos(a) * long * 1.1, Math.sin(a) * long * 1.1];
+  ctx.moveTo(x - c, y - d);
+  ctx.quadraticCurveTo(x - c * 0.6 + p, y - d * 0.6 + q, x, y);
+  ctx.quadraticCurveTo(x + c * 0.6 + p, y + d * 0.6 + q, x + c, y + d);
 }
 
 function bush(ctx, x, y, w, seed, pal, eye) {
@@ -1449,8 +1761,13 @@ function bush(ctx, x, y, w, seed, pal, eye) {
   leaves(ctx, [[-0.2, 0.36, 0.3], [0.24, 0.3, 0.26], [-0.02, 0.24, 0.24]].map(([u, v, r], i) => [x + (u + 0.12 * (speck(seed, i) - 0.5)) * w, y - v * w, r * w * (0.85 + 0.3 * speck(i, seed))]), 19, seed, pal, eye, seen);
 }
 
-// A fruit tree, small enough for a garden.
-function fruit(ctx, x, y, w, seed, pal, eye) {
+// A fruit tree, small enough for a garden: a round one, a tall one or a wide one.
+const CROWNS = [
+  [[-0.02, 1.12, 0.31], [-0.29, 0.93, 0.27], [0.28, 0.98, 0.27], [-0.14, 0.72, 0.24], [0.2, 0.7, 0.24]],
+  [[0, 1.5, 0.2], [-0.07, 1.27, 0.25], [0.1, 1.05, 0.28], [-0.12, 0.84, 0.28], [0.1, 0.68, 0.24]],
+  [[-0.04, 0.98, 0.29], [-0.44, 0.84, 0.27], [0.43, 0.87, 0.27], [-0.22, 0.7, 0.24], [0.25, 0.68, 0.24]],
+];
+function fruit(ctx, x, y, w, seed, pal, eye, form = 0) {
   const seen = eye.see(w, 5, 9);
   if (!seen || !eye.near(x, y - w * 0.8, w * 1.4)) return;
   const near = eye.see(w, 14, 28);
@@ -1477,7 +1794,7 @@ function fruit(ctx, x, y, w, seed, pal, eye) {
     }
     scratch(ctx, pal, eye, near);
   }
-  const heaps = [[-0.02, 1.12, 0.31], [-0.29, 0.93, 0.27], [0.28, 0.98, 0.27], [-0.14, 0.72, 0.24], [0.2, 0.7, 0.24]]
+  const heaps = CROWNS[form]
     .map(([u, v, r], i) => [...at(u + 0.16 * (speck(seed, i) - 0.5), v + 0.12 * (speck(i, seed) - 0.5)), r * w * (0.82 + 0.36 * speck(i, seed + 1))]);
   leaves(ctx, heaps, 31, seed, pal, eye, seen);
   if (seed % 5 < 2 || !near) return;
@@ -1501,15 +1818,11 @@ function fence(ctx, line, pal, eye, high = 0.45) {
   if (!seen) return;
   const pales = [[], [], []];
   ctx.beginPath();
-  for (let i = 2; i < line.length; i += 2) {
-    const [ax, ay, bx, by] = [line[i - 2], line[i - 1], line[i], line[i + 1]];
-    const n = 4 * Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 1.1));
-    for (const h of [0.3, 0.7]) {
-      ctx.moveTo(ax, ay - high * h);
-      ctx.lineTo(bx, by - high * h);
-    }
-    for (let j = 0; j <= n; j++) pales[j % 4 ? 1 + (j % 2) : 0].push([ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n]);
-  }
+  for (const h of [0.3, 0.7]) follow(ctx, line.map((v, i) => v - (i % 2) * high * h));
+  // So far from each other all along, however many corners there are.
+  const run = measured(line);
+  const n = 4 * Math.max(1, Math.round(run.long / 1.1));
+  for (let j = 0; j <= n; j++) pales[j % 4 ? 1 + (j % 2) : 0].push(spot(run, (j / n) * run.long));
   scratch(ctx, pal, eye, 0.8 * seen);
   for (const [i, gap] of [1.1, 0.28, 0.55].entries()) {
     const much = seen * eye.see(gap, 3, 5);
@@ -1526,19 +1839,88 @@ function fence(ctx, line, pal, eye, high = 0.45) {
   }
 }
 
-// Beds of vegetables, one behind the other, with a fence around them.
-function garden(ctx, x, y, w, seed, pal, eye) {
+// Two rails from post to post.
+function rails(ctx, line, pal, eye) {
+  const seen = eye.see(0.5, 2.2, 4.5);
+  if (!seen) return;
+  const posts = [];
+  ctx.beginPath();
+  for (let i = 2; i < line.length; i += 2) {
+    const [ax, ay, bx, by] = line.slice(i - 2);
+    const at = plane(ax, ay, bx - ax, by - ay, 0, -1);
+    const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 0.9));
+    for (let j = 0; j < n; j++) for (const h of [0.2, 0.42]) beam(ctx, at, [(j - 0.04) / n, h + 0.03 * speck(j, h), (j + 1.04) / n, h - 0.03 * speck(h, j), 0.055]);
+    for (let j = i > 2 ? 1 : 0; j <= n; j++) posts.push(at(j / n, 0));
+  }
+  for (const [a, b] of posts) ctx.rect(a - 0.045, b - 0.54, 0.09, 0.56);
+  ctx.fillStyle = tinted(pal.soft, pal.card, 0.5);
+  ctx.globalAlpha = seen;
+  ctx.fill();
+  scratch(ctx, pal, eye, seen);
+}
+
+// Hurdles of woven hazel.
+function hurdles(ctx, line, pal, eye) {
+  const seen = eye.see(0.45, 2.2, 4.5);
+  if (!seen) return;
+  const near = eye.see(0.12, 1.4, 2.6);
+  band(ctx, line.map((v, i) => v - (i % 2) * 0.42), line, tinted(pal.soft, pal.card, 0.32), seen);
+  const stakes = [];
+  ctx.beginPath();
+  for (let i = 2; i < line.length; i += 2) {
+    const [ax, ay, bx, by] = line.slice(i - 2);
+    const at = plane(ax, ay, bx - ax, by - ay, 0, -1);
+    const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 0.27));
+    for (const [j, h] of [0.42, 0.02, 0.22, 0.12, 0.32].entries()) {
+      if (j > 2 && !near) break;
+      go(ctx, at(0, h));
+      for (let k = 0; k < n; k++) bow(ctx, at((k + 0.5) / n, h + ((j + k) % 2 ? 0.05 : -0.05)), at((k + 1) / n, h));
+    }
+    for (let k = 0; k <= n; k++) stakes.push(at(k / n, 0));
+  }
+  scratch(ctx, pal, eye, seen);
+  ctx.beginPath();
+  for (const [a, b] of stakes) dash(ctx, [a, b + 0.03], [a + 0.05 * (speck(a, b) - 0.5), b - 0.5 - 0.08 * speck(b, a)]);
+  scratch(ctx, pal, eye, seen);
+}
+
+// A low wall of loose stones.
+function drystone(ctx, line, pal, eye) {
+  const seen = eye.see(0.4, 2.2, 4.5);
+  if (!seen) return;
+  const top = line.map((v, i) => v - (i % 2) * 0.38);
+  band(ctx, top, line, pal.card, seen);
+  for (let i = 2; i < line.length; i += 2) {
+    const [ax, ay, bx, by] = line.slice(i - 2);
+    const long = Math.hypot(bx - ax, by - ay);
+    courses(ctx, plane(ax, ay - 0.38, (bx - ax) / long, (by - ay) / long, 0, 1), { deep: 0.38, from: () => 0, to: () => long, step: 0.13, each: 0.24, bare: 0.7, seed: 7 * ax }, pal, eye);
+  }
+  ctx.beginPath();
+  follow(ctx, line);
+  follow(ctx, top);
+  follow(ctx, top, nib(0.4, eye));
+  for (const i of [0, line.length - 2]) dash(ctx, [line[i], line[i + 1]], [top[i], top[i + 1]]);
+  scratch(ctx, pal, eye, seen);
+}
+const FENCES = { pales: fence, rails, hurdles, drystone };
+
+// Beds of vegetables, one behind the other, with a fence around them. In hamlets there
+// are also flowers and vines.
+function garden(ctx, x, y, w, seed, pal, eye, { rows = 3, lean = 1, made = 'pales', crops = 4 } = {}) {
   const seen = eye.see(w, 9, 16);
   if (!seen || !eye.near(x + w / 2, y, w + 2)) return;
-  const deep = 3.4;
+  const deep = rows * 0.95 + 0.55;
   const near = eye.see(0.3, 2.6, 5);
-  const at = plane(x, y, 1, 0, ASIDE * 0.7, -UP);
-  fence(ctx, [...at(0, deep), ...at(w, deep)], pal, eye);
-  for (const [row, v] of [2.55, 1.6, 0.65].entries()) {
+  const at = plane(x, y, 1, 0, ASIDE * 0.7 * lean, -UP);
+  const around = FENCES[made];
+  around(ctx, [...at(0, deep), ...at(w, deep)], pal, eye);
+  const blooms = [];
+  for (let row = 0; row < rows; row++) {
+    const v = deep - 0.85 - row * 0.95;
     fill(ctx, [...at(0.15, v - 0.3), ...at(w - 0.15, v - 0.3), ...at(w - 0.15, v + 0.3), ...at(0.15, v + 0.3)], pal.shade, seen);
     if (!near) continue;
-    const crop = Math.floor(speck(seed, row) * 4);
-    const n = Math.round(w / [0.34, 0.26, 0.4, 0.42][crop]);
+    const crop = Math.floor(speck(seed, row) * crops);
+    const n = Math.round(w / [0.34, 0.26, 0.4, 0.42, 0.22, 0.36][crop]);
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const [a, b] = at(0.2 + ((i + 0.5) * (w - 0.4)) / n, v + 0.2 * (speck(i, seed + row) - 0.5));
@@ -1566,18 +1948,217 @@ function garden(ctx, x, y, w, seed, pal, eye) {
           ctx.moveTo(a - 0.11, b - k);
           ctx.quadraticCurveTo(a - 0.02, b - k - 0.16, a + 0.09, b - k - 0.04);
         }
-      } else {
+      } else if (crop === 3) {
         // Pumpkins.
         ctx.moveTo(a + 0.1, b - 0.09);
         ctx.ellipse(a, b - 0.09, 0.12, 0.09, 0, 0, 7);
         ctx.moveTo(a, b - 0.17);
         ctx.quadraticCurveTo(a + 0.05, b - 0.27, a + 0.16, b - 0.22);
+      } else if (crop === 4) {
+        // Flowers.
+        const tall = 0.24 + 0.16 * speck(seed, i);
+        ctx.moveTo(a, b);
+        ctx.quadraticCurveTo(a + 0.03, b - tall * 0.5, a, b - tall);
+        ctx.moveTo(a, b - 0.05);
+        ctx.quadraticCurveTo(a + 0.08, b - 0.06, a + 0.09, b - 0.16);
+        blooms.push([a, b - tall]);
+      } else {
+        // Vines, each on its stake.
+        ctx.moveTo(a, b);
+        ctx.lineTo(a + 0.02, b - 0.66);
+        for (const [k, s] of [[0.16, 1], [0.28, -1], [0.4, 1], [0.52, -1]]) {
+          ctx.moveTo(a, b - k);
+          ctx.quadraticCurveTo(a + s * 0.02, b - k - 0.14, a + s * 0.15, b - k - 0.07);
+          ctx.quadraticCurveTo(a + s * 0.12, b - k + 0.05, a, b - k);
+        }
       }
     }
     scratch(ctx, pal, eye, near);
   }
-  fence(ctx, [...at(0, deep), ...at(0, 0), ...at(w * 0.4, 0)], pal, eye);
-  fence(ctx, [...at(w * 0.62, 0), ...at(w, 0), ...at(w, deep)], pal, eye);
+  if (blooms.length) {
+    ctx.beginPath();
+    for (const [a, b] of blooms) {
+      ctx.moveTo(a + 0.055, b);
+      ctx.arc(a, b, 0.055, 0, 7);
+    }
+    ctx.fillStyle = pal.red;
+    ctx.globalAlpha = 0.85 * near;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  around(ctx, [...at(0, deep), ...at(0, 0), ...at(w * 0.4, 0)], pal, eye);
+  around(ctx, [...at(w * 0.62, 0), ...at(w, 0), ...at(w, deep)], pal, eye);
+}
+
+// A tree from the woods. It is smaller here, and so are its leaves. People have walked
+// the tall grass around it down.
+const SMALL = 0.6;
+function timber(ctx, { x, y, size, seed, breed }, pal, eye) {
+  if (!eye.near(x, y - 1.5 * size, 2.5 * size)) return;
+  ctx.save();
+  ctx.translate(x * (1 - SMALL), y * (1 - SMALL));
+  ctx.scale(SMALL, SMALL);
+  const { k, px, pen } = eye;
+  tree(ctx, { x, y, w: size / 0.36 / SMALL, seed, breed }, pal, Object.assign(Object.create(eye), { k: k * SMALL, px: px / SMALL, pen: pen / SMALL, zoom: 1.6, box: null }));
+  ctx.restore();
+}
+
+// A poplar, whose branches all reach up.
+function poplar(ctx, x, y, w, seed, pal, eye) {
+  const seen = eye.see(w, 5, 9);
+  if (!seen || !eye.near(x, y - w * 1.2, w * 1.6)) return;
+  const [half, tall, lean] = [0.34 * w, 2.15 * w, 0.2 * w * (speck(seed, 9) - 0.5)];
+  // Across it from -1 to 1, and up it from the lowest leaves to the top.
+  const at = (s, t) => [x + lean * t + s * half * Math.sin(Math.PI * t ** 0.62) ** 0.8, y - 0.3 * w - t * tall];
+  shaded(ctx, x, y, w * 0.6, pal, eye);
+  const trunk = [-0.15, 0.01, -0.07, -0.1, -0.05, -0.5, 0.05, -0.5, 0.06, -0.1, 0.16, 0.02, 0.02, 0.04].map((v, i) => (i % 2 ? y : x) + v * w);
+  fill(ctx, trunk, pal.land, seen);
+  outline(ctx, [trunk], pal, eye, { width: 0.4, alpha: seen });
+  const m = 11;
+  const ragged = (s, i) => at(s * (0.9 + 0.2 * speck(i, seed + s)), 1 - (i + (i && i < m ? 0.5 * (speck(seed, i + s) - 0.5) : 0)) / m);
+  const edge = [...Array.from({ length: m + 1 }, (_, i) => ragged(1, i)), ...Array.from({ length: m }, (_, i) => ragged(-1, m - 1 - i))];
+  const rim = (off) => {
+    ctx.moveTo(edge[0][0] + off, edge[0][1] + off);
+    for (let i = 1; i < edge.length; i++) {
+      const [[ax, ay], [bx, by]] = [edge[i - 1], edge[i]];
+      ctx.quadraticCurveTo((ax + bx) / 2 + (by - ay) * 0.45 + off, (ay + by) / 2 - (bx - ax) * 0.45 + off - 0.03 * w, bx + off, by + off);
+    }
+  };
+  ctx.beginPath();
+  rim(0);
+  ctx.fillStyle = pal.land;
+  ctx.globalAlpha = seen;
+  ctx.fill();
+  const side = edge.slice(0, m + 1);
+  band(ctx, side.flat(), side.flatMap((_, i) => at(0.25 + 0.3 * speck(i, seed), 1 - i / m)), pal.shade, seen);
+  ctx.beginPath();
+  rim(0);
+  rim(-nib(0.35, eye));
+  const leaf = Math.max(2.2 * eye.px * eye.dim, 0.07);
+  const many = Math.min(420, (half * tall) / (leaf * 1.35) ** 2);
+  for (let i = 0; i < many; i++) {
+    const [s, t] = [1.84 * spread(i) - 0.92, 0.03 + 0.9 * speck(seed, i)];
+    if (speck(i, seed) > 0.42 + 0.5 * s + 0.35 * (0.5 - t)) continue;
+    sprig(ctx, ...at(s, t), s * 0.7 - 1.57 + 0.5 * (speck(i, t) - 0.5), leaf * (0.75 + 0.6 * speck(t, i)));
+  }
+  scratch(ctx, pal, eye, seen);
+}
+
+// A willow. Its branches spring up, bend over and hang down in bunches: how far aside one
+// begins, how high, how wide it is and how long. Each hangs before the ones named sooner.
+const BUNCHES = [[-0.48, 1, 0.23, 0.74], [0.49, 0.96, 0.24, 0.7], [0.02, 1.44, 0.34, 1], [-0.28, 1.24, 0.27, 0.9], [0.32, 1.19, 0.28, 0.92], [0.05, 1, 0.24, 0.64]];
+function willow(ctx, x, y, w, seed, pal, eye) {
+  const seen = eye.see(w, 5, 9);
+  if (!seen || !eye.near(x, y - w * 0.8, w * 1.4)) return;
+  shaded(ctx, x, y, w * 0.8, pal, eye);
+  const at = (list) => list.map((v, i) => (i % 2 ? y : x) + v * w);
+  const trunk = at([-0.19, 0.01, -0.09, -0.12, -0.08, -0.6, 0.1, -0.6, 0.08, -0.12, 0.2, 0.02, 0.04, 0.04]);
+  fill(ctx, trunk, pal.land, seen);
+  fill(ctx, at([-0.08, -0.6, -0.08, -0.34, 0.03, -0.26, 0.04, 0.02, 0.18, 0.02, 0.08, -0.12, 0.1, -0.6]), pal.shade, seen);
+  outline(ctx, [trunk], pal, eye, { width: 0.4, alpha: seen });
+  ctx.beginPath();
+  for (const [u, v, long] of [[0.05, -0.04, 0.3], [0.02, -0.16, 0.24], [-0.04, -0.03, 0.14], [0.065, -0.2, 0.2], [-0.05, -0.26, 0.12]]) follow(ctx, at([u * 1.5, v, u, v - long * 0.5, u * 0.9, v - long]));
+  scratch(ctx, pal, eye, eye.see(w, 24, 40));
+  for (const [i, [aside, up, half, long]] of BUNCHES.entries()) {
+    const off = (n) => speck(seed + n, i) - 0.5;
+    const [mid, top] = [x + (aside + 0.1 * off(1)) * w, y - (up + 0.12 * off(2)) * w];
+    const [wide, low] = [half * (1 + 0.24 * off(3)) * w, long * (1 + 0.16 * off(4)) * w];
+    // One branch, from -1 on the left to 1 on the right: where it begins, bends and ends.
+    const branch = (t, far = 1) => [[mid + 0.25 * t * wide, top], [mid + 1.15 * t * wide, top + 0.05 * low], [mid + t * wide, top + low * far * (1 - 0.16 * t * t)]];
+    const mass = (from, color) => {
+      ctx.beginPath();
+      const [first, last] = [branch(from, 0.8), branch(1, 0.8)];
+      go(ctx, first[0]);
+      bow(ctx, first[1], first[2]);
+      for (let n = 1; n < 8; n++) on(ctx, branch(from + ((1 - from) * n) / 8, n % 2 ? 0.86 : 0.76)[2]);
+      on(ctx, last[2]);
+      bow(ctx, last[1], last[0]);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = seen;
+      ctx.fill();
+    };
+    mass(-1, pal.land);
+    mass(0.1, pal.shade);
+    ctx.beginPath();
+    for (const t of [-1, 1]) {
+      const [a, b, c] = branch(t, 0.9);
+      go(ctx, a);
+      bow(ctx, b, c);
+    }
+    // On the side of the light one sees little more than their ends.
+    const many = Math.min(40, (2 * wide * eye.k) / 1.25 / eye.dim);
+    for (let n = 0; n < many; n++) {
+      const t = 1.9 * spread(n) - 0.95;
+      const luck = speck(seed + i, n);
+      if (luck > 0.68 + 0.3 * t) continue;
+      const [a, b, c] = branch(t, 0.68 + 0.36 * speck(n, seed + i));
+      const s = Math.max(0, 0.45 - 0.55 * t) * (0.5 + luck);
+      const between = (p, q) => [mix(p[0], q[0], s), mix(p[1], q[1], s)];
+      go(ctx, between(between(a, b), between(b, c)));
+      bow(ctx, between(b, c), c);
+    }
+    scratch(ctx, pal, eye, seen);
+  }
+}
+
+// A pond with reeds on its far side.
+function pond(ctx, { x, y, wide, deep, seed, turn }, pal, eye) {
+  const seen = eye.see(wide, 5, 10);
+  if (!seen) return;
+  const shore = Array.from({ length: 25 }, (_, i) => (i * Math.PI) / 12).flatMap((a) => {
+    const far = 0.92 + 0.06 * Math.sin(a * 3 + seed) + 0.04 * Math.sin(a * 5 + 2 * seed);
+    return [x + Math.cos(a) * wide * far, y + Math.sin(a) * deep * far];
+  });
+  ctx.beginPath();
+  follow(ctx, shore);
+  ctx.fillStyle = tinted(pal.river, pal.land, 0.85);
+  ctx.globalAlpha = seen;
+  ctx.fill();
+  follow(ctx, shore.slice(24), nib(0.5, eye));
+  for (let i = 0; i < 9; i++) {
+    const [a, b] = [x + (1.3 * speck(seed, i) - 0.75) * wide, y + (1.3 * spread(i) - 0.62) * deep];
+    dash(ctx, [a, b], [a + (0.12 + 0.16 * speck(i, seed)) * wide, b]);
+  }
+  for (let i = 0; i < 11; i++) reed(ctx, x - turn * (0.28 + 0.055 * i) * wide, y - (0.86 - 0.055 * i + 0.14 * speck(i, 4)) * deep, seed, i);
+  scratch(ctx, pal, eye, seen);
+}
+
+function reed(ctx, x, y, seed, i) {
+  const tall = 0.35 + 0.35 * speck(seed, i + 20);
+  go(ctx, [x, y]);
+  bow(ctx, [x, y - tall * 0.7], [x + 0.22 * (speck(i, seed) - 0.5), y - tall]);
+}
+
+// The stones a granary stands on, so that no mouse comes in.
+function stilts(ctx, { x, y, r, turn, long, grow }, pal, eye) {
+  const back = [turn * ASIDE * long, -UP * long];
+  const under = [x - r, y, x + r, y, x + r + Math.max(0, back[0]), y + (turn > 0 ? back[1] : 0), x + r, y + 0.26, x - r, y + 0.26, x - r + Math.min(0, back[0]), y + (turn < 0 ? back[1] : 0)];
+  fill(ctx, under, tinted(pal.shade, pal.land, 2), grow);
+  const far = x + turn * (r - 0.1) + back[0];
+  const feet = [[far, y + back[1]], [x - r + 0.14, y], [x, y], [x + r - 0.14, y]].map(([a, b]) => [a - 0.09, b + 0.34, a - 0.06, b + 0.1, a - 0.18, b + 0.07, a - 0.12, b - 0.03, a + 0.12, b - 0.03, a + 0.18, b + 0.07, a + 0.06, b + 0.1, a + 0.09, b + 0.34]);
+  for (const f of feet) fill(ctx, f, pal.card, grow);
+  outline(ctx, feet, pal, eye, { width: 0.35, alpha: grow });
+}
+
+// A round tower for doves.
+function dovecote(ctx, { x, y, grow, seed }, pal, eye) {
+  const foot = y - 0.38;
+  shaded(ctx, x + 0.4, y, 0.9, pal, eye);
+  tower(ctx, x, foot, { w: 0.6, h: 1.85, hat: 1, grow }, pal, eye);
+  const seen = eye.see(0.2, 1.5, 3);
+  if (!seen) return;
+  const round = (u, v) => [x + Math.sin(u) * 0.6, foot - 1.85 + v + 0.24 * Math.cos(u)];
+  for (const [row, v] of [0.5, 0.9].entries()) {
+    ctx.beginPath();
+    for (let u = -0.95 + row * 0.22; u < 1; u += 0.44) arch(ctx, (p, q) => round(u + p, v - q), -0.11, 0, 0.22, 0.24, 0);
+    ctx.fillStyle = black(pal);
+    ctx.globalAlpha = 0.8 * seen;
+    ctx.fill();
+    follow(ctx, [-1.3, -0.65, 0, 0.65, 1.3].flatMap((u) => round(u, v + 0.05)));
+    scratch(ctx, pal, eye, seen);
+  }
+  for (const [i, u] of [-0.7, 0.35, 0.8].entries()) if (speck(seed, i) < 0.7) put(ctx, THINGS.pigeon, ...round(u, i % 2 ? 0.5 : 0.92), pal, eye, { turn: i % 2 ? 1 : -1 });
+  birds(ctx, x + 0.8, foot - 3.1, 3, seed, pal, eye);
 }
 
 // A few birds in the air.
@@ -1839,7 +2420,7 @@ function tower(ctx, x, y, { w = 0.9, h = 3, hat = 2, lit = false, grow = 1, open
   if (open) return crown(ctx, x, y - h, w + 0.16, grow, pal, eye);
   const brim = w + 0.28;
   const cone = [x - brim, y - h + 0.12, x, y - h - hat, x + brim, y - h + 0.12, x + brim * 0.5, y - h + 0.36, x - brim * 0.5, y - h + 0.36];
-  fill(ctx, cone, mix(pal.red, pal.land, 0.66), grow);
+  fill(ctx, cone, tinted(pal.red, pal.land, 0.66), grow);
   for (const t of [0.1, 0.5]) fill(ctx, [x, y - h - hat, x + brim, y - h + 0.12, x + brim * 0.5, y - h + 0.36, x + brim * t, y - h + 0.38], pal.shade, 0.75 * grow);
   const tall = hat + 0.3;
   courses(ctx, (u, v) => [x + (u * brim * v) / tall, y - h - hat + v + 0.26 * Math.sqrt(1 - u * u) * (v / tall)], { deep: tall, from: () => -1, to: () => 1, step: 0.28, each: 0.22, bare: 0.4, seed: 3 + x }, pal, eye);
@@ -1869,7 +2450,7 @@ function crown(ctx, x, y, w, grow, pal, eye) {
   };
   const foot = (from) => Array.from({ length: 9 }, (_, i) => tooth(from + (i * Math.PI) / 8, 0)).flat();
   const [far, near, low] = [wall(Math.PI / 2), wall(-Math.PI / 2), foot(-Math.PI / 2)];
-  band(ctx, far, foot(Math.PI / 2), mix(pal.shade, pal.card, 2), grow);
+  band(ctx, far, foot(Math.PI / 2), tinted(pal.shade, pal.card, 2), grow);
   band(ctx, near, low, pal.card, grow);
   band(ctx, near.slice(high > 0.55 ? 26 : 8), low.slice(8), pal.shade, grow);
   ctx.beginPath();
@@ -1884,7 +2465,7 @@ function steeple(ctx, { x, y, lit, seed, grow }, pal, eye) {
   const [foot, top] = [y + 0.8, y - 4.6];
   const body = [x - 1, foot, x - 1, top, x + 1, top, x + 1, foot];
   const flank = [x + 1, foot, x + 1, top, x + 1.55, top - 0.27, x + 1.55, foot - 0.27];
-  fill(ctx, flank, mix(pal.shade, pal.land, 1.8), grow);
+  fill(ctx, flank, tinted(pal.shade, pal.land, 1.8), grow);
   hatching(ctx, 5.2, 2.8, 0.6 * eye.see(1, 5, 9), pal, eye, (u) => follow(ctx, [x + 1, foot - u, x + 1.55, foot - u - 0.27]));
   outline(ctx, [flank], pal, eye, { alpha: grow });
   fill(ctx, body, pal.land);
@@ -1930,7 +2511,7 @@ function steeple(ctx, { x, y, lit, seed, grow }, pal, eye) {
   const spire = [x - 1.3, top, x, top - 4.8, x + 1.3, top];
   fill(ctx, spire, pal.red);
   const dark = [x + 0.45, top, x, top - 4.8, x + 1.3 + 0.35 * grow, top - 0.2 * grow, x + 1.3, top];
-  fill(ctx, dark, mix(pal.ink, pal.red, 0.3), grow);
+  fill(ctx, dark, tinted(pal.ink, pal.red, 0.3), grow);
   courses(ctx, (u, v) => [x + u, top - 4.8 + v], { deep: 4.8, from: (v) => -v * 0.27, to: (v) => v * 0.29, step: 0.28, each: 0.22, bare: 0.3, seed: 8 }, pal, eye);
   outline(ctx, [spire], pal, eye);
   outline(ctx, [dark], pal, eye, { width: 0.4, alpha: grow });
@@ -2007,7 +2588,7 @@ function gate(ctx, { x, y, lit, grow, seed }, pal, eye) {
     scratch(ctx, pal, eye, stones);
   }
   hole();
-  ctx.fillStyle = mix(pal.ink, pal.land, 0.85);
+  ctx.fillStyle = tinted(pal.ink, pal.land, 0.85);
   ctx.globalAlpha = seen;
   ctx.fill();
   if (stones) {
@@ -2021,7 +2602,7 @@ function gate(ctx, { x, y, lit, grow, seed }, pal, eye) {
     ctx.stroke();
     for (const s of [-1, 1]) {
       const leaf = [...at(s * 0.6, 0), ...at(s * 0.6, 1.3), ...at(s * 0.38, 1.12), ...at(s * 0.38, 0.12)];
-      fill(ctx, leaf, mix(pal.soft, pal.card, 0.85), stones);
+      fill(ctx, leaf, tinted(pal.soft, pal.card, 0.85), stones);
       outline(ctx, [leaf], pal, eye, { width: 0.35, alpha: stones });
     }
   }
@@ -2034,7 +2615,7 @@ function gate(ctx, { x, y, lit, grow, seed }, pal, eye) {
   ctx.fill();
   scratch(ctx, pal, eye, seen);
   const roof = [x - 1.05, y - 2.9, x - 0.6, y - 4, x + 0.6, y - 4, x + 1.05, y - 2.9];
-  fill(ctx, roof, mix(pal.red, pal.land, 0.66), grow);
+  fill(ctx, roof, tinted(pal.red, pal.land, 0.66), grow);
   courses(ctx, (u, v) => [x + u, y - 4 + v], { deep: 1.1, from: (v) => -0.6 - v * 0.41, to: (v) => 0.6 + v * 0.41, step: 0.27, each: 0.24, bare: 0.4, seed: 5 }, pal, eye);
   outline(ctx, [roof], pal, eye, { alpha: grow });
 }
@@ -2073,7 +2654,7 @@ function streets(ctx, { x, y, wide, deep, walled, own }, { square: [a, b], room 
   };
   ctx.lineCap = 'butt';
   path();
-  ctx.strokeStyle = ctx.fillStyle = mix(pal.road, pal.land, 0.13);
+  ctx.strokeStyle = ctx.fillStyle = tinted(pal.road, pal.land, 0.13);
   ctx.lineWidth = 0.95;
   ctx.globalAlpha = seen;
   ctx.stroke();
@@ -2111,7 +2692,7 @@ const YARDS = {
   church: ['bush'],
 };
 // How wide to each side and how tall these are.
-const ROOM = { well: [0.7, 1.6], stall: [1.1, 1.5], cart: [1.3, 1.2], hay: [0.8, 1.7], logs: [0.75, 0.6], washing: [1.4, 1.2], bush: [0.7, 0.8], tree: [0.9, 2.6], bench: [0.65, 0.3], trough: [0.6, 0.4], sacks: [0.45, 0.5], barrel: [0.3, 0.6], block: [0.35, 0.7], skep: [0.4, 0.8], dog: [0.35, 0.4], hen: [0.2, 0.3], goose: [0.3, 0.6], cat: [0.2, 0.3], pig: [0.5, 0.5] };
+const ROOM = { well: [0.7, 1.6], stall: [1.1, 1.5], cart: [1.3, 1.2], hay: [0.8, 1.7], logs: [0.75, 0.6], washing: [1.4, 1.2], bush: [0.7, 0.8], tree: [0.9, 2.6], bench: [0.65, 0.3], trough: [0.6, 0.4], sacks: [0.45, 0.5], barrel: [0.3, 0.6], block: [0.35, 0.7], skep: [0.4, 0.8], dog: [0.35, 0.4], hen: [0.2, 0.3], goose: [0.3, 0.6], cat: [0.2, 0.3], pig: [0.5, 0.5], duck: [0.3, 0.3], horse: [0.9, 1.45], foal: [0.55, 0.9], cow: [0.8, 1.25], calf: [0.5, 0.75], sheep: [0.5, 0.7], lamb: [0.3, 0.4], anvil: [0.4, 0.5], nets: [1.15, 1.55], boat: [1.1, 0.6], keel: [1.25, 0.8], rack: [0.95, 1.4], baskets: [0.55, 0.5], casks: [0.75, 1], table: [1, 0.95], wheel: [0.42, 0.85], frame: [1.2, 1.15], sawbuck: [0.85, 1.15], stack: [0.95, 1.2], trunk: [1.2, 0.55], stump: [0.35, 0.35], grindstone: [0.45, 0.85], millstone: [0.5, 0.85], scarecrow: [0.65, 1.45], oven: [0.7, 1.2], shelter: [1.2, 1.5], wagon: [1.25, 1.6], bell: [0.7, 1.95], maypole: [1.35, 3.6], plough: [1, 0.75], sweep: [1.1, 2], shrine: [0.4, 1.95], column: [0.65, 2.2], pins: [1, 0.5], hearth: [1, 1.7], rear: [1, 1.3], canopy: [1.4, 1.9], booth: [1.1, 1.5], plank: [0.1, 0.5], gardener: [0.7, 1.2], monk: [0.3, 1.2] };
 
 // Tufts, pebbles and scratches on the bare ground inside the walls.
 function yard(ctx, { x, y, size, wide, deep, seed }, pal, eye) {
@@ -2151,7 +2732,7 @@ function middle({ x, y, wide, deep }, houses) {
 }
 
 // Where everything in a town stands. It is the same at every zoom.
-function plan({ x, y, size, wide, deep, walled, own }, houses, { square: [a, b], room }) {
+function plan({ x, y, size, wide, deep, walled, own }, houses, { square: [a, b] }) {
   const roll = dice(own + 11);
   const out = [];
   const inside = (u, v, far) => Math.hypot((u - x) / wide, (v - y) / deep) < far;
@@ -2228,23 +2809,36 @@ function plan({ x, y, size, wide, deep, walled, own }, houses, { square: [a, b],
 }
 
 const GARDEN = 2.7; // how wide a garden is
-const PEOPLE = { person: 1.1, child: 0.75, guard: 1.1, juggler: 1.1 };
+const PEOPLE = { child, guard, juggler, smith, hewer, shepherd, carrier, gardener, fellow, monk };
+const YOUNG = { foal: 'horse', calf: 'cow', lamb: 'sheep' };
 
 function thing(ctx, t, pal, eye) {
-  const { what, x, y, seed, turn, size = 1 } = t;
-  if (what === 'tree') fruit(ctx, x, y, size, seed, pal, eye);
+  const { what, x, y, seed, turn, size = 1, scale = 1 } = t;
+  if (what === 'tree') fruit(ctx, x, y, size, seed, pal, eye, t.form);
+  else if (what === 'timber') timber(ctx, t, pal, eye);
+  else if (what === 'poplar') poplar(ctx, x, y, size, seed, pal, eye);
+  else if (what === 'willow') willow(ctx, x, y, size, seed, pal, eye);
   else if (what === 'bush') bush(ctx, x, y, 1 + 0.6 * speck(seed, 3), seed, pal, eye);
-  else if (what === 'garden') garden(ctx, x, y, GARDEN, seed, pal, eye);
-  else if (PEOPLE[what]) put(ctx, what === 'person' ? someone(seed) : { child, guard, juggler }[what], x, y, pal, eye, { size: PEOPLE[what], turn, shadow: 0.5 });
-  else put(ctx, THINGS[what], x, y, pal, eye, { turn, shadow: ROOM[what]?.[0] ?? 0.4 });
+  else if (what === 'garden') garden(ctx, t.wide ? x - t.wide / 2 - t.lean * (0.2 * t.rows + 0.1) : x, y, t.wide ?? GARDEN, seed, pal, eye, t);
+  else if (what === 'pond') pond(ctx, t, pal, eye);
+  else if (what === 'railing') for (const l of t.lines) FENCES[t.made](ctx, l.map((v, i) => v + (i % 2 ? y : x)), pal, eye);
+  else if (what === 'person' || PEOPLE[what]) put(ctx, PEOPLE[what] ?? someone(seed), x, y, pal, eye, { size: what === 'child' ? 0.75 : 1.1, turn, shadow: 0.5 });
+  else put(ctx, THINGS[YOUNG[what] ?? what], x, y, pal, eye, { size: YOUNG[what] ? 0.6 : scale, turn, shadow: ROOM[what]?.[0] ?? 0.4, high: ROOM[what]?.[1] });
+}
+
+// Whether all of it stands on land, if somebody knows where that is.
+function firm({ what, x, y, wide = GARDEN, lines }, dry) {
+  if (!dry) return true;
+  const half = what === 'garden' ? wide / 2 : lines ? Math.max(...lines.flat().filter((_, i) => i % 2 === 0).map(Math.abs)) : ROOM[what]?.[0] ?? 0.2;
+  return dry(x, y, half);
 }
 
 // Who can be found on a roof, in some towns.
 const FINDS = [
   (ctx, o, pal, eye) => o.stack && put(ctx, THINGS.nest, ...smokestack(o), pal, eye, { size: 0.9, turn: o.side }),
-  (ctx, o, pal, eye) => put(ctx, THINGS.cat, ...ridge(o, o.long * 0.85), pal, eye, { turn: o.side }),
+  (ctx, o, pal, eye) => put(ctx, THINGS.cat, ...ridge(o, crest(o) * (o.stack * o.long > crest(o) / 2 ? 0.12 : 0.88)), pal, eye, { turn: o.side }),
   (ctx, o, pal, eye) => {
-    for (let i = 0; i < 5; i++) if (i !== 2) put(ctx, THINGS.pigeon, ...ridge(o, o.long * (0.2 + 0.12 * i)), pal, eye, { turn: i % 3 ? 1 : -1 });
+    for (const [i, u] of [0.1, 0.65, 1.6, 2.1, 2.6, 3.5].entries()) if (u < crest(o) && (!o.stack || Math.abs(u - o.stack * o.long) > 0.65)) put(ctx, THINGS.pigeon, ...ridge(o, u), pal, eye, { turn: i % 3 ? 1 : -1 });
   },
   roofer,
 ];
@@ -2263,11 +2857,13 @@ function roofer(ctx, o, pal, eye) {
   ctx.globalAlpha = seen;
   ctx.fill();
   scratch(ctx, pal, eye, seen);
-  put(ctx, someone(o.seed * 2 + 1), ...at(0.5, 0.66), pal, eye, { turn: -o.turn });
+  put(ctx, smith, ...at(0.5, 0.66), pal, eye, { turn: -o.turn });
 }
 
 // A house with all that belongs to it. The part further back is drawn sooner.
 function build(list, o, pal, ctx, eye) {
+  if (o.kind === 'dovecote') return list.push([o.y, () => dovecote(ctx, o, pal, eye)]);
+  if (o.kind === 'granary') list.push([o.y - o.long * UP, () => stilts(ctx, o, pal, eye)]);
   list.push([o.y - o.long * UP * 0.5, () => {
     if (o.stack && o.behind) chimney(ctx, o, pal, eye);
     side(ctx, o, pal, eye);
@@ -2280,30 +2876,28 @@ function build(list, o, pal, ctx, eye) {
   if (o.sign !== undefined) list.push([o.y, () => put(ctx, sign(o.sign), o.x - o.turn * (o.r + 0.02), o.y - o.high * 0.94, pal, eye, { size: 0.9, turn: -o.turn })]);
 }
 
-export function town(ctx, { x, y, size, name, path = name, lit }, pal, eye) {
-  if (!eye.near(x, y, 17)) return;
+// Where the houses of a town stand, from the back to the front.
+function spotsOf({ x, y, size, name }) {
   const roll = dice(name);
-  const [wide, deep] = [size * 3.5, size * 1.75];
   const spots = [];
   for (let i = 0; i < Math.round(size * 2.3); i++) {
     const [a, far] = [roll() * 6.3, Math.sqrt(roll()) * 0.86];
-    spots.push([x + Math.cos(a) * far * wide, y + Math.sin(a) * far * deep, 1.35 + roll() * 0.75, i]);
+    spots.push([x + Math.cos(a) * far * size * 3.5, y + Math.sin(a) * far * size * 1.75, 1.35 + roll() * 0.75, i]);
   }
-  spots.sort((p, q) => p[1] - q[1]);
-  const own = hash(path);
-  const grow = grown(eye);
-  const place = { x, y, size, wide, deep, lit, own, grow, walled: size > 2.9, church: size > 2.1, seed: own % 997 };
-  if (!grow) return afar(ctx, place, spots, pal, eye);
+  return spots.sort((p, q) => p[1] - q[1]);
+}
+const CHURCH = 2.1; // how large a town is that has one
+const WALLED = 2.9;
+
+// The houses themselves, and the church as the last of them.
+function housesOf({ x, y, size, own, lit, grow }, spots) {
+  const [wide, deep] = [size * 3.5, size * 1.75];
   const kinds = ['cottage', 'townhouse', 'workshop', 'inn', 'barn', 'merchant', 'lodge', 'townhouse'];
   const houses = spots.map(([a, b, r, i]) => {
     const seed = (own + i * 7919) >>> 0;
     return home(a, b, r, seed, pick(kinds, dice(seed + 1)()), { turn: a < x + wide * 0.45 ? 1 : -1, lit, grow });
   });
-  const list = [];
-  if (place.church) {
-    houses.push(home(x + 2.4, y + 0.8, 1.7, own + 77, 'church', { long: 4, lit, grow }));
-    list.push([y + 0.8, () => steeple(ctx, place, pal, eye)]);
-  }
+  if (size > CHURCH) houses.push(home(x + 2.4, y + 0.8, 1.7, own + 77, 'church', { long: 4, lit, grow }));
   // Where there is room, a house has a wing.
   for (const o of houses) {
     if (o.kind === 'church' || o.kind === 'cottage' || o.luck < 0.3) continue;
@@ -2311,6 +2905,58 @@ export function town(ctx, { x, y, size, name, path = name, lit }, pal, eye) {
     if (Math.hypot((far - x) / wide, (o.y - y) / deep) > 0.88) continue;
     if (houses.every((q) => q === o || Math.abs(q.x - far) > q.r * 1.2 + 1.4 || q.y < o.y - 2 || q.y > o.y + 3)) o.wing = w;
   }
+  return houses;
+}
+
+// The outlines of all that stands in a town or a hamlet, for whatever passes behind it.
+// Each has its foot on the ground at some height of the sheet.
+export function outlines({ type, x, y, size, name, path = name, trade, side }) {
+  const own = hash(path);
+  const out = [];
+  const house = (o) => {
+    const [s, a, b] = [o.turn, o.turn * ASIDE * o.long, UP * o.long];
+    const back = o.roof === 'hip' ? 0.62 * o.r : 0;
+    out.push({ foot: o.y, line: [
+      o.x - s * o.r, o.y, o.x - s * 1.12 * o.r, o.y - o.high, o.x, o.y - o.top, o.x + a - s * ASIDE * back, o.y - o.top - b + UP * back,
+      o.x + a + s * 1.12 * o.r, o.y - o.high - b, o.x + a + s * o.r, o.y - b, o.x + s * o.r, o.y,
+    ] });
+    if (!o.wing) return;
+    const [p, q, foot] = [o.x - s * o.r, o.x - s * (o.r + o.wing), o.y - UP * 1.1];
+    out.push({ foot, line: [p, foot, p, foot - 0.88 * o.high - 0.85 * o.r, q, foot - 0.88 * o.high - 0.85 * o.r, q, foot] });
+  };
+  // A tower as it is drawn by tower().
+  const turret = (u, v, w, h, hat, brim = w + 0.28) => out.push({ foot: v + 0.5, line: [u - w, v + 0.5, u - w, v - h, u - brim, v - h, ...(hat ? [u, v - h - hat] : [u - brim, v - h - 0.7, u + brim, v - h - 0.7]), u + brim, v - h, u + w, v - h, u + w, v + 0.5] });
+  if (type === 'hamlet') {
+    for (const o of settle(own, side ?? (own % 2 ? 1 : -1), TRADES[trade] ? trade : pick(Object.keys(TRADES), dice(own)())).houses) {
+      if (o.kind === 'dovecote') turret(x + o.x, y + o.y - 0.38, 0.6, 1.85, 1);
+      else house({ ...o, x: x + o.x, y: y + o.y });
+    }
+    return out;
+  }
+  housesOf({ x, y, size, own }, spotsOf({ x, y, size, name })).forEach(house);
+  if (size > CHURCH) out.push({ foot: y + 0.8, line: [x - 1, y + 0.8, x - 1, y - 4.6, x - 1.3, y - 4.6, x, y - 9.4, x + 1.3, y - 4.6, x + 1.55, y - 4.9, x + 1.55, y + 0.5] });
+  if (size <= WALLED) return out;
+  const [wide, deep] = [size * 3.5, size * 1.75];
+  for (const [u, v] of [[-1, 0], [1, 0], [Math.cos(1.35 * Math.PI), Math.sin(1.35 * Math.PI)], [Math.cos(1.65 * Math.PI), Math.sin(1.65 * Math.PI)]]) turret(x + u * wide, y + v * deep, 0.9, 3, own % 4 === 3 ? 0 : 2);
+  // The wall at the back, piece by piece, as its foot is not at one height.
+  for (let i = 0; i < 16; i++) {
+    const [[a, b], [c, d]] = [i, i + 1].map((n) => [x - Math.cos((Math.PI * n) / 16) * wide, y - Math.sin((Math.PI * n) / 16) * deep]);
+    out.push({ foot: Math.max(b, d), line: [a, b, a, b - WALK - TOOTH, c, d - WALK - TOOTH, c, d] });
+  }
+  return out;
+}
+
+export function town(ctx, { x, y, size, name, path = name, lit, dry }, pal, eye) {
+  if (!eye.near(x, y, 17)) return;
+  const spots = spotsOf({ x, y, size, name });
+  const own = hash(path);
+  const grow = grown(eye);
+  const place = { x, y, size, wide: size * 3.5, deep: size * 1.75, lit, own, grow, walled: size > WALLED, church: size > CHURCH, seed: own % 997 };
+  if (!grow) return afar(ctx, place, spots, pal, eye);
+  const { wide, deep } = place;
+  const houses = housesOf(place, spots);
+  const list = [];
+  if (place.church) list.push([y + 0.8, () => steeple(ctx, place, pal, eye)]);
   const [host, guest] = [0, 1].map((i) => houses[Math.floor(speck(own, 7 + i) * spots.length)]);
   if (own % 2) host.find = pick(FINDS, speck(own, 9));
   if (own % 3 && guest !== host) guest.find = pick(FINDS, speck(own, 10));
@@ -2336,7 +2982,7 @@ export function town(ctx, { x, y, size, name, path = name, lit }, pal, eye) {
     const ways = houses.map((o) => [o.x + o.side * 0.6 * o.r, o.y]);
     if (place.walled) ways.push([x, y + deep]);
     streets(ctx, place, core, ways, trodden, pal, eye);
-    if (eye.see(2.4, 5)) for (const t of plan(place, houses, core)) list.push([t.y, () => thing(ctx, t, pal, eye)]);
+    if (eye.see(2.4, 5)) for (const t of plan(place, houses, core)) if (firm(t, dry)) list.push([t.y, () => thing(ctx, t, pal, eye)]);
   }
   const stand = (a, up, out) => [x + Math.cos(a * Math.PI) * (wide + out), y + Math.sin(a * Math.PI) * (deep + out / 2) - up];
   if (place.walled) {
@@ -2355,32 +3001,358 @@ export function town(ctx, { x, y, size, name, path = name, lit }, pal, eye) {
   for (const s of [-1, 1]) put(ctx, guard, x + s * 1.15, y + deep + 0.95, pal, eye, { size: 1.1, turn: s, shadow: 0.5 });
 }
 
-// What the people of a hamlet live from: the two houses, and what stands
-// around them.
-const TRADES = [
-  // Neighbors with a garden.
-  { homes: ['cottage', 'lodge'], things: [['garden', -5, 1.9], ['tree', 0.1, -1.3], ['washing', 4.2, 1.5], ['person', 2.9, 1.9], ['hen', 0.2, 1.3], ['hen', -0.4, 1.7], ['bench', -0.3, 0], ['bush', -3.9, -0.6]] },
-  { homes: ['townhouse', 'cottage'], things: [['garden', 2.4, 2], ['tree', -4.7, 0.2], ['tree', 0.2, -1.4], ['person', -0.4, 1.4], ['child', 0.3, 1.5], ['dog', -1.2, 1.5], ['skep', -3.6, 0.7], ['bush', 0.1, 0.3]] },
-  // A farm.
-  { homes: ['barn', 'cottage'], long: [3, 0], things: [['hay', -4.5, 1.3], ['hay', -5.3, 0.5], ['cart', -2.2, 1.7], ['trough', 3.9, 1.1], ['pig', 3.6, 1.8], ['pig', 4.9, 1.6], ['hen', 0.2, 1.2], ['hen', 0.7, 1.7], ['hen', -0.4, 1.8], ['person', 2.7, 1.7], ['tree', 0.4, -1.6]] },
-  { homes: ['cottage', 'barn'], long: [0, 2.6], things: [['hay', 4.7, 1.6], ['horse', -3.9, 1.7], ['trough', -4.8, 1.3], ['person', -2.6, 1.8], ['goose', 0, 1.5], ['goose', 0.6, 1.7], ['goose', -0.6, 1.8], ['tree', -4.8, -0.5], ['logs', 0.1, 0.1]] },
-  // A fisherman, with his boat out of the water.
-  { homes: ['cottage', 'workshop'], sign: 4, things: [['nets', -4.1, 1.2], ['boat', 4, 1.7], ['nets', 4.6, 0.3], ['barrel', -2.3, 0.85], ['barrel', -2.65, 1], ['person', -2.4, 1.6], ['cat', 0.1, 1.3], ['bush', -4.2, -0.8]] },
-  // A smith, who works under an open roof.
-  { homes: ['workshop', 'cottage'], sign: 2, forge: true, things: [['anvil', -3.5, 0.2], ['person', -3, 0.3], ['horse', -3.6, 1.7], ['trough', 0, 1.4], ['barrel', -4.7, 0.1], ['logs', 3.9, 1.3], ['person', 3, 1.8], ['tree', 4.4, -0.7]] },
-  // A miller by a brook.
-  { homes: ['workshop', 'lodge'], brook: true, things: [['sacks', 0, 0.2], ['person', 0.2, 1.1], ['cart', 4.2, 1.7], ['tree', 4.7, -0.4], ['goose', -4.7, 1.5], ['bush', 0.2, -0.9]] },
-  // A shepherd.
-  { homes: ['cottage', 'barn'], fold: true, things: [['sheep', -4.3, 1.1], ['sheep', -3, 1], ['sheep', -3.7, 1.5], ['sheep', 3.6, 1.7], ['sheep', 4.7, 1.2], ['dog', 2.7, 1.6], ['person', -1.5, 1.6], ['tree', 0.3, -1.4]] },
-  // A woodcutter.
-  { homes: ['lodge', 'cottage'], things: [['logs', -4.2, 1.1], ['logs', -4.7, 1.8], ['logs', 4.1, 1.3], ['block', 0, 1.6], ['person', -0.7, 1.6], ['tree', -4.8, -0.3], ['tree', 0.3, -1.4], ['bush', 4.4, -0.2], ['dog', 1.2, 1.7]] },
-  // A beekeeper in an orchard.
-  { homes: ['cottage', 'cottage'], things: [['skep', -4.8, 1.2], ['skep', -3.9, 1], ['skep', -3, 1.2], ['tree', -4.4, -0.4], ['tree', 0.2, -1.3], ['tree', 4.6, 0.3], ['tree', 4.1, 1.9], ['person', -1.8, 1.6], ['bench', 0, 0.3]] },
-  // A chapel.
-  { homes: ['lodge', 'chapel'], things: [['grave', 3.3, 1.5], ['grave', 4.1, 1.2], ['grave', 4.8, 1.6], ['grave', 4, 1.9], ['cross', -3.7, 1.4], ['tree', 4.9, -0.3], ['person', -0.1, 1.5], ['bush', -4.3, 0], ['bench', -0.2, 0]] },
-];
+// Things that stand together in a hamlet. Each says how far it reaches to both sides,
+// up the sheet and to the back, and what it is made of: [what, aside, down, more].
+const some = (roll, least, most) => least + Math.floor(roll() * (most - least + 1));
+const row = (roll, what, many, w, d = 0, more = {}) => Array.from({ length: many }, (_, i) => [what, (((i + 0.3 + 0.4 * roll()) / many) * 2 - 1) * w, -d * roll(), { ...more }]);
 
-export function hamlet(ctx, { x, y, path }, pal, eye) {
+// Both halves of a fence around a yard, behind what is in it and before, with a gap to
+// go in and out.
+function ring(roll, w, d, made) {
+  const round = roll() < 0.5;
+  const spot = (t) => {
+    const a = t * Math.PI;
+    if (round) return [Math.cos(a) * w, (Math.sin(a) - 1) * 0.5 * d];
+    const [u, v] = [Math.cos(a), Math.sin(a)].map((k) => Math.max(-1, Math.min(1, k * 1.42)));
+    return [u * (w - 0.3) + v * -0.3, (v - 1) * 0.5 * d];
+  };
+  const line = (from, to, n) => Array.from({ length: n + 1 }, (_, i) => spot(from + ((to - from) * i) / n)).flat();
+  const gap = 0.2 + 0.45 * roll();
+  const behind = line(1, 2, 8).map((v, i) => v + (i % 2) * d);
+  return [['railing', 0, -d, { made, lines: [behind] }], ['railing', 0, 0, { made, lines: [line(0, gap, 4), line(gap + 0.15, 1, 4)] }]];
+}
+
+const GROUPS = {
+  talk: (roll) => ({ w: 0.8, h: 1.2, of: [['person', -0.34, 0, { turn: 1 }], ['person', 0.36, -0.08, { turn: -1 }], ...(roll() < 0.35 ? [['child', -0.02, 0.1]] : [])] }),
+  children: (roll) => ({ w: 0.9, h: 0.9, d: 0.2, of: [['child', -0.6, 0, { turn: 1 }], ['child', 0.3, -0.15, { turn: 1 }], ...(roll() < 0.5 ? [['dog', 0.85, 0, { turn: 1 }]] : [])] }),
+  washing: (roll) => (roll() < 0.5 ? { w: 1.4, h: 1.25, of: [['washing', 0, 0]] } : { w: 1.75, h: 1.25, of: [['washing', -0.35, 0], ['person', 1.4, 0.06, { turn: -1 }]] }),
+  hens: (roll) => ({ w: 1.05, h: 0.9, d: 0.5, of: [...row(roll, 'hen', some(roll, 3, 5), 0.95, 0.5), ...(roll() < 0.4 ? [['person', -0.1, -0.5]] : [])] }),
+  geese: (roll) => ({ w: 1.5, h: 0.9, d: 0.35, of: [['child', -1.25, -0.1, { turn: 1 }], ...row(roll, 'goose', some(roll, 3, 4), 1, 0.35, { turn: 1 }).map(([a, u, ...b]) => [a, u + 0.4, ...b])] }),
+  garden: (roll) => {
+    const [wide, rows, lean] = [1.9 + 1 * roll(), some(roll, 2, 3), roll() < 0.5 ? -1 : 1];
+    const d = rows * 0.3 + 0.17;
+    return { w: wide / 2 + 0.22 * rows + 0.1, h: d + 0.5, d, of: [['garden', 0, 0, { wide, rows, lean, made: pick(['pales', 'pales', 'hurdles', 'rails'], roll()), crops: 6 }]] };
+  },
+  well: (roll) => (roll() < 0.6 ? { w: 0.75, h: 1.7, of: [['well', 0, 0]] } : { w: 1.25, h: 2, of: [['sweep', -0.72, 0]] }),
+  oven: (roll) => ({ w: 1.1, h: 1.2, of: [['oven', 0.3, 0], roll() < 0.6 ? ['person', -0.75, 0.08, { turn: 1 }] : ['baskets', -0.72, 0.05]] }),
+  table: (roll) => ({ w: 1.15, h: 1.3, d: 0.2, of: [['table', 0, 0], ...row(roll, 'person', some(roll, 1, 3), 0.75, 0.05).map(([a, u, v, m]) => [a, u, v - 0.24, { ...m, turn: u > 0 ? -1 : 1 }]), ...(roll() < 0.4 ? [['dog', 0.5, 0.3]] : [])] }),
+  pond: (roll) => {
+    const [w, d, child] = [1.15 + 0.5 * roll(), 0.75 + 0.3 * roll(), roll() < 0.3 ? 0.35 : 0];
+    return { w: w + 0.25 + child, h: d + 0.7, d, of: [['pond', -child, -d / 2, { wide: w, deep: d / 2 }], ...row(roll, 'duck', some(roll, 2, 4), w * 0.7, d * 0.5).map(([a, u, v, m]) => [a, u - child, v - d * 0.2, m]), ...(child ? [['child', w + child - 0.1, 0, { turn: 1 }]] : [])] };
+  },
+  // What a market is held around.
+  square: (roll) => {
+    const what = pick(['well', 'column', 'column'], roll());
+    return { w: 1.05, h: 2, of: [[what, -0.2, 0], ['person', 0.75, 0.06, { turn: -1 }]] };
+  },
+  stall: (roll) => ({ w: 1.15, h: 2, d: 0.4, of: [['person', 0.15, -0.55], [roll() < 0.5 ? 'stall' : 'booth', 0, -0.4], ...row(roll, 'person', some(roll, 1, 2), 0.7)] }),
+  cart: (roll) => (roll() < 0.5 ? { w: 1.1, h: 1.3, of: [['cart', -0.35, 0, { turn: 1 }]] } : { w: 2, h: 1.45, of: [['cart', -1.1, 0, { turn: 1 }], ['horse', 0.95, 0.05, { turn: 1 }], ...(roll() < 0.5 ? [['person', 0.1, 0.16, { turn: 1 }]] : [])] }),
+  trough: (roll) => ({ w: 1.45, h: 1.4, of: [[roll() < 0.8 ? 'horse' : 'cow', -0.62, 0, { turn: 1 }], ['trough', 0.82, 0.05]] }),
+  paddock: (roll) => {
+    const [w, d] = [1.95 + 0.4 * roll(), 1.15 + 0.35 * roll()];
+    const foal = roll() < 0.5;
+    return { w, h: d + 1, d, of: [...ring(roll, w, d, pick(['rails', 'rails', 'pales', 'hurdles'], roll())), ['horse', -w * 0.4, -d * (0.45 + 0.25 * roll())], foal ? ['foal', w * 0.42, -d * 0.4] : ['horse', w * 0.42, -d * (0.25 + 0.25 * roll())]] };
+  },
+  fold: (roll) => {
+    const [w, d] = [1.55 + 0.5 * roll(), 1.05 + 0.4 * roll()];
+    return { w, h: d + 0.6, d, of: [...ring(roll, w, d, pick(['pales', 'hurdles', 'hurdles', 'drystone'], roll())), ...row(roll, 'sheep', some(roll, 3, 5), w * 0.72, d * 0.5).map(([a, u, v, m], i) => [i % 4 === 3 ? 'lamb' : a, u, v - d * 0.25, m])] };
+  },
+  flock: (roll) => ({ w: 1.5, h: 0.9, d: 0.45, of: [...row(roll, 'sheep', some(roll, 2, 3), 1.25, 0.45), ['lamb', 0.1, 0.08]] }),
+  sty: (roll) => ({ w: 1.25, h: 1.4, d: 0.85, of: [...ring(roll, 1.2, 0.85, pick(['hurdles', 'pales', 'rails'], roll())), ...row(roll, 'pig', some(roll, 1, 3), 0.75, 0.3).map(([a, u, v, m]) => [a, u, v - 0.25, m])] }),
+  cows: (roll) => ({ w: 1.7, h: 1.25, d: 0.35, of: [['cow', -0.8, 0], roll() < 0.6 ? ['cow', 0.85, -0.3] : ['calf', 0.75, -0.1]] }),
+  hay: (roll) => [
+    { w: 0.8, h: 1.8, of: [['hay', 0, 0, { scale: 1.1 }]] },
+    { w: 1.35, h: 1.8, d: 0.35, of: [['hay', -0.6, -0.3, { scale: 1.1 }], ['hay', 0.65, 0, { scale: 0.85 }]] },
+    { w: 1.5, h: 1.5, d: 0.3, of: [['hay', -0.75, 0, { scale: 0.85 }], ['hay', 0.1, -0.3, { scale: 0.95 }], ['fellow', 0.95, 0.05, { turn: -1 }]] },
+  ][some(roll, 0, 2)],
+  nets: (roll) => (roll() < 0.5 ? { w: 1.2, h: 1.6, of: [['nets', 0, 0]] } : { w: 2.2, h: 1.7, d: 0.3, of: [['nets', -1.05, -0.3], ['rack', 1.25, 0]] }),
+  boat: (roll) => ({ w: 1.5, h: 1.1, d: 0.1, of: [[roll() < 0.5 ? 'boat' : 'keel', -0.25, 0], roll() < 0.6 ? ['person', 1.2, 0.08, { turn: -1 }] : ['barrel', 1.2, -0.05]] }),
+  rack: (roll) => ({ w: 1, h: 1.4, of: [['rack', 0, 0], ...(roll() < 0.5 ? [['cat', 0.4, 0.14]] : [])] }),
+  // A shed without walls for those who have no wing with an open side, and what is before it.
+  forge: () => ({ w: 1.5, h: 2.4, d: 0.7, of: [['hearth', 0, -0.62, { turn: 1 }], ['anvil', 0.6, -0.22], ['smith', 0.12, -0.2, { turn: 1 }], ['canopy', 0, 0]] }),
+  forgeTools: (roll) => ({ w: 1.1, h: 1.3, of: [['anvil', 0.3, 0], ['smith', -0.22, 0.02, { turn: 1 }], [roll() < 0.5 ? 'barrel' : 'grindstone', -0.85, -0.12]] }),
+  wheelshop: (roll) => ({ w: 1.5, h: 2, d: 0.7, of: [['rear', 0, -0.62, { turn: 1 }], ['wheel', -0.72, -0.5], ['wheel', -0.3, -0.42, { scale: 0.85 }], ...(roll() < 0.6 ? [['person', 0.35, -0.25, { turn: -1 }]] : [['block', 0.3, -0.2]]), ['canopy', 0, 0]] }),
+  wheelshopTools: () => ({ w: 1.1, h: 1.3, of: [['wheel', -0.8, -0.24], ['wheel', -0.34, -0.18, { scale: 0.85 }], ['wheel', 0.72, -0.22]] }),
+  shelter: (roll) => ({ w: 1.2, h: 1.5, of: [['shelter', 0, 0], ...(roll() < 0.4 ? [['person', 0.3, 0.2, { turn: -1 }]] : [])] }),
+  skeps: (roll) => {
+    const n = some(roll, 3, 5);
+    return { w: n * 0.39, h: 1.1, d: 0.35, of: row(roll, 'skep', n, n * 0.37, 0).map(([a, u, , m], i) => [a, u, -0.3 * Math.abs(Math.sin(i * 1.3 + n)), m]) };
+  },
+  harvest: (roll) => ({ w: 1, h: 1.2, of: [['baskets', 0.4, 0], roll() < 0.5 ? ['person', -0.5, 0, { turn: 1 }] : ['gardener', -0.45, 0.02]] }),
+  logs: (roll) => [
+    { w: 1.25, h: 1.1, d: 0.4, of: [['logs', -0.45, -0.4], ['logs', 0.45, 0]] },
+    { w: 1.2, h: 1, d: 0.35, of: [['logs', 0.2, -0.38], ['trunk', 0, 0]] },
+    { w: 1.55, h: 0.7, of: [['logs', -0.75, 0], ['stump', 0.45, -0.1], ['stump', 1.1, 0.1]] },
+  ][some(roll, 0, 2)],
+  chop: (roll) => ({ w: 0.95, h: 1.3, of: [['block', 0.35, 0], ['hewer', -0.42, 0.02, { turn: 1 }], ...(roll() < 0.5 ? [['stump', 0.85, -0.15]] : [])] }),
+  saw: (roll) => ({ w: 1.3, h: 1.2, of: [['sawbuck', -0.3, 0], ['person', 0.95, 0.03, { turn: -1 }], ...(roll() < 0.4 ? [['dog', -0.3, 0.3]] : [])] }),
+  frame: (roll) => ({ w: 1.45, h: 1.25, of: [['frame', -0.2, 0], ...(roll() < 0.7 ? [['person', -1.15, 0.08, { turn: 1 }]] : [['wheel', 1.1, 0.06]])] }),
+  graves: (roll) => {
+    const [w, d, walled] = [1.35 + 0.5 * roll(), 0.95, roll() < 0.5];
+    const many = Array.from({ length: 9 }, (_, i) => ['grave', ((i % 3) - 1) * w * 0.55 + 0.25 * (roll() - 0.5) + 0.15 * Math.floor(i / 3), -0.12 - Math.floor(i / 3) * 0.34, { luck: roll() }]).filter((g) => g[3].luck < 0.68);
+    return { w: w + 0.15, h: 1.9, d, of: [...(walled ? ring(roll, w + 0.1, d, 'drystone') : []), ...many, ...(roll() < 0.7 ? [['cross', w * (roll() - 0.5), -0.8]] : [])] };
+  },
+  bell: (roll) => ({ w: 0.9, h: 2, of: [['bell', 0, 0], ...(roll() < 0.6 ? [['monk', 0.5, 0.1, { turn: -1 }]] : [])] }),
+  prayer: (roll) => ({ w: 0.7, h: 2, of: [['shrine', 0.2, 0], roll() < 0.5 ? ['monk', -0.45, 0.06, { turn: 1 }] : ['bush', -0.5, 0]] }),
+  maypole: (roll) => ({ w: 1.75, h: 3.3, d: 0.1, of: [['maypole', 0, 0], ['child', -1.5, 0.08, { turn: 1 }], ['person', -0.62, -0.1, { turn: 1 }], ['person', 0.66, -0.08, { turn: -1 }], ['child', 1.48, 0.06, { turn: -1 }]].filter((_, i) => i < 2 || roll() < 0.8) }),
+  pins: () => ({ w: 1.5, h: 1.1, d: 0.3, of: [['pins', 0.75, 0], ['person', -1, 0.02, { turn: 1 }], ['person', -0.5, -0.3, { turn: 1 }]] }),
+  juggler: () => ({ w: 1.1, h: 1.4, of: [['juggler', -0.5, 0], ['child', 0.3, 0.1, { turn: -1 }], ['person', 0.8, 0, { turn: -1 }]] }),
+  grinding: () => ({ w: 0.85, h: 1.2, of: [['grindstone', 0.3, 0], ['person', -0.5, 0.05, { turn: 1 }]] }),
+  millstones: (roll) => ({ w: 0.9, h: 0.9, of: [['millstone', -0.35, 0], ...(roll() < 0.6 ? [['millstone', 0.42, 0.06]] : [])] }),
+  ploughing: (roll) => ({ w: 1.2, h: 0.9, of: [['plough', 0, 0], ...(roll() < 0.4 ? [['hen', 1.05, 0.08]] : [])] }),
+  shepherd: () => ({ w: 0.8, h: 1.2, of: [['shepherd', -0.3, 0, { turn: 1 }], ['dog', 0.45, 0.05]] }),
+  carrier: () => ({ w: 0.9, h: 1.1, of: [['carrier', -0.5, 0.04, { turn: 1 }], ['sacks', 0.4, 0]] }),
+};
+
+
+// What the people of a hamlet live from: what their two houses may be, what may stand
+// behind them, and which trees. Then what they cannot do without, what else they are
+// likely to have, and what leans on their walls.
+const TRADES = {
+  neighbors: {
+    homes: [['cottage', 'croft', 'lodge', 'farmhouse'], ['lodge', 'townhouse', 'cottage', 'croft']], sheds: ['shed', 'dovecote', 'croft'], trees: ['fruit', 'birch', 'oak', 'poplar'],
+    needs: ['washing', 'talk'], likes: ['garden', 'well', 'oven', 'hens', 'table', 'children', 'pond', 'skeps', 'pins', 'maypole'], walls: ['bench', 'barrel', 'bush', 'stack', 'baskets'],
+  },
+  gardeners: {
+    homes: [['townhouse', 'lodge', 'farmhouse'], ['cottage', 'croft', 'lodge']], sheds: ['shed', 'dovecote'], trees: ['fruit', 'fruit', 'poplar', 'birch'],
+    needs: ['garden', 'garden'], likes: ['gardener', 'scarecrow', 'baskets', 'skeps', 'well', 'pond', 'bush', 'hens', 'talk', 'oven'], walls: ['barrel', 'bush', 'baskets', 'bench'],
+  },
+  farm: {
+    homes: [['barn', 'byre', 'farmhouse'], ['farmhouse', 'cottage', 'croft']], sheds: ['granary', 'dovecote', 'byre', 'barn'], trees: ['fruit', 'oak', 'birch', 'fruit'], third: 0.8,
+    needs: ['hay', 'cart'], likes: ['sty', 'hens', 'cows', 'geese', 'ploughing', 'pond', 'well', 'trough', 'garden'], walls: ['sacks', 'barrel', 'stack', 'wheel'],
+  },
+  horses: {
+    homes: [['farmhouse', 'lodge', 'croft'], ['barn', 'byre']], sheds: ['barn', 'shed', 'granary'], trees: ['oak', 'birch', 'poplar', 'fruit'],
+    needs: ['paddock', 'trough'], likes: ['hay', 'cart', 'talk', 'hens', 'well', 'logs', 'pond'], walls: ['barrel', 'sacks', 'bench', 'wheel'],
+  },
+  // Their boat is out of the water.
+  fisher: {
+    homes: [['cottage', 'croft', 'cabin'], ['workshop', 'shed', 'cottage']], sign: 4, sheds: ['shed', 'cabin'], trees: ['birch', 'pine', 'willow', 'willow'],
+    needs: ['nets', 'boat'], likes: ['rack', 'boat', 'washing', 'table', 'talk', 'hens', 'pond', 'nets'], walls: ['barrel', 'baskets', 'cat', 'casks'],
+  },
+  // The forge is under an open roof.
+  smith: {
+    homes: [['workshop', 'townhouse'], ['cottage', 'croft', 'lodge']], sign: 2, shop: 'forge', sheds: ['shed', 'byre'], trees: ['oak', 'fruit', 'birch', 'poplar'],
+    needs: ['trough'], likes: ['grinding', 'logs', 'cart', 'talk', 'well', 'hens', 'washing', 'ploughing'], walls: ['wheel', 'barrel', 'stack', 'bench'],
+  },
+  miller: {
+    homes: [['workshop', 'townhouse', 'farmhouse'], ['lodge', 'cottage', 'croft']], brook: true, sheds: ['granary', 'shed'], trees: ['willow', 'willow', 'fruit', 'birch'],
+    needs: ['carrier'], likes: ['cart', 'millstones', 'geese', 'garden', 'hens', 'talk', 'washing'], walls: ['sacks', 'millstone', 'barrel', 'bench'],
+  },
+  shepherd: {
+    homes: [['cottage', 'croft', 'farmhouse'], ['barn', 'byre', 'shed']], sheds: ['shed', 'croft'], trees: ['oak', 'birch', 'pine', 'fruit'],
+    needs: ['fold', 'shepherd'], likes: ['flock', 'wagon', 'hay', 'washing', 'well', 'pond', 'flock'], walls: ['bench', 'stack', 'bush', 'barrel'],
+  },
+  woodcutter: {
+    homes: [['cabin', 'lodge', 'cabin'], ['cabin', 'cottage', 'shed']], sheds: ['shed', 'cabin'], trees: ['fir', 'pine', 'fir', 'oak'],
+    needs: ['logs', 'chop'], likes: ['saw', 'trunk', 'logs', 'cart', 'hens', 'table', 'stump', 'washing', 'grinding'], walls: ['stack', 'stack', 'logs', 'bench'],
+  },
+  beekeeper: {
+    homes: [['cottage', 'croft', 'farmhouse'], ['cottage', 'lodge', 'shed']], sheds: ['shed', 'dovecote'], trees: ['fruit'], grove: 3,
+    needs: ['skeps', 'harvest'], likes: ['shelter', 'garden', 'talk', 'hens', 'well', 'skeps', 'table', 'geese'], walls: ['bench', 'baskets', 'casks', 'bush'],
+  },
+  chapel: {
+    homes: [['lodge', 'croft', 'cottage'], ['chapel']], sheds: ['dovecote', 'shed'], trees: ['poplar', 'fir', 'oak', 'poplar'],
+    needs: ['graves'], likes: ['bell', 'prayer', 'garden', 'well', 'geese', 'talk', 'monk', 'pond', 'skeps'], walls: ['bench', 'bush', 'barrel'],
+  },
+  inn: {
+    homes: [['inn'], ['cottage', 'barn', 'croft', 'byre']], large: 0.2, sheds: ['barn', 'shed', 'dovecote'], trees: ['oak', 'fruit', 'poplar'],
+    needs: ['table', 'trough'], likes: ['casks', 'cart', 'table', 'pins', 'well', 'maypole', 'juggler', 'hens', 'talk'], walls: ['barrel', 'casks', 'bench'],
+  },
+  market: {
+    homes: [['merchant', 'townhouse'], ['cottage', 'lodge', 'townhouse']], sheds: ['dovecote', 'granary', 'croft'], trees: ['oak', 'fruit', 'poplar'],
+    needs: ['stall', 'square'], likes: ['stall', 'cart', 'geese', 'juggler', 'talk', 'children', 'carrier', 'casks', 'cows', 'baskets'], walls: ['sacks', 'barrel', 'bench', 'baskets'],
+  },
+  wainwright: {
+    homes: [['workshop', 'byre', 'workshop'], ['cottage', 'croft', 'lodge']], sign: 6, shop: 'wheelshop', sheds: ['shed', 'byre'], trees: ['oak', 'birch', 'pine', 'fruit', 'poplar'],
+    needs: ['frame', 'saw'], likes: ['logs', 'trunk', 'cart', 'grinding', 'trough', 'talk', 'hens', 'chop'], walls: ['wheel', 'wheel', 'stack', 'barrel'],
+  },
+};
+
+// The ground a house stands on, its door, and whether two boxes meet.
+function floor(o) {
+  const [back, out] = [o.turn * ASIDE * o.long, o.r + o.wing];
+  return [o.x - (o.turn > 0 ? out : o.r) + Math.min(0, back), o.y - UP * o.long, o.x + (o.turn < 0 ? out : o.r) + Math.max(0, back), o.y];
+}
+const doorway = (o) => o.x + (['barn', 'byre', 'inn', 'chapel'].includes(o.kind) ? 0 : o.side * (0.225 + o.r / 2));
+const meet = (p, q, gap = 0) => p[0] < q[2] + gap && q[0] < p[2] + gap && p[1] < q[3] + gap && q[1] < p[3] + gap;
+// How much of the first box lies in the second.
+const within = (p, q) => [0, 1].reduce((much, i) => (much * Math.max(0, Math.min(p[i + 2], q[i + 2]) - Math.max(p[i], q[i]))) / (p[i + 2] - p[i]), 1);
+
+// How much of something so far to both sides is hidden by a house before it.
+const hides = (o, x, y, half) => {
+  const [left, , right] = extent(o);
+  return o.y > y ? Math.max(0, Math.min(right, x + half) - Math.max(left, x - half)) / (2 * half) : 0;
+};
+
+// How far a hamlet reaches from its middle.
+const EDGE = [-6.3, -4.5, 6.3, 2.3];
+const inside = (p, q = EDGE) => p[0] > q[0] && p[1] > q[1] && p[2] < q[2] && p[3] < q[3];
+
+// A house in a hamlet. Most of the thatch there is old.
+function rustic(own, kind, x, y, r, turn, more) {
+  const o = home(x, y, r, own, kind, { turn });
+  const old = o.cover === 'thatch' ? (o.luck < 0.7 ? 0.8 : 0.3) : 0.4 * speck(o.seed, 3);
+  return Object.assign(o, { own, old, dormer: 0, sign: kind === 'inn' ? 3 : undefined }, more);
+}
+
+// The two houses. They stand close to where one sees two huts from afar.
+function couple(own, side, { homes, sign, shop, brook, large = 0 }, roll) {
+  const kinds = homes.map((list) => pick(list, roll()));
+  const [first, second] = kinds.map((kind) => (kind === 'workshop' ? { sign } : {}));
+  const open = Boolean(shop) && roll() < 0.6;
+  const wing = open || brook ? 2.1 + 0.4 * roll() : roll() < 0.35 && kinds[0] !== 'cottage' ? 1.4 + 0.8 * roll() : 0;
+  const edge = brook ? [-5.3, -4.5, 5.3, 2.3] : EDGE;
+  for (let i = 0; i < 60; i++) {
+    const a = rustic(own, kinds[0], -side * (1.1 + roll()), 0.3 - 1.2 * roll(), 0.98 + 0.36 * roll() + large, wing || roll() < 0.5 ? side : -side, { ...first, wing, open });
+    const b = rustic(own + 7919, kinds[1], side * (1 + 1.2 * roll()), 0.8 - 1.5 * roll(), 0.84 + 0.26 * roll(), roll() < 0.65 ? side : -side, second);
+    if (meet(floor(a), floor(b), 0.25) || hides(a, b.x, b.y, b.r) > 0.3 || hides(b, a.x, a.y, a.r) > 0.3) continue;
+    if ([a, b].every((o) => inside(extent(o), edge) && o.y - o.top - UP * o.long > -4.3)) return [a, b];
+  }
+  return [rustic(own, kinds[0], -1.5 * side, -0.3, 1, wing ? side : -side, { ...first, wing, open }), rustic(own + 7919, kinds[1], 1.4 * side, 0.6, 0.9, side, second)];
+}
+
+// The path that leads into a hamlet, and where the brook crosses it.
+const track = (own, brook) => [-0.3, brook ? 0.2 : 0.9, -0.5, 1.8, (speck(own, 5) - 0.5) * 3, 3.4];
+function ford(brook, way) {
+  for (let i = 2; i < way.length; i += 2) for (let j = 2; j < brook.length; j += 2) {
+    const [a, b, c, d, p, q, r, s] = [...way.slice(i - 2, i + 2), ...brook.slice(j - 2, j + 2)];
+    const cut = (c - a) * (s - q) - (d - b) * (r - p);
+    const [t, u] = [((p - a) * (s - q) - (q - b) * (r - p)) / cut, ((p - a) * (d - b) - (q - b) * (c - a)) / cut];
+    if (t > 0 && t < 1 && u > 0 && u < 1) return [a + t * (c - a), b + t * (d - b)];
+  }
+  return null;
+}
+
+// Trees from the woods, and how high they are for each unit to both sides.
+const BREEDS = { oak: [0, 2.3], pine: [1, 2.7], birch: [3, 3], fir: [4, 3.1] };
+
+// Tries to find room in a hamlet for everything a trade cannot do without, and then for
+// more. All of it is measured from the middle.
+function laid(own, side, trade, roll) {
+  const houses = couple(own, side, trade, roll);
+  const [main] = houses;
+  const things = [];
+  // What must not be covered, and where nothing can stand.
+  const fronts = [];
+  const seen = [];
+  const soil = [];
+  const water = [];
+  const stand = (o) => {
+    fronts.push(extent(o));
+    soil.push(floor(o), [doorway(o) - 0.35, o.y, doorway(o) + 0.35, o.y + 0.6]);
+  };
+  houses.forEach(stand);
+  const covers = (u, v, { w, h, d = 0 }, list) => list.some((b) => u + w > b[0] && u - w < b[2] && v > b[1] && v - d - (h - d) * 0.75 < b[3]);
+  const firm = (u, v, { w, d = 0 }) => ![...soil, ...water].some((b) => meet([u - w, v - d - 0.1, u + w, v + 0.1], b));
+  const dry = (u, v, { w, h }) => !water.some((b) => meet([u - w, v - h * 0.5, u + w, v], b));
+  const free = (u, v, g) => inside([u - g.w, v - g.h, u + g.w, v]) && !covers(u, v, g, fronts) && !covers(u, v, g, seen) && firm(u, v, g) && dry(u, v, g);
+  const set = ({ w, h, of }, u, v, way = 1) => {
+    seen.push([u - w, v - h - 0.1, u + w, v + 0.1]);
+    for (const [what, a, b, { turn = roll() < 0.5 ? -1 : 1, lean, lines, ...more } = {}] of of) {
+      things.push({ what, x: u + a * way, y: v + b, seed: Math.floor(roll() * 9999), turn: turn * way, lean: lean && lean * way, lines: lines?.map((l) => l.map((n, i) => (i % 2 ? n : n * way))), ...more });
+    }
+  };
+  const single = (what) => ({ w: ROOM[what][0], h: ROOM[what][1], of: [[what, 0, 0]] });
+  const place = (name, tries) => {
+    const g = GROUPS[name]?.(roll) ?? single(name);
+    for (let i = 0; i < tries; i++) {
+      const [u, v] = [(2 * roll() - 1) * (6.3 - g.w), 2.3 - 3.2 * roll() ** 1.4];
+      if (!free(u, v, g)) continue;
+      set(g, u, v, roll() < 0.5 ? -1 : 1);
+      return true;
+    }
+    return false;
+  };
+
+  const brook = trade.brook && course(main, pick(BROOKS, roll()));
+  if (brook) for (let i = 2; i < brook.length; i += 2) {
+    const [a, b, c, d] = brook.slice(i - 2);
+    water.push([Math.min(a, c) - 0.2, Math.min(b, d) - 0.35, Math.max(a, c) + 0.2, Math.max(b, d) + 0.35]);
+    if (i > 6 && roll() < 0.3) things.push({ what: 'duck', x: (a + c) / 2, y: (b + d) / 2 + 0.12, seed: i, turn: main.turn });
+  }
+  // Planks lie across it where one walks.
+  const over = brook && ford(brook, track(own, brook));
+  if (over) things.push({ what: 'plank', x: over[0], y: over[1], seed: 1, turn: 1 });
+  // Those who work in an open wing have their tools before it.
+  if (main.open) set(GROUPS[`${trade.shop}Tools`](roll), main.x - main.turn * (main.r + main.wing * 0.55), main.y + 0.62, -main.turn);
+  const needs = trade.shop && !main.open ? [trade.shop, ...trade.needs] : trade.needs;
+  if (!needs.every((name) => place(name, 150))) return { houses, things, brook };
+
+  // Something leans on the wall, or stands around the corner if it would hide a window.
+  for (const o of houses) {
+    const g = single(pick(trade.walls, roll()));
+    const u = o.x - o.side * (g.h > 0.7 || doorway(o) === o.x ? o.r + g.w * 0.9 : Math.max(0.1, o.r * 0.95 - g.w));
+    const v = o.y + 0.12;
+    const box = [u - g.w, v - g.h, u + g.w, v];
+    const others = [...fronts.filter((b) => b[3] > v), ...seen, ...water, ...soil.filter((b) => b[1] >= o.y)];
+    if (roll() < 0.85 && inside(box) && !others.some((b) => meet(box, b))) set(g, u, v);
+  }
+
+  // Now and then there is a third house, a small one, behind the others or beside them.
+  const shed = pick(trade.sheds, roll());
+  const tall = shed === 'dovecote' ? { rise: 3.4, long: 0.8 } : {};
+  for (let i = roll() < (trade.third ?? 0.5) ? 0 : 40; i < 40; i++) {
+    const o = rustic(own + 15838, shed, 9.4 * roll() - 4.7, 1.3 - 3.4 * roll(), 0.7 + 0.14 * roll(), roll() < 0.5 ? -1 : 1, tall);
+    if (!inside(extent(o)) || houses.some((q) => meet(floor(q), floor(o), 0.2) || hides(o, q.x, q.y, q.r) > 0.15)) continue;
+    const g = { w: 1.25 * o.r, h: o.rise ?? 2.3 * o.r };
+    if (houses.reduce((sum, q) => sum + hides(q, o.x, o.y, o.r), 0) > 0.5 || covers(o.x, o.y, g, seen) || !firm(o.x, o.y, g)) continue;
+    houses.push(o);
+    stand(o);
+    break;
+  }
+
+  // Trees stand behind the houses or beside them, where at least a good part can be seen.
+  const grown = [];
+  const many = 1 + (roll() < 0.6) + (roll() < 0.25) + (trade.grove ?? 0);
+  for (let i = 0; i < many; i++) {
+    const old = pick(trade.trees, roll());
+    const name = BREEDS[old] && grown.some((t) => t.what === 'timber') && roll() < 0.6 ? 'fruit' : old;
+    const [breed, tall] = BREEDS[name] ?? [];
+    const form = some(roll, 0, 2);
+    const what = breed === undefined ? (name === 'fruit' ? 'tree' : name) : 'timber';
+    const size = (what === 'timber' ? 1.3 : what === 'poplar' || trade.grove ? 1.6 : 1.9) + 0.6 * roll();
+    const g = { timber: { w: size, h: tall * size }, poplar: { w: 0.36 * size, h: 2.45 * size }, willow: { w: 0.68 * size, h: 1.45 * size }, tree: { w: 0.62 * size, h: [1.5, 1.75, 1.35][form] * size } }[what];
+    for (let k = 0; k < 30; k++) {
+      const [u, v] = [11 * roll() - 5.5, (what === 'timber' ? 1 : 1.8) - 3.4 * roll()];
+      const crown = [u - 0.85 * g.w, v - g.h, u + 0.85 * g.w, v - 0.35 * g.h];
+      if (v - g.h < -6 || !firm(u, v, { w: 0.35, d: 0.1 }) || seen.some((b) => b[3] < v + 0.2 && meet(crown, b))) continue;
+      if (fronts.some((b) => (b[3] < v + 0.4 ? meet(crown, b, -0.2) : within(crown, b) > 0.45))) continue;
+      if (grown.some((t) => Math.abs(t.x - u) < 0.7 * (t.w + g.w))) continue;
+      const t = { what, x: u, y: v, seed: Math.floor(roll() * 9999), breed, size, form, w: g.w };
+      grown.push(t);
+      seen.push([u - 0.7 * g.w, v - g.h, u + 0.7 * g.w, v + 0.05]);
+      soil.push([u - 0.35, v - 0.15, u + 0.35, v + 0.1]);
+      break;
+    }
+  }
+  things.push(...grown);
+  if (roll() < 0.4) houses.at(-Math.ceil(2 * roll())).find = pick(FINDS, roll());
+
+  // Whatever else there is room for.
+  const likes = trade.likes.map((name) => [roll(), name]).sort((p, q) => p[0] - q[0]);
+  let more = 2 + Math.floor(3 * roll());
+  for (const [, name] of likes) if (more && place(name, 24)) more--;
+  for (const name of ['bush', 'dog', 'bush', 'hen', 'cat']) if (roll() < 0.4) place(name, 12);
+  return { houses, things, brook, whole: true };
+}
+
+// The same scene at every zoom: the first one that has room for all that is needed. Each
+// is kept, as long as there are not too many of them.
+const known = new Map();
+function settle(own, side, name) {
+  const key = `${own} ${side} ${name}`;
+  if (known.size > 999) known.clear();
+  for (let i = 0; !known.get(key)?.whole && i < 12; i++) known.set(key, laid(own, side, TRADES[name], dice(own + 5 + 101 * i)));
+  return known.get(key);
+}
+
+// An eye that sees everything less clearly, and the same colors, but so thin that what
+// lies below shows through.
+const dimmed = (eye, much) => Object.assign(Object.create(eye), { see(...a) { return much * eye.see.apply(this, a); } });
+const faint = (pal, much) => Object.fromEntries(Object.entries(pal).map(([key, color]) => [key, /^#.{6}$/.test(color) ? color + Math.round(much * 255).toString(16).padStart(2, '0') : color]));
+
+export function hamlet(ctx, { x, y, path, trade, side, dry }, pal, eye) {
   if (!eye.near(x, y, 10)) return;
   const grow = eye.see(6, 15, 28);
   const places = [[x - 1.5, y - 0.3, 1], [x + 1.4, y + 0.6, 0.9]];
@@ -2392,52 +3364,64 @@ export function hamlet(ctx, { x, y, path }, pal, eye) {
     return;
   }
   const own = hash(path);
-  const { homes, long, sign: trade, things, forge, brook, fold } = pick(TRADES, dice(own)());
-  // Every other hamlet is laid out the other way around.
-  const flip = !forge && !brook && speck(own, 40) < 0.5 ? -1 : 1;
+  const { houses, things, brook } = settle(own, side ?? (own % 2 ? 1 : -1), TRADES[trade] ? trade : pick(Object.keys(TRADES), dice(own)()));
+  // All that one does not see from afar appears little by little.
+  const [thin, dim] = grow < 1 ? [faint(pal, grow), dimmed(eye, grow)] : [pal, eye];
   const list = [];
-  const houses = places.map(([a, b, r], j) => {
-    const i = flip < 0 ? 1 - j : j;
-    const o = home(a, b, r, own + i * 7919, homes[i], { turn: j || forge || brook ? 1 : -1, long: long?.[i] || undefined, grow });
-    if (!i && (forge || brook)) o.wing = 2.3;
-    Object.assign(o, { open: forge, dormer: 0, sign: homes[i] === 'workshop' ? trade : undefined });
-    build(list, o, pal, ctx, eye);
-    return o;
+  houses.forEach((o, i) => {
+    if (i > 1) return build(list, { ...o, x: x + o.x, y: y + o.y, grow }, thin, ctx, dim);
+    // The two huts grow into the houses, and move a little as they do.
+    const [a, b, r] = places[o.x > 0 ? 1 : 0];
+    const now = home(mix(a, x + o.x, grow), mix(b, y + o.y, grow), mix(r, o.r, grow), o.own, o.kind, { turn: o.turn, grow });
+    const { wing: w, open, old, sign: board, find } = o;
+    build(list, Object.assign(now, { wing: w, open, old, sign: board, find, dormer: 0 }), pal, ctx, eye);
   });
-  const doors = houses.map((o) => [o.x + o.side * 0.6 * o.r, o.y + 0.1]);
+  const doors = houses.map((o) => [x + doorway(o), y + o.y + 0.1]);
   ruts(ctx, [...doors[0], x - 0.2, y + 1.3, ...doors[1]], 0.5, own, pal, eye);
-  ruts(ctx, [x - 0.3, y + 0.9, x - 0.5, y + 1.8, x + (speck(own, 5) - 0.5) * 6, y + 3.4], 0.9, own + 3, pal, eye);
-  if (brook) stream(ctx, x, y, own, pal, eye);
-  if (brook) list.push([y - 0.1, () => wheel(ctx, x - 3.7, y - 0.35, pal, eye)]);
-  if (fold) {
-    const ring = Array.from({ length: 13 }, (_, i) => [x - 3.7 * flip + Math.cos(i * 0.5236) * 2, y + 1.25 + Math.sin(i * 0.5236) * 0.8]);
-    list.push([y + 0.5, () => fence(ctx, ring.slice(6).flat(), pal, eye)], [y + 1.7, () => fence(ctx, ring.slice(0, 7).flat(), pal, eye)]);
+  ruts(ctx, track(own, brook).map((v, i) => v + (i % 2 ? y : x)), 0.9, own + 3, pal, eye);
+  if (brook) {
+    stream(ctx, brook.map((v, i) => v + (i % 2 ? y : x)), own, pal, eye);
+    const [a, b] = hub(houses[0]);
+    list.push([y + b + 0.2, () => wheel(ctx, x + a, y + b, pal, eye)]);
   }
-  things.forEach(([what, dx, dy], i) => {
-    const left = flip < 0 && what === 'garden' ? GARDEN : 0;
-    const t = { what, x: x + dx * flip - left + 0.3 * (speck(own, i) - 0.5), y: y + dy, seed: (own + i * 31) % 9973, turn: speck(i, own) < 0.5 ? -1 : 1, size: 2.2 + 1.1 * speck(own + i, 7) };
-    list.push([t.y, () => thing(ctx, t, pal, eye)]);
-  });
+  for (const t of things.map((o) => ({ ...o, x: x + o.x, y: y + o.y }))) if (firm(t, dry)) list.push([t.y, () => thing(ctx, t, thin, dim)]);
   list.sort((p, q) => p[0] - q[0]);
   for (const [, draw] of list) draw();
 }
 
-// A brook that comes out of the grass, turns a wheel and is gone again.
-function stream(ctx, x, y, seed, pal, eye) {
+// The wheel of a mill turns beside its wing, and a brook comes out of the grass, turns it
+// and is gone again. It takes one of three ways, measured from the middle of the wheel.
+const BROOKS = [
+  [-2.3, -0.55, -1.5, 0.05, -0.5, 0.55, 0.5, 0.77, 1.3, 1.3, 2.3, 1.97, 3.5, 2.15, 4.7, 2.55, 6.1, 2.65],
+  [-2.2, -0.75, -1.5, -0.05, -0.6, 0.5, 0.35, 0.72, 0.95, 1.15, 0.6, 1.7, -0.5, 2.1, -1.6, 2.4, -2.5, 2.5],
+  [-2.2, -0.3, -1.3, 0.25, -0.3, 0.66, 0.9, 1, 2.4, 1.35, 4.2, 1.6, 6, 2.1, 7.6, 2.2, 9, 2.6],
+];
+const hub = (o) => [o.x - o.turn * (o.r + 1.2), o.y - 0.05];
+const course = (o, line) => line.map((v, i) => (i % 2 ? hub(o)[1] + v : hub(o)[0] + o.turn * v));
+function stream(ctx, line, seed, pal, eye) {
   const seen = eye.see(1, 4, 8);
   if (!seen) return;
-  const mid = smooth([-6, -0.9, -5.2, -0.3, -4.2, 0.2, -3.2, 0.42, -2.4, 0.95, -1.4, 1.62, -0.2, 1.8, 1, 2.2, 2.4, 2.3], 2);
+  const mid = smooth(line, 2);
   const n = mid.length / 2 - 1;
-  const spot = (i, off) => [x + mid[2 * i] + off * 0.12, y + mid[2 * i + 1] + off * 0.36 * Math.sin((Math.PI * i) / n) ** 0.6];
+  const across = Array.from({ length: n + 1 }, (_, i) => {
+    const [a, b] = [Math.max(0, i - 1), Math.min(n, i + 1)];
+    const [u, v] = [mid[2 * b] - mid[2 * a], mid[2 * b + 1] - mid[2 * a + 1]];
+    const half = (0.33 * Math.sin((Math.PI * i) / n) ** 0.6) / Math.hypot(u, v);
+    return [-v * half, u * half];
+  });
+  const spot = (i, off) => [mid[2 * i] + off * across[i][0], mid[2 * i + 1] + off * across[i][1]];
   const bank = (off) => Array.from({ length: n + 1 }, (_, i) => spot(i, off)).flat();
-  band(ctx, bank(-1), bank(1), mix(pal.river, pal.land, 0.85), seen);
+  band(ctx, bank(-1), bank(1), tinted(pal.river, pal.land, 0.85), seen);
   ctx.beginPath();
   follow(ctx, bank(-1));
   follow(ctx, bank(1));
-  follow(ctx, bank(-1), nib(0.4, eye));
+  // The bank towards the light is the darker one.
+  const lee = (i) => (across[i][0] + across[i][1] > 0 ? -1 : 1);
+  for (let i = 0; i < n; i++) if (lee(i) === lee(i + 1)) dash(ctx, ...[i, i + 1].map((j) => spot(j, lee(i)).map((v) => v + nib(0.4, eye))));
   for (const off of [-0.55, -0.1, 0.35, 0.7]) {
     for (let i = 1; i < n; i++) if (speck(i >> 1, off + seed) > 0.5) dash(ctx, spot(i, off), spot(i + 1, off));
   }
+  for (const end of [0, n]) for (let i = 0; i < 9; i++) reed(ctx, spot(end, 0)[0] + (i - 4) * 0.1, spot(end, 0)[1] + 0.16 * (speck(i, end) - 0.3), seed + end, i);
   scratch(ctx, pal, eye, seen);
 }
 
@@ -2454,7 +3438,7 @@ function wheel(ctx, x, y, pal, eye) {
     const a = (i * Math.PI) / 8 + 0.1;
     piece(ctx, plane(x, y, Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)), 0.78, -0.03, 0.34, 0.07);
   }
-  ctx.fillStyle = mix(pal.soft, pal.card, 0.7);
+  ctx.fillStyle = tinted(pal.soft, pal.card, 0.7);
   ctx.globalAlpha = seen;
   ctx.fill();
   scratch(ctx, pal, eye, seen);
@@ -2476,17 +3460,70 @@ function wheel(ctx, x, y, pal, eye) {
   ctx.globalAlpha = 1;
 }
 
-// A bridge of stone or of timber. From afar it is a bent band with four joints.
-export function bridge(ctx, { x, y, turn }, pal, eye) {
+// A bridge of stone or of timber. From afar it is a bent band with four joints that
+// lies the way the road goes. Up close it stands upright: one sees it from the side,
+// or along it if the road is a steep one.
+const STEEP = 0.15;
+export function bridge(ctx, { x, y, turn, flow = Math.PI / 2 }, pal, eye) {
   if (!eye.near(x, y, 8)) return;
   const grow = eye.see(10.8, 28, 50);
-  const tilt = Math.cos(turn) < 0 ? turn + Math.PI : turn;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(tilt);
+  const tilt = Math.atan(Math.tan(turn));
   ctx.fillStyle = pal.card;
   ctx.strokeStyle = pal.ink;
   ctx.lineWidth = 0.55 * eye.pen;
+  if (!grow) return bent(ctx, x, y, tilt);
+  const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
+  const [i, j] = [Math.round(x / 9), Math.round(y / 9)];
+  const stone = speck(i, j) < 0.6;
+  const steep = Math.abs(tilt) > STEEP;
+  // So far along it, so far down from its upper edge, and so far up from there.
+  const near = (steep ? along : beside)(x, y, c, s, stone);
+  const at = (u, v, up = 0) => {
+    const [a, b] = near(u, v, up);
+    if (grow === 1) return [a, b];
+    const off = bend(u) + v - up;
+    return [mix(x + u * c - off * s, a, grow), mix(y + u * s + off * c, b, grow)];
+  };
+  if (steep) under(ctx, at, x, y, c, s, stone, grow, pal);
+  const [above, below] = [0, steep && !stone ? mix(2.6, 1.7, grow) : 2.6].map((v) => sweep(at, v, -5.4, 5.4, 32));
+  band(ctx, above, below, pal.card, 1);
+  if (steep) {
+    // Whoever looks along it sees no end of it.
+    ctx.globalAlpha = 1 - grow;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    for (const l of [above, below]) follow(ctx, l);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1 - grow;
+  ctx.beginPath();
+  for (const u of JOINTS) dash(ctx, ...[-2.6, -0.4].map((v) => at(u, v + Math.abs(u) * 0.22 - bend(u))));
+  if (grow < 1) ctx.stroke();
+  ctx.globalAlpha = 1;
+  (stone ? masonry : trestle)(ctx, at, i + j, grow, pal, eye);
+  if (stone && !steep) holes(ctx, at, pal, eye);
+  // Seen along, its side may look away from the light, and its walls end in pillars.
+  if (steep && s < 0) band(ctx, sweep(at, stone ? 1.3 : 1.7), sweep(at, 2.6), pal.shade, grow);
+  if (steep && stone) for (const u of s > 0 ? [-5.3, 5.3] : [5.3, -5.3]) for (const v of [0.06, 1.06]) pillar(ctx, ...at(u, v), grow, pal, eye);
+  if (speck(Math.round(x), Math.round(y)) > 0.35) return;
+  // Whoever sits there does so where the line ends in the river.
+  const way = tilt > 0 ? -1 : 1;
+  const seat = steep && !stone ? 1.5 : 1.1;
+  const dry = (u) => {
+    const [a, b] = near(u, seat);
+    return Math.abs((a + 1.5 * way - x) * Math.sin(flow) - (b + 2.4 - y) * Math.cos(flow));
+  };
+  const u = Array.from({ length: 29 }, (_, n) => (n - 14) * 0.25).reduce((a, b) => (dry(b) < dry(a) ? b : a));
+  put(ctx, angler, ...at(u, seat), pal, eye, { turn: way });
+}
+
+// The band from afar.
+const JOINTS = [-3.2, -1.1, 1.1, 3.2];
+function bent(ctx, x, y, tilt) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
   ctx.beginPath();
   ctx.moveTo(-5.4, 1.7);
   ctx.quadraticCurveTo(0, -2.4, 5.4, 1.7);
@@ -2495,32 +3532,70 @@ export function bridge(ctx, { x, y, turn }, pal, eye) {
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-  if (grow < 1) {
-    ctx.beginPath();
-    for (const dx of [-3.2, -1.1, 1.1, 3.2]) {
-      ctx.moveTo(dx, -2.6 + Math.abs(dx) * 0.22);
-      ctx.lineTo(dx, -0.4 + Math.abs(dx) * 0.22);
-    }
-    ctx.globalAlpha = 1 - grow;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  // From the upper edge of the band down to the lower one.
-  const at = (u, v) => [u, 0.4 - 2.05 * (1 - (u / 5.4) ** 2) - 1.3 + v];
-  const [i, j] = [Math.round(x / 9), Math.round(y / 9)];
-  if (grow) (speck(i, j) < 0.6 ? masonry : trestle)(ctx, at, i + j, grow, pal, eye);
+  ctx.beginPath();
+  for (const u of JOINTS) dash(ctx, [u, -2.6 + Math.abs(u) * 0.22], [u, -0.4 + Math.abs(u) * 0.22]);
+  ctx.stroke();
   ctx.restore();
-  if (speck(Math.round(x), Math.round(y)) > 0.35) return;
-  const way = tilt > 0 ? -1 : 1;
-  const [u, v] = at(way * -0.6, 1.1);
-  put(ctx, angler, x + u * Math.cos(tilt) - v * Math.sin(tilt), y + u * Math.sin(tilt) + v * Math.cos(tilt), pal, eye, { turn: way });
 }
 
+// How far the upper edge of a bridge lies below its middle, or above.
+const bend = (u) => 2.05 * (u / 5.4) ** 2 - 2.95;
 const sweep = (at, v, from = -5.4, to = 5.4, n = 20) => Array.from({ length: n + 1 }, (_, i) => at(from + ((to - from) * i) / n, v)).flat();
+
+// From the side. At its ends it opens up to the road.
+const beside = (x, y, c, s) => (u, v, up = 0) => {
+  const open = Math.max(0, Math.abs(u) - 3.2) / 2.2;
+  return [x + u * c - (v - 1.3) * s * open * open, y + u * s + bend(u) + v - up];
+};
+
+// Running away from us. What lies side by side on the band is across the road here:
+// how far down the band, from the far side to the near one, and how high.
+const STONE = [[0, -1.2, 0.42], [0.12, -1, 0.42], [0.4, -1, 0], [0.98, 1, 0.42], [1.14, 1.2, 0.42], [1.3, 1.2, 0]];
+const TIMBER = [[0, -1.1, 0], [0.62, -1.1, 0], [1.52, 1.1, 0], [1.7, 1.1, -0.2]];
+const high = (u) => 1 - (u / 5.4) ** 2; // 1 in the middle, and 0 at both ends
+const wide = (u) => 1.45 - 0.3 * high(u);
+const arched = (u) => 1.4 * Math.sqrt(Math.max(0, 1 - (u / 3.7) ** 2));
+function along(x, y, c, s, stone) {
+  const steps = stone ? STONE : TIMBER;
+  const [last, edge, foot] = steps.at(-1);
+  const rise = Math.min(2.05, 2.4 * Math.abs(s));
+  return (u, v, up = 0) => {
+    let [w, z] = [edge, foot];
+    if (v < last) {
+      const n = Math.max(1, steps.findIndex(([k]) => k > v));
+      const [[k, a, b], [l, p, q]] = [steps[n - 1], steps[n]];
+      const t = Math.max(0, (v - k) / (l - k));
+      [w, z] = [mix(a, p, t), mix(b, q, t) * Math.min(1, (5.4 - Math.abs(u)) * 3)];
+    // Down to the arch, or to the ground.
+    } else z = mix(z, (stone ? arched(u) : 0) - rise * high(u) - 0.15, (v - last) / (2.6 - last));
+    w *= wide(u);
+    return [x + u * c - w * s, y + u * s + w * c - rise * high(u) - z - up];
+  };
+}
+
+// Its shadow on the water, and the dark below it.
+function under(ctx, at, x, y, c, s, stone, grow, pal) {
+  const foot = (w, far, up = () => 0) => (u) => [x + u * c - w * wide(u) * s + far * high(u), y + u * s + w * wide(u) * c + 0.15 + 0.2 * far * high(u) - up(u)];
+  const right = s > 0 ? -1.2 : 1.2;
+  band(ctx, sweep(foot(right, 0), 0), sweep(foot(right, 1.5), 0), pal.shade, grow);
+  if (stone) band(ctx, sweep(foot(1.2, 0, arched), 0, -3.7, 3.7, 32), sweep(foot(1.2, 0), 0, -3.7, 3.7), black(pal), 0.6 * grow);
+  else band(ctx, sweep(at, 1.6), sweep(at, 2.6), black(pal), 0.45 * grow);
+}
+
+// The walls of a bridge end in a pillar with a slab on it.
+function pillar(ctx, x, y, grow, pal, eye) {
+  const body = [x - 0.2, y + 0.3, x - 0.2, y - 0.42, x + 0.2, y - 0.42, x + 0.2, y + 0.3];
+  const flank = [x + 0.2, y + 0.3, x + 0.2, y - 0.42, x + 0.36, y - 0.5, x + 0.36, y + 0.22];
+  const slab = [x - 0.27, y - 0.38, x - 0.27, y - 0.52, x - 0.1, y - 0.62, x + 0.43, y - 0.62, x + 0.43, y - 0.48, x + 0.27, y - 0.38];
+  fill(ctx, flank, tinted(pal.shade, pal.card, 1.6), grow);
+  fill(ctx, body, pal.card, grow);
+  fill(ctx, slab, pal.card, grow);
+  outline(ctx, [flank, body, slab], pal, eye, { width: 0.4, alpha: grow });
+}
 
 function masonry(ctx, at, seed, grow, pal, eye) {
   // The road between two low walls, and the side of the bridge.
-  band(ctx, sweep(at, 0.4), sweep(at, 0.98), mix(pal.road, pal.land, 0.18), grow);
+  band(ctx, sweep(at, 0.4, -5.43, 5.43), sweep(at, 0.98, -5.43, 5.43), tinted(pal.road, pal.land, 0.18), grow);
   band(ctx, sweep(at, 0.4), sweep(at, 0.58), pal.shade, grow);
   band(ctx, sweep(at, 1.3), sweep(at, 2.12), pal.shade, 0.35 * grow);
   for (const u of [0.6, 1.9, 3.2, 4.4]) band(ctx, sweep(at, 1.3, u), sweep(at, 2.12, u), pal.shade, 0.22 * grow);
@@ -2545,27 +3620,27 @@ function masonry(ctx, at, seed, grow, pal, eye) {
     ctx.quadraticCurveTo(a, b - 0.11, a + 0.11, b);
   }
   scratch(ctx, pal, eye, 0.8 * near);
-  // Holes for high water.
+}
+
+// Holes for high water.
+function holes(ctx, at, pal, eye) {
+  const seen = eye.see(0.3, 2, 4);
   ctx.beginPath();
-  for (const u of [-3.7, 3.7]) {
-    const [a, b] = at(u, 1.72);
-    ctx.moveTo(a + 0.24, b);
-    ctx.arc(a, b, 0.24, 0, 7);
-  }
-  ctx.fillStyle = pal.ink;
-  ctx.globalAlpha = 0.8 * near;
+  for (const u of [-3.7, 3.7]) for (let i = 0; i < 17; i++) (i ? on : go)(ctx, at(u + 0.24 * Math.cos((i * Math.PI) / 8), 1.72 + 0.24 * Math.sin((i * Math.PI) / 8)));
+  ctx.fillStyle = black(pal);
+  ctx.globalAlpha = 0.8 * seen;
   ctx.fill();
-  ctx.globalAlpha = 1;
+  scratch(ctx, pal, eye, seen);
 }
 
 function trestle(ctx, at, seed, grow, pal, eye) {
-  const wood = mix(pal.soft, pal.card, 0.4);
+  const wood = tinted(pal.soft, pal.card, 0.4);
   // Under the planks it is dark, darkest right below them.
   band(ctx, sweep(at, 1.7), sweep(at, 2.6), pal.shade, grow);
   for (const [gap, deep] of [[2.6, 0.42], [3.4, 0.86]]) hatching(ctx, 10.6, gap, 0.75 * eye.see(0.9, 5, 10), pal, eye, (u) => {
     dash(ctx, at(u - 5.3, 1.72), at(u - 5.3, 1.72 + deep * (0.7 + 0.3 * speck(u, gap))));
   });
-  band(ctx, sweep(at, 0.62), sweep(at, 1.52), mix(pal.soft, pal.card, 0.14), grow);
+  band(ctx, sweep(at, 0.62), sweep(at, 1.52), tinted(pal.soft, pal.card, 0.14), grow);
   band(ctx, sweep(at, 1.52), sweep(at, 1.7), wood, grow);
   const near = eye.see(0.3, 2, 4);
   ctx.beginPath();
@@ -2576,9 +3651,9 @@ function trestle(ctx, at, seed, grow, pal, eye) {
     for (let u = -5.2, i = 0; u < 5.3; u += 0.3, i++) if (speck(seed, i) > 0.2) dash(ctx, at(u, 0.64), at(u + 0.03, 1.5));
     scratch(ctx, pal, eye, 0.6 * near);
   }
-  const wooden = (list) => {
+  const wooden = (list, on = at) => {
     ctx.beginPath();
-    for (const b of list) beam(ctx, at, b);
+    for (const b of list) beam(ctx, on, b);
     ctx.fillStyle = wood;
     ctx.globalAlpha = grow;
     ctx.fill();
@@ -2588,7 +3663,6 @@ function trestle(ctx, at, seed, grow, pal, eye) {
   // The posts it stands on, with braces between them.
   wooden([...posts.map((u) => [u, 1.7, u, 2.6, 0.2]), ...posts.slice(1).map((u) => [u - 1.6, 1.78, u, 2.5, 0.09])]);
   // The far rail stands against the sky, and the near one before the planks.
-  const rail = (v) => [...posts.map((u) => [u, v, u, v - 0.62, 0.15]), ...Array.from({ length: 12 }, (_, i) => [-5.4 + i * 0.9, v - 0.6, -4.5 + i * 0.9, v - 0.6, 0.1])];
-  wooden(rail(0.66));
-  wooden(rail(1.56));
+  const rail = [...posts.map((u) => [u, 0, u, 0.62, 0.15]), ...Array.from({ length: 12 }, (_, i) => [-5.4 + i * 0.9, 0.6, -4.5 + i * 0.9, 0.6, 0.1])];
+  for (const v of [0.66, 1.56]) wooden(rail, (u, up) => at(u, v, up));
 }

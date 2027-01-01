@@ -3,14 +3,11 @@
 // needles, and there is bark, a shadow, and now and then something to find.
 
 import { dice } from './noise.js';
+import { TAU, clamp, ease, mix } from './numbers.js';
 import { flick, hatch, lash, spread, trace } from './pen.js';
 
-const TAU = 2 * Math.PI;
 // How wide a fine line is, in pixels. Wider ones take ten times as long.
 const HAIR = 0.49;
-const mix = (a, b, t) => a + (b - a) * t;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const ease = (v) => clamp(v, 0, 1) ** 2 * (3 - 2 * clamp(v, 0, 1));
 
 // Where marks fall in a square from -1 to 1, and three numbers for each. All
 // trees share them, and start at different places in the list.
@@ -96,6 +93,20 @@ const FIR = {
   finds: { often: 0.1, low: [toadstools, logs], high: [crow, crow] },
 };
 const KINDS = [OAK, PINE, POPLAR, BIRCH, FIR];
+// Where needles hang from a row of boughs as long as there are but a few, and
+// from the next row.
+const NEEDLES = [[-0.8, 0.15, 0.7], [-0.35, 0.45, 0.88]];
+// The same for leaves, in parts of the size of a tree: across, down, and where a
+// stroke leads from there. There are few on the bright side.
+const sown = (bright, leaf) => Array.from({ length: 34 }, (_, j) => [LEFT[j], DOWN[j], j % 3]).filter(([u, v, j]) => !(j && bright(u, v))).map(leaf);
+POPLAR.sown = sown((u) => u < -0.2, ([u, v]) => [0.447 * u * Math.sin(Math.PI * (0.53 + 0.43 * v) ** 0.85), 1.08 * v - 1.7, 0.1 * u, -0.2, 0]);
+for (const kind of [OAK, BIRCH]) {
+  const { wide, high, up } = kind.crown;
+  // Each of these is the lower edge of a few leaves. None of them crosses the strokes in
+  // the shade, as that would look like letters.
+  const free = (u, v) => Math.hypot(u, v) < 0.93 && (u < -0.2 || v < 0.58 * u - 0.5 || v > 0.84 - 0.75 * u);
+  kind.sown = sown((u, v) => u + v < -0.7, ([u, v]) => (free(u, v) ? [wide * u - 0.13, high * v - up, 0.26, -0.02, 0.15] : null)).filter(Boolean);
+}
 
 // A line that is drawn twice, a hair apart, is thicker where it runs across the
 // light. It costs far less than a wide one.
@@ -200,7 +211,7 @@ function twigs(path, leaves, m, front, roll, from) {
     const [u, v] = [e * 1.2 - 0.85, f * 1.1 - 0.75];
     const [x, y] = [m.x + u * m.a, m.y + v * m.b];
     if (u * u + v * v > 0.7 || hidden(front, x, y, 1.5)) continue;
-    spray(path, leaves, x, y, leaves.way(u, v, e), 0.6 + 0.4 * f, (e - 0.5) * 0.7, from + q * 9);
+    spray(path, leaves, x, y, leaves.way(u, v, e), (0.6 + 0.4 * f) * (leaves.short ?? 1), (e - 0.5) * 0.7, from + q * 9);
     left--;
   }
 }
@@ -414,58 +425,71 @@ function flame(ctx, t, pal, eye) {
   ctx.stroke();
 }
 
-// One bough, from the trunk to its tip, with needles on both sides. Those on
-// top are short and catch the light. From afar every fourth needle is enough.
+// A needle on one side of a bough: where it grows, how far it reaches from there
+// and how long it is. Those on top are short.
+const above = (u, side) => (side ? u < -0.35 : u > 0.35);
+function needle({ bx, by, mx, my, tx, ty, u, many, long, from }, q, side) {
+  const t = (q + 0.6 * PICK[(from + q) % MANY]) / many;
+  const k = (from + q * 2 + side) % MANY;
+  const way = Math.atan2(mix(my - by, ty - my, t), mix(mx - bx, tx - mx, t)) + (1 - 0.6 * t) * (side ? 1 : -1) * (0.8 + 0.4 * TURN[k]);
+  const l = long * (0.45 + 0.55 * Math.sin(Math.PI * (0.2 + 0.72 * t))) * (above(u, side) ? 0.55 : 1) * (0.7 + 0.5 * LONG[k]);
+  return [mix(mix(bx, mx, t), mix(mx, tx, t), t), mix(mix(by, my, t), mix(my, ty, t), t), Math.cos(way) * l, (Math.sin(way) + 0.3) * l, l];
+}
+
+// The edge of a bough runs along the ends of those needles that are there from
+// afar, or a bit further out.
+function sleeve(ctx, b, more = 0) {
+  b.ends ??= Array.from({ length: Math.ceil(b.many / 2) }, (_, i) => needle(b, 2 * i, i % 2));
+  const far = more / (Math.hypot(b.tx - b.mx, b.ty - b.my) || 1);
+  const go = (i) => {
+    const end = b.ends[i];
+    const long = 1 + more / end[4];
+    ctx.lineTo(end[0] + end[2] * long, end[1] + end[3] * long);
+  };
+  ctx.moveTo(b.bx, b.by);
+  for (let i = 0; i < b.ends.length; i += 2) go(i);
+  ctx.lineTo(b.tx + (b.tx - b.mx) * far, b.ty + (b.ty - b.my) * far);
+  for (let i = b.ends.length - 1 - (b.ends.length % 2); i > 0; i -= 2) go(i);
+  ctx.closePath();
+}
+
+// One bough, from the trunk to its tip, with needles on both sides. The upper
+// ones catch the light. From afar every fourth needle is enough.
 const TURNS = [0, 2, 1, 3];
-function bough(ctx, { bx, by, mx, my, tx, ty, u, many, long, from }, share, near) {
+function bough(ctx, b, share, near) {
+  const { u, many, from } = b;
   const dark = clamp(0.5 + 0.5 * u, 0, 1);
   const deep = Math.min(1, share * 3 - 0.36);
-  const needles = new Path2D();
-  const ends = [[], []];
-  for (let q = 0; q < many; q++) {
-    const t = (q + 0.6 * PICK[(from + q) % MANY]) / many;
-    let [sx, sy, way, full] = [0, 0, 0, 0];
-    for (let side = 0; side < 2; side++) {
-      const turn = TURNS[(q + 2 * side) % 4];
-      if (turn > share * 4.5) continue;
-      const k = (from + q * 2 + side) % MANY;
-      const [e, f, g] = [PICK[k], TURN[k], LONG[k]];
-      const top = side ? u < -0.35 : u > 0.35;
-      const lit = e > (top ? 0.35 + 0.5 * dark : 0.55 + 0.45 * dark) && t > 0.3;
-      const grow = lit ? 0 : clamp((share - (turn + f) * 0.22) * 6, 0, 1);
-      if (!grow && turn) continue;
-      if (!full) {
-        [sx, sy] = [mix(mix(bx, mx, t), mix(mx, tx, t), t), mix(mix(by, my, t), mix(my, ty, t), t)];
-        way = Math.atan2(mix(my - by, ty - my, t), mix(mx - bx, tx - mx, t));
-        full = long * (0.45 + 0.55 * Math.sin(Math.PI * (0.2 + 0.72 * t)));
-      }
-      const a = way + (1 - 0.6 * t) * (side ? 1 : -1) * (0.8 + 0.4 * f);
-      const l = full * (top ? 0.55 : 1) * (0.7 + 0.5 * g);
-      const [vx, vy] = [Math.cos(a) * l, (Math.sin(a) + 0.3) * l];
-      if (!turn) ends[side].push(sx + vx, sy + vy);
-      if (!grow) continue;
-      const add = (off, start, stop) => {
-        const till = mix(start, stop, grow);
-        needles.moveTo(sx + vx * start + off, sy + vy * start + off * 0.5);
-        needles.lineTo(sx + vx * till + off, sy + vy * till);
-      };
-      add(0, top || dark > 0.6 ? 0 : 0.45 * (1 - dark) * g, 1);
-      // It is dark under the boughs above, and on the right.
-      if (t < 0.62 && g < (1.5 - 1.6 * t) * deep) add(0.05, 0, 0.8);
-      if (t < 0.5 && g < (1.5 - 1.6 * t) * deep) add(0.1, 0, 0.8);
-      if (dark > 0.55 && g < dark * 0.7 * deep) add(0.03, 0, 1);
-    }
-  }
   ctx.beginPath();
-  ctx.moveTo(bx, by);
-  trace(ctx, ends[0], true);
-  ctx.lineTo(tx, ty);
-  for (let q = ends[1].length - 2; q >= 0; q -= 2) ctx.lineTo(ends[1][q], ends[1][q + 1]);
+  sleeve(ctx, b);
   ctx.globalAlpha = near;
   ctx.fill();
-  needles.moveTo(bx, by);
-  needles.quadraticCurveTo(mx, my, tx, ty);
-  ctx.stroke(needles);
+  ctx.beginPath();
+  for (let q = 0; q < many; q++) for (let side = 0; side < 2; side++) {
+    const turn = TURNS[(q + 2 * side) % 4];
+    if (turn > share * 4.5) continue;
+    const t = (q + 0.6 * PICK[(from + q) % MANY]) / many;
+    const k = (from + q * 2 + side) % MANY;
+    const [e, f, g] = [PICK[k], TURN[k], LONG[k]];
+    const top = above(u, side);
+    if (e > (top ? 0.35 + 0.5 * dark : 0.55 + 0.45 * dark) && t > 0.3) continue;
+    const grow = clamp((share - (turn + f) * 0.22) * 6, 0, 1);
+    if (!grow) continue;
+    const end = turn ? needle(b, q, side) : b.ends[q / 2];
+    const add = (off, start, stop) => {
+      const till = mix(start, stop, grow);
+      ctx.moveTo(end[0] + end[2] * start + off, end[1] + end[3] * start + off * 0.5);
+      ctx.lineTo(end[0] + end[2] * till + off, end[1] + end[3] * till);
+    };
+    add(0, top || dark > 0.6 ? 0 : 0.45 * (1 - dark) * g, 1);
+    // It is dark under the boughs above, and on the right.
+    if (t < 0.62 && g < (1.5 - 1.6 * t) * deep) add(0.05, 0, 0.8);
+    if (t < 0.5 && g < (1.5 - 1.6 * t) * deep) add(0.1, 0, 0.8);
+    if (dark > 0.55 && g < dark * 0.7 * deep) add(0.03, 0, 1);
+  }
+  ctx.moveTo(b.bx, b.by);
+  ctx.quadraticCurveTo(b.mx, b.my, b.tx, b.ty);
+  ctx.stroke();
 }
 
 function cone(ctx, x, y, turn, size, seen) {
@@ -484,39 +508,41 @@ const tiers = ({ y, r, kind: { boughs: { tall, wide, steps, rows } } }) => rows.
   return Array.from({ length: n }, (_, j) => ({ w: r * wide * mix(w0, w1, (j + 1) / n), low: y - r * tall * mix(up0, up1, (j + 1) / n), deep: ((up0 - up1) * r * tall) / n }));
 });
 
+// The boughs of one row, those at the sides first, as the ones in the middle
+// come towards us.
+function across({ x, y, r, seed, kind }, { w, low, deep }, j) {
+  const { tall, needle, every } = kind.boughs;
+  const own = dice(seed + 503 + j * 13);
+  const n = 2 + Math.round((2 * w) / every);
+  const at = Array.from({ length: n }, (_, i) => -1 + (2 * i) / (n - 1) + (i && i < n - 1 ? ((own() - 0.5) * 0.8) / n : 0));
+  return at.sort((a, b) => Math.abs(b) - Math.abs(a)).map((u) => {
+    const [bx, by] = [x + u * w * 0.2, Math.max(low - deep * (1.3 + 0.3 * own()), y - r * tall + 0.3)];
+    const [tx, ty] = [x + u * w * (1 + 0.05 * (own() - 0.5)), low + (1 - Math.abs(u)) * 0.3 + (own() - 0.5) * 0.12];
+    const from = Math.floor(own() * MANY);
+    // A pine lets its boughs hang, except near the top. A fir lifts the ends.
+    const [out, sag] = kind === FIR ? [0.45, 0.86] : j < 4 ? [0.4, 0.62] : [0.62, 0.3];
+    const many = Math.round((kind === PINE ? 15 : 18) * Math.max(0.6, Math.hypot(tx - bx, ty - by) / 1.5));
+    return { bx, by, mx: mix(bx, tx, out), my: mix(by, ty, sag), tx, ty, u, many, long: needle * clamp(w / 1.1, 0.24, 1.1), from };
+  });
+}
+
+const beside = ({ bx, by, tx, ty }, eye) => eye.near((bx + tx) / 2, (by + ty) / 2, Math.hypot(tx - bx, ty - by) * 0.5 + 0.8);
+
 // Rows of boughs from the ground up, so that the upper ones hang over the lower.
 function boughs(ctx, t, pal, eye) {
-  const { x, y, r, seed, near, kind } = t;
-  const { tall, needle, every } = kind.boughs;
-  const h = r * tall;
-  const list = tiers(t);
+  const { x, y, r, near, kind, boughs: list } = t;
+  const h = r * kind.boughs.tall;
   ctx.strokeStyle = pal.ink;
   ctx.fillStyle = pal.land;
   ctx.lineWidth = HAIR * eye.px;
   // The closer one comes the more needles there are.
   const share = clamp((eye.k / eye.dim - 1) / 21, 0.12, 1);
   const cones = kind === FIR ? near * eye.see(0.4, 4, 8) : 0;
-  for (let j = list.length - 1; j >= 0; j--) {
-    const { w, low, deep } = list[j];
-    const own = dice(seed + 503 + j * 13);
-    const n = 2 + Math.round((2 * w) / every);
-    const across = [];
-    for (let i = 0; i < n; i++) across.push(-1 + (2 * i) / (n - 1) + (i && i < n - 1 ? ((own() - 0.5) * 0.8) / n : 0));
-    // The ones in the middle come towards us.
-    across.sort((a, b) => Math.abs(b) - Math.abs(a));
-    for (const u of across) {
-      const [bx, by] = [x + u * w * 0.2, Math.max(low - deep * (1.3 + 0.3 * own()), y - h + 0.3)];
-      const [tx, ty] = [x + u * w * (1 + 0.05 * (own() - 0.5)), low + (1 - Math.abs(u)) * 0.3 + (own() - 0.5) * 0.12];
-      const from = Math.floor(own() * MANY);
-      const long = Math.hypot(tx - bx, ty - by);
-      if (!eye.near((bx + tx) / 2, (by + ty) / 2, long * 0.5 + 0.8)) continue;
-      // A pine lets its boughs hang, except near the top. A fir lifts the ends.
-      const [out, sag] = kind === FIR ? [0.45, 0.86] : j < 4 ? [0.4, 0.62] : [0.62, 0.3];
-      const [mx, my] = [mix(bx, tx, out), mix(by, ty, sag)];
-      const many = Math.round((kind === PINE ? 15 : 18) * Math.max(0.6, long / 1.5));
-      bough(ctx, { bx, by, mx, my, tx, ty, u, many, long: needle * clamp(w / 1.1, 0.24, 1.1), from }, share, near);
-      if (cones && PICK[from] < 0.13 && j > 1 && j < 8) cone(ctx, mix(mx, tx, 0.75), mix(my, ty, 0.75) + 0.05, Math.PI / 2 + (TURN[from] - 0.5) * 0.4, 0.42, cones);
-    }
+  for (let j = list.length - 1; j >= 0; j--) for (const b of list[j]) {
+    if (!beside(b, eye)) continue;
+    bough(ctx, b, share, near);
+    const { mx, my, tx, ty, from } = b;
+    if (cones && PICK[from] < 0.13 && j > 1 && j < 8) cone(ctx, mix(mx, tx, 0.75), mix(my, ty, 0.75) + 0.05, Math.PI / 2 + (TURN[from] - 0.5) * 0.4, 0.42, cones);
   }
   // The youngest twigs at the very top.
   ctx.globalAlpha = near;
@@ -1024,32 +1050,34 @@ function look(ctx, t, where, pal, eye) {
   it(ctx, t, pal, eye, roll);
 }
 
-// The outline, as one sees it from afar.
-function outline(ctx, { x, y, r, turn, kind }, slim = 1) {
+// The outline, as one sees it from afar. `lift` raises the foot of a pine, and `way` is
+// -1 to go around it the other way.
+function outline(ctx, { x, y, r, turn, kind }, slim = 1, lift = 0, way = 1) {
   const w = r * slim;
-  ctx.beginPath();
   if (kind.boughs) {
     const { tall, wide, steps } = kind.boughs;
     const h = r * tall;
+    const foot = steps.length - 1;
+    const go = (i, side) => ctx.lineTo(x + side * way * w * steps[i][0] * wide, y - h * (steps[i][1] + (i < foot ? 0 : lift)));
     ctx.moveTo(x, y - h);
-    for (const [a, b] of steps) ctx.lineTo(x + w * a * wide, y - h * b);
-    for (let i = steps.length - 1; i >= 0; i--) ctx.lineTo(x - w * steps[i][0] * wide, y - h * steps[i][1]);
+    for (let i = 0; i <= foot; i++) go(i, 1);
+    for (let i = foot; i >= 0; i--) go(i, -1);
     ctx.closePath();
   } else if (kind === POPLAR) {
-    const h = r * 3.1;
+    const [h, half] = [r * 3.1, way * w];
     ctx.moveTo(x, y - h);
-    ctx.bezierCurveTo(x + w * 0.85, y - h * 0.72, x + w * 0.7, y - h * 0.2, x, y - h * 0.14);
-    ctx.bezierCurveTo(x - w * 0.7, y - h * 0.2, x - w * 0.85, y - h * 0.72, x, y - h);
+    ctx.bezierCurveTo(x + half * 0.85, y - h * 0.72, x + half * 0.7, y - h * 0.2, x, y - h * 0.14);
+    ctx.bezierCurveTo(x - half * 0.7, y - h * 0.2, x - half * 0.85, y - h * 0.72, x, y - h);
   } else {
     // Round crowns made of small puffs. A birch is slimmer, on a long pale trunk.
     const { wide, high, up, puffs } = kind.crown;
     const [rx, ry, cy] = [w * wide, w * high, y - r * up];
     for (let i = 0; i <= puffs; i++) {
-      const a = turn + (i / puffs) * 2 * Math.PI;
+      const a = turn + way * (i / puffs) * 2 * Math.PI;
       const [px, py] = [x + Math.cos(a) * rx, cy + Math.sin(a) * ry];
       if (!i) ctx.moveTo(px, py);
       else {
-        const m = a - Math.PI / puffs;
+        const m = a - (way * Math.PI) / puffs;
         ctx.quadraticCurveTo(x + Math.cos(m) * rx * 1.42, cy + Math.sin(m) * ry * 1.42, px, py);
       }
     }
@@ -1057,24 +1085,26 @@ function outline(ctx, { x, y, r, turn, kind }, slim = 1) {
 }
 
 // A rim of light keeps a tree apart from what is behind. Around a pine or a fir
-// it follows the ends of the boughs.
-function rim(ctx, t) {
-  const { x, y, r, near, kind } = t;
-  if (kind.boughs) {
-    const side = (k) => tiers(t).map(({ w, low, deep }) => {
-      const f = Math.min(1, w);
-      return [x + k * 0.5 * w, low - 0.55 * deep - 0.15 * f, x + k * (w + 0.28 * f), low - 0.08, x + k * (w + 0.22 * f), low + 0.36 * f, x + k * 0.6 * w, low + 0.42 * f];
-    });
-    ctx.beginPath();
-    trace(ctx, [x, y - r * kind.boughs.tall - 0.3, ...side(1).flat()]);
-    for (const [a, b, c, d, e, f, g, h] of side(-1).reverse()) trace(ctx, [g, h, e, f, c, d, a, b], true);
+// it is as thin as a needle and follows every bough, so that one sees through
+// below and between them.
+function rim(ctx, t, eye) {
+  const { x, y, r, kind, boughs: list } = t;
+  ctx.globalAlpha = list ? eye.see(0.1, 0.5, 1) : t.near;
+  if (!ctx.globalAlpha) return;
+  ctx.beginPath();
+  if (list) {
+    const top = y - r * kind.boughs.tall;
+    trace(ctx, [x, top - 0.25, x + 0.4, top + 1, x - 0.4, top + 1]);
+    ctx.closePath();
+    // All but these have other boughs behind them.
+    list.forEach((row, j) => (j < list.length - 1 ? row.slice(0, 2) : row).forEach((b) => beside(b, eye) && sleeve(ctx, b, 0.1)));
   } else outline(ctx, t, 1 + 0.1 / r);
-  ctx.globalAlpha = near;
   ctx.fill();
 }
 
-// A few strokes for shade, and leaves on the bright side.
-function strokes(ctx, { x, y, r, kind }, roll) {
+// A few strokes for shade, and leaves on the bright side. From afar they are the same on
+// every tree of a kind.
+function strokes(ctx, { x, y, r, seed, kind }, roll, more) {
   ctx.beginPath();
   if (kind.boughs) {
     const { tall, wide } = kind.boughs;
@@ -1093,9 +1123,11 @@ function strokes(ctx, { x, y, r, kind }, roll) {
   } else {
     const { wide, high, up } = kind.crown;
     const [rx, ry, cy] = [r * wide, r * high, y - r * up];
+    const own = (i) => more * (PICK[(seed + i) % MANY] - 0.5);
     for (let i = 0; i < 4; i++) {
-      ctx.moveTo(x + rx * (0.05 + 0.24 * i), cy - ry * 0.4 + ry * 0.14 * i);
-      ctx.lineTo(x + rx * (-0.02 + 0.24 * i), cy + ry * 0.74 - ry * 0.18 * i);
+      const u = 0.24 * i + 0.16 * own(i);
+      ctx.moveTo(x + rx * (0.05 + u), cy - ry * (0.4 - 0.14 * i + 0.44 * own(i + 7)));
+      ctx.lineTo(x + rx * (-0.02 + u + 0.16 * own(i + 3)), cy + ry * (0.74 - 0.18 * i + 0.36 * own(i + 11)));
     }
     for (let i = 0; i < 2; i++) {
       const [a, b] = [x - rx * (0.25 + 0.35 * roll()), cy - ry * 0.4 * roll()];
@@ -1105,8 +1137,24 @@ function strokes(ctx, { x, y, r, kind }, roll) {
   }
 }
 
+// More of them grow as one comes closer, each in its own time, so that a tree
+// does not look hollow before its leaves are there. Few are on the bright side.
+function finer(ctx, { x, y, r, seed, kind, rows }, much) {
+  let i = seed % MANY;
+  const put = (px, py, dx, dy, sag) => {
+    i = (i + 1) % MANY;
+    const long = clamp(2.6 * much - 1.6 * PICK[i]) * (0.6 + 0.7 * LONG[i]);
+    if (long < 0.05) return;
+    ctx.moveTo(px, py);
+    if (sag) ctx.quadraticCurveTo(px + 0.55 * dx * long, py + sag * long, px + dx * long, py + dy * long);
+    else ctx.lineTo(px + dx * long, py + dy * long);
+  };
+  if (rows) rows.forEach(({ w, low, deep }, j) => NEEDLES[j % 2].forEach((u) => put(x + u * w * 0.72, low - 0.62 * deep, 0.2 * u * w, 0.62 * deep)));
+  else for (const [u, v, dx, dy, sag] of kind.sown) put(x + u * r, y + v * r, dx * r, dy * r, sag * r);
+}
+
 // The foot from afar: a shadow, grass, and a trunk of a line or two.
-function foot(ctx, { x, y, r, kind, grass }, pen) {
+function foot(ctx, { x, y, r, kind, grass, grown }, pen) {
   ctx.beginPath();
   for (let i = 0; i < 3; i++) {
     ctx.moveTo(x + r * 0.15, y + 0.25 + i * 0.5);
@@ -1114,9 +1162,9 @@ function foot(ctx, { x, y, r, kind, grass }, pen) {
   }
   for (const [a, b] of grass) {
     ctx.moveTo(a, b);
-    ctx.lineTo(a - 0.35, b - 1.2);
+    ctx.lineTo(a - 0.35 * grown, b - 1.2 * grown);
     ctx.moveTo(a + 0.45, b);
-    ctx.lineTo(a + 0.9, b - 1);
+    ctx.lineTo(a + 0.45 + 0.45 * grown, b - grown);
   }
   ctx.lineWidth = 0.3 * pen;
   ctx.stroke();
@@ -1135,19 +1183,37 @@ function foot(ctx, { x, y, r, kind, grass }, pen) {
   ctx.stroke();
 }
 
-export function tree(ctx, { x, y, w, kb = 4, seed, breed = 0 }, pal, eye) {
-  const { pen, zoom } = eye;
+// How large a tree is, and what its crown is like.
+function grow({ x, y, w, kb = 4, seed, breed = 0 }) {
   const kind = KINDS[breed];
   const roll = dice(seed);
   const r = Math.min(5.6, w * 0.36) * (0.78 + 0.1 * Math.log2(1 + kb)) * (0.85 + 0.3 * roll());
-  const grass = [];
-  if (zoom > 1.6) for (let i = 0; i < 3; i++) grass.push([x + (roll() - 0.5) * r * 3.4, y + roll() * r * 0.7]);
-  const turn = kind.crown ? roll() * 6 : 0;
+  return { x, y, r, seed, kind, turn: kind.crown ? roll() * 6 : 0, roll };
+}
+
+// Adds to a path what a tree hides of those who pass behind it: its crown, and the trunk
+// below that. It goes around them the same way as the coast goes around the land.
+export function screen(path, f) {
+  const t = grow(f);
+  const { x, y, r, kind } = t;
+  outline(path, t, kind.boughs ? 0.76 : 0.94, 0, -1);
+  const low = kind.boughs ? r * kind.boughs.tall * Math.min(...kind.boughs.steps.map(([, b]) => b)) : kind === POPLAR ? 0.44 * r : r * (kind.crown.up - kind.crown.high);
+  path.rect(x + 0.1 * r, y - low, -0.2 * r, low);
+}
+
+export function tree(ctx, f, pal, eye) {
+  const { pen, zoom } = eye;
+  const { x, y, r, seed, kind, turn, roll } = grow(f);
+  // Grass grows around it as one comes closer.
+  const grown = clamp((zoom - 1.6) / 0.6);
+  const blade = dice(seed + 1);
+  const grass = Array.from({ length: grown ? 3 : 0 }, () => [x + (blade() - 0.5) * r * 3.4, y + blade() * r * 0.7]);
   // The lines of old go as leaves can be made out.
   const seen = Math.min(eye.see(0.62, 1.5, 2.15), eye.see(r * 2.9, 19, 30));
   const [near, far] = [Math.min(1, seen * 1.25), Math.min(1, (1 - seen) * 1.25)];
   if (near && !eye.near(x, y - 0.9 * r, 2.35 * r + 1.6)) return;
-  const t = { x, y, r, seed, kind, turn, grass, near };
+  const more = Math.min(clamp((zoom - 2.05) / 1.35), eye.see(r * 2.9, 12, 21));
+  const t = { x, y, r, seed, kind, turn, grass, grown, near, rows: (near || more) && kind.boughs && tiers({ y, r, kind }) };
 
   ctx.globalAlpha = far;
   ctx.strokeStyle = pal.ink;
@@ -1159,10 +1225,12 @@ export function tree(ctx, { x, y, w, kb = 4, seed, breed = 0 }, pal, eye) {
   }
   ctx.globalAlpha = 1;
   ctx.fillStyle = pal.land;
-  outline(ctx, t, 1 - (kind.boughs ? 0.4 : 0.16) * seen);
+  ctx.beginPath();
+  outline(ctx, t, 1 - (kind.boughs ? 0.4 : 0.16) * seen, 0.1 * seen);
   ctx.fill();
   if (near) {
-    rim(ctx, t);
+    t.boughs = t.rows && t.rows.map((row, j) => across(t, row, j));
+    rim(ctx, t, eye);
     t.at = trunk(ctx, t, pal, eye);
     look(ctx, t, 'low', pal, eye);
     (kind.boughs ? boughs : kind.crown ? round : flame)(ctx, t, pal, eye);
@@ -1171,12 +1239,66 @@ export function tree(ctx, { x, y, w, kb = 4, seed, breed = 0 }, pal, eye) {
   if (far) {
     ctx.globalAlpha = far;
     ctx.strokeStyle = pal.ink;
-    outline(ctx, t);
+    if (near) {
+      ctx.beginPath();
+      outline(ctx, t);
+    }
     ctx.lineWidth = 0.55 * pen;
     ctx.stroke();
-    strokes(ctx, t, roll);
+    strokes(ctx, t, roll, more);
+    if (more) finer(ctx, t, more);
     ctx.lineWidth = (kind.boughs ? 0.42 : 0.4) * pen;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
+}
+
+// Large bushes have leaves like trees, only smaller ones, and down to the ground.
+const HAZEL = { leaves: { ...OAK.leaves, rim: 0.44, small: 0.26, twig: 0.28, short: 0.6, sizes: [[7, 0.4], [30, 0.27], [84, 0.19]] } };
+const PRIVET = { leaves: { ...BIRCH.leaves, rim: 0.38, small: 0.24, twig: 0.17, short: 0.6, sizes: [[8, 0.36], [26, 0.25], [58, 0.17]], way: (u, v, k) => Math.atan2(v - 0.3, u) + (k - 0.5) * 1.7 } };
+// Where the clumps of a bush are, the ones behind first: across, up, and how large.
+const HEAPS = [[0.05, 0.68, 0.24], [-0.21, 0.58, 0.22], [0.27, 0.53, 0.21], [-0.35, 0.33, 0.16], [0.37, 0.3, 0.16], [-0.1, 0.37, 0.2], [0.16, 0.28, 0.17]];
+
+export function hazel(ctx, { x, y, w, h, seed }, near, pal, eye) {
+  if (!eye.near(x + 0.15 * w, y - 0.4 * h, 0.7 * w + 0.5 * h)) return;
+  const own = dice(seed + 401);
+  const size = 0.55 * w + 0.72 * h;
+  const clumps = HEAPS.map(([u, v, s], i) => {
+    const [p, q, a] = [u + 0.1 * (own() - 0.5), v + 0.12 * (own() - 0.5), s * size * (0.86 + 0.28 * own())];
+    const out = Math.hypot(u, v - 0.3);
+    return { x: x + p * w, y: Math.min(y - q * h, y - 0.9 * a), a, b: a * 0.88, sky: i < 5 ? [u / out, (0.3 - v) / out] : null, dark: 0.7 * ease(0.34 + u - 0.45 * v), deep: 0.9 - 0.2 * v };
+  });
+  const t = { x, y, r: 0.55 * w, seed, near, kind: seed % 3 ? HAZEL : PRIVET, grass: [-0.42, 0.1, 0.38].map((u) => [x + (u + 0.1 * own()) * w, y + (0.02 + 0.08 * own()) * h]) };
+  shadow(ctx, t, pal, eye);
+  // The stems come up close together, and it is dark between them.
+  ctx.globalAlpha = near;
+  ctx.fillStyle = pal.ink;
+  ctx.beginPath();
+  for (let i = 0; i < 9; i++) flick(ctx, x + (spread(i) - 0.5) * 0.5 * w, y, x + (spread(i) - 0.5) * 0.62 * w, y - (0.16 + 0.2 * own()) * h, 0.035 * w, 0.1 * (own() - 0.5));
+  ctx.fill();
+  ctx.fillStyle = pal.land;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = HAIR * eye.px;
+  for (let i = 0; i < 6; i++) {
+    const u = spread(i) - 0.45;
+    limb(ctx, x + 0.3 * u * w, y + 0.03 * h * own(), x + 0.85 * u * w, y - 0.5 * h, -0.2 * u, 0.017 * w, 0.008 * w);
+  }
+  crown(ctx, t, clumps, pal, eye);
+  tufts(ctx, t, pal, eye);
+  // Some bear berries, and some are in blossom.
+  const ripe = near * eye.see(0.12, 1, 2.2);
+  if (!ripe || seed % 4 > 1) return;
+  ctx.globalAlpha = ripe;
+  ctx.fillStyle = seed % 4 ? pal.card : pal.red;
+  ctx.beginPath();
+  for (const m of clumps) for (let i = 0; i < 4; i++) {
+    const [u, v] = [own() * 1.5 - 0.8, own() * 1.4 - 0.75];
+    if (clumps.slice(clumps.indexOf(m) + 1).some((o) => Math.hypot((m.x + u * m.a - o.x) / o.a, (m.y + v * m.b - o.y) / o.b) < 1.15)) continue;
+    const r = (seed % 4 ? 0.075 : 0.055) * (0.8 + 0.4 * own());
+    ctx.moveTo(m.x + u * m.a + r, m.y + v * m.b);
+    ctx.arc(m.x + u * m.a, m.y + v * m.b, r, 0, TAU);
+  }
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.stroke();
 }

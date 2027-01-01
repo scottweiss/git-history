@@ -1,7 +1,10 @@
 // Finds a name for every part of the map, and room to write it.
 
+import { measured, node } from './grid.js';
+import { covered } from './letters.js';
 import { dice, hash } from './noise.js';
-import { clamp } from './world.js';
+import { clamp } from './numbers.js';
+import { castle, shape } from './standing.js';
 
 const LOOKS = {
   rock: ['Mountains of $', 'The $ Range', '$ Heights', 'The $ Fells', '$ Peaks', 'The Iron $ Hills'],
@@ -44,8 +47,49 @@ export function lay(features) {
 export function name(province, kind = 'rock') {
   const own = plain(province.path.split('/').at(-1));
   const list = LOOKS[kind];
-  return list[hash(province.path) % list.length].replace('$', own);
+  return list[hash(province.path) % list.length].replace('$', () => own);
 }
+
+// Where the name of a land stands when one is close. If there is nothing but a ruin, that is
+// at its foot. If not, it is clear of houses and the names of other lands, and if there is
+// room of summits, but not far from where it is on the whole map.
+const CLOSE = [8, 14];
+function settle(world, list) {
+  const box = (f, type) => {
+    const [half, up, low] = shape({ ...f, type });
+    return [f.x - half, f.y - up, f.x + half, f.y + low];
+  };
+  const houses = [...world.towns.map((t) => box(t, 'town')), ...world.hamlets.map((h) => box(h, 'hamlet')), ...world.features.filter((f) => f.type === 'mill' || f.type === 'pyramid').map((f) => box(f, f.type)), ...castle(world.capital)];
+  const tops = world.features.filter((f) => f.type === 'peak').map((f) => [f.x - 0.2 * f.w, f.y - f.h, f.x + 0.2 * f.w, f.y - 0.5 * f.h]);
+  const ruins = new Map(world.features.filter((f) => f.type === 'ruin').map((f) => [f.path, f]));
+  const near = (boxes, { x, y }) => boxes.filter((b) => b[0] < x + 60 && b[2] > x - 60 && b[1] < y + 40 && b[3] > y - 40);
+  // How much of a name lies on such things.
+  const on = (b, boxes) => boxes.reduce((n, o) => n + over(b, o), 0) / ((b[2] - b[0]) * (b[3] - b[1]));
+  for (const l of list) {
+    const ruin = ruins.get(l.path);
+    if (ruin && Math.abs(l.x - ruin.x) < (l.w + ruin.w) / 2 && l.y + l.h / 2 > ruin.y - ruin.w && l.y - l.h / 2 < ruin.y + 4) {
+      l.foot = [ruin.x, ruin.y + 4];
+      continue;
+    }
+    const [homes, peaks, others] = [near(houses, l), near(tops, l), near(list.filter((o) => o !== l).map((o) => covered(o, CLOSE[0])), l)];
+    const land = world.owner[node(l.x, l.y)];
+    let best = null;
+    for (let i = 0; i < 200; i++) {
+      const far = 30 * Math.sqrt(i / 200);
+      const at = { ...l, x: l.x + Math.cos(i * 2.4) * far, y: l.y + Math.sin(i * 2.4) * far * 0.7 };
+      if (world.owner[node(at.x, at.y)] !== land) continue;
+      const cost = CLOSE.reduce((n, zoom) => {
+        const b = covered(at, zoom);
+        return n + 6 * on(b, homes) + 9 * on(b, others) + on(b, peaks);
+      }, far / 60);
+      if (!best || cost < best.cost) best = { cost, far, at };
+    }
+    if (best.far) l.aside = [best.at.x, best.at.y];
+  }
+}
+
+// How much of the map two boxes share.
+const over = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 
 // Works out what to write where: large names first, each clear of the others.
 export function letter(ctx, world) {
@@ -57,12 +101,10 @@ export function letter(ctx, world) {
     const [a, b] = [(w * c + h * s) / 2, (w * s + h * c) / 2];
     return [x - a, y - b, x + a, y + b];
   };
-  const over = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   const cost = (b) => taken.reduce((n, t) => n + over(b, t), 0);
   // Writing over a mountain is allowed, but hard to read.
   const peaks = world.features.filter((f) => f.type === 'peak').map((f) => [f.x - f.w * 0.36, f.y - f.h * 0.85, f.x + f.w * 0.36, f.y]);
   peaks.push(...world.towns.map((t) => [t.x - 24, t.y - 9, t.x + 24, t.y + 17]));
-  const rough = (b) => peaks.reduce((n, t) => n + over(b, t), 0);
   const wide = (text, font, space = 0) => {
     ctx.font = font;
     return ctx.measureText(text).width + space * (text.length - 1);
@@ -110,18 +152,22 @@ export function letter(ctx, world) {
     }
     const w = Math.max(...rows.map((t) => wide(t, font)));
     const h = rows.length * size * 0.98;
+    const [side, high] = [Math.sqrt(area.size) + w, Math.sqrt(area.size) + h];
+    const near = peaks.filter((t) => t[0] < area.x + side && t[2] > area.x - side && t[1] < area.y + high && t[3] > area.y - high);
     let best = null;
     for (let i = 0; i < 90; i++) {
       const far = Math.sqrt(i / 90) * Math.sqrt(area.size) * 0.62;
       const a = i * 2.4;
       const [x, y] = [area.x + Math.cos(a) * far, area.y + Math.sin(a) * far * 0.8];
       const b = box(x, y, w + 4, h + 2);
-      const c = 3 * cost(b) + 0.9 * rough(b) + far * 2.6;
+      const c = 3 * cost(b) + 0.9 * near.reduce((n, t) => n + over(b, t), 0) + far * 2.6;
       if (!best || c < best.c) best = { c, x, y, b };
     }
     taken.push(best.b);
     out.push({ type: single ? 'alone' : 'province', rows, x: best.x, y: best.y, size, w, h, path: p.path });
   }
+
+  settle(world, out.filter((l) => l.rows));
 
   const roll = dice(world.name);
   const waters = [...world.seas];
@@ -148,14 +194,11 @@ export function letter(ctx, world) {
     if (!cost(box(beast.x, y, wide(text, `${size}px Fell Italic`), size))) out.push({ type: 'sea', text, x: beast.x, y, size });
   }
   // The longest rivers have names too, written along the water.
-  const flows = world.rivers.map((r) => {
-    let long = 0;
-    for (let i = 2; i < r.line.length; i += 2) long += Math.hypot(r.line[i] - r.line[i - 2], r.line[i + 1] - r.line[i - 1]);
-    return { ...r, long };
-  }).sort((a, b) => b.long - a.long);
-  flows.slice(0, 8).forEach((r, i) => {
+  const flows = [...world.rivers].sort((a, b) => b.whole - a.whole);
+  flows.slice(0, 8).forEach(({ line }, i) => {
+    const { long } = measured(line);
     const text = RIVERS[(from + i) % RIVERS.length];
-    if (r.long > 78) out.push({ type: 'river', text, line: r.line[0] <= r.line.at(-2) ? r.line : turned(r.line), long: r.long, size: 9.5 });
+    if (long > 78) out.push({ type: 'river', text, line: line[0] <= line.at(-2) ? line : turned(line), long, size: 9.5 });
   });
   return { list: out, taken, kinds };
 }

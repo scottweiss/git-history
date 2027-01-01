@@ -11,18 +11,20 @@ Then open http://localhost:4322. It needs Node 22 or later and git 2.38 or later
 
 ## The land
 
-The land is the file tree of the trunk. It changes slowly, and nothing on it ever moves.
+The land is the file tree of the trunk. It changes slowly: provinces and mountains stay where they are, and only small things make room when a file joins them.
 
 - **Realms and provinces:** folders, larger the more is in them. The folders at the top are realms, with red borders between them.
 - **Mountains:** the biggest code files. Each peak is one file, and the ranges stand where the bulk of the code is.
 - **Hills, forests, farmland, moors and deserts:** other code, tests, docs, settings, and generated files or data. In a forest each folder has its own kind of tree.
 - **Pyramids and windmills:** the largest generated files and the longest texts.
-- **Towns:** the larger folders inside a province, with a wall around the largest. Smaller folders are hamlets, which show close up.
+- **Towns:** the larger folders inside a province, with a wall around the largest. Smaller folders are hamlets, which show close up. What people do there suits the files: woodcutters and beekeepers among tests, farmers among docs, smiths among code.
 - **The castle:** the trunk.
-- **Roads:** provinces that change together, worn deeper the more often they do. Dotted lines at sea are ferries.
+- **Roads:** provinces that change together, worn deeper the more often they do. They lead to the gate of the largest town there. Dotted lines at sea are ferries.
 - **Ruins:** a province whose files are all gone.
 
 Come closer and more is named: first the towns, then the peaks, then every file there is room for.
+
+You can come 40 times as close, and there is always as much to see. The map is not a picture that gets larger: everything on it is drawn anew for exactly as close as you look. From afar an oak is five strokes. Up close it has bark, leaves and sometimes an owl. What you find like that is only there for you to find.
 
 Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a map.
 
@@ -39,7 +41,7 @@ Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a 
 - **Color on the land:** where work was done lately, in the color of the house that did most of it. It fades back to bare ink.
 - **Crossed swords in a burst:** branches in conflict, with the number of them. Each would conflict with at least one of the others if they met. Nobody has to merge anything for this to show. Arrows come from the armies that take part.
 - **Dragon:** it circles the largest battle once five branches or more are in it.
-- **Plain crossed spears, close up:** branches on the same file that would still merge cleanly.
+- **Plain crossed spears, close up:** branches on the same file that would still merge cleanly. Point at them to see which.
 - **Red cross:** the branch conflicts with the trunk.
 - **Small pennant:** something landed in the last 24 hours.
 
@@ -102,11 +104,14 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `src/mirror.js` keeps up with the remote
 - `src/life.js` finds the branches, battles, heat and roads, and `src/houses.js` whose they are
 - `src/annals.js` reads everything that ever landed on the trunk
-- `public/world.js` shapes the land in a worker, and `names.js` names it
+- `public/main.js` is the page. `world.js` shapes the land in `worker.js`, on the grid in `grid.js`. `roads.js` finds the ways through it, and `names.js` names it
+- `public/sheets.js` puts the land together on the page from pieces, which a few `limner.js` workers draw for exactly as close as you look
+- `public/draw-land.js` draws one piece, and `standing.js` knows what stands on it. The drawings are in `woods.js`, `heights.js`, `hills.js`, `stone.js`, `wilds.js`, `desert.js`, `country.js`, `towns.js`, `castle.js`, `ground.js`, `ways.js`, `shores.js`, `seas.js`, `swimmers.js`, `ornaments.js` and `inlay.js`, all with the pen in `pen.js`
+- `public/letters.js` writes the names, and `paper.js` makes the parchment, the water and the color
+- `public/muster.js` is what moves on the land, drawn by `camps.js`
 - `public/past.js` works out the land of any day, `scribe.js` draws it in a worker and `replay.js` plays it
-- `public/ink.js` is the pen, `draw-land.js` draws the sheet and `muster.js` what moves on it
 - `npm test` runs the tests
 
 The lettering is IM Fell English by Igino Marini and Uncial Antiqua by Astigmatic, both under the SIL Open Font License in `public/fonts/`.
 
-The four quiet prints this began as are on the `main` branch.
+The four quiet prints this began as are in commit `0f16faa`.

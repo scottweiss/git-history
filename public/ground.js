@@ -2,13 +2,14 @@
 // It is strewn in squares, and each closer look has squares half as large. By
 // then what was small has become a drawing, with smaller things around it.
 
+import { CELL, COLS, HIGH, ROWS, WIDE, node } from './grid.js';
 import { dice, noise } from './noise.js';
+import { TAU } from './numbers.js';
 import { down, flick, lash, rough, smooth, speck, spread, swell, trace } from './pen.js';
-import { CELL, COLS, HIGH, ROWS, WIDE, node } from './world.js';
+import { hazel } from './woods.js';
 
 const WIDEST = 22; // the first squares, in map units
 const MARGIN = 4; // how far around a picture to look for what may be in the way, in squares
-const TAU = 2 * Math.PI;
 const lush = noise('ground');
 
 // Everything here adds strokes in soft ink to one open path. A path that gets
@@ -195,6 +196,160 @@ function cracks(ctx, { x, y, w, h, seed }, pal, eye) {
   }
 }
 
+// Waves that the wind has combed into the sand, side by side.
+function ripples(ctx, { x, y, w, h, seed }, pal, eye) {
+  const tilt = 0.24 * lush(x / 60 + 12, y / 60); // all over there they lean the same way
+  const [a, b] = [speck(seed, 1) * 6, speck(seed, 2) * 6];
+  rungs(h, 3.3, eye, (t, grown) => {
+    const v = 2 * t - 1;
+    const half = (w / 2) * Math.sqrt(1 - v * v) * (0.72 + 0.4 * speck(seed + 3, t * 64));
+    const many = 1 + Math.floor(2.7 * speck(seed + 4, t * 64));
+    for (let i = 0; i < many; i++) {
+      const from = -half + ((2 * half) / many) * (i + 0.24 * speck(seed + i, t * 64));
+      const long = ((2 * half) / many) * (0.58 + 0.3 * speck(t * 64, seed + i)) * (0.3 + 0.7 * grown);
+      const n = Math.max(3, Math.min(18, Math.ceil((long * eye.k) / 11)));
+      const line = curve(n, (k) => {
+        const u = from + long * k;
+        return [x + u, y - h / 2 + (v * h) / 2 + tilt * u + 0.17 * Math.sin(u * 1.1 + a + 1.3 * v) + 0.07 * Math.sin(u * 2.7 + b + 3 * v)];
+      });
+      swell(ctx, line, (0.24 + 0.16 * speck(seed + 9, t * 64)) * eye.pen * (0.4 + 0.6 * grown), { taper: 0.9, from: 0.06 });
+    }
+  });
+}
+
+// Rocks that the wind has worn to pillars, each with a hard layer on its head.
+function spires(ctx, { x, y, w, h, seed }, pal, eye) {
+  const many = 2 + (seed % 3);
+  const list = Array.from({ length: many }, (_, i) => {
+    const k = speck(seed, i);
+    return { x: x + (i ? (i % 2 ? 1 : -1) * w * (0.26 + 0.1 * k + 0.05 * i) : w * 0.1 * (k - 0.5)), y: y + h * 0.1 * (speck(i, seed) - 0.6), w: w * (i ? 0.24 + 0.1 * k : 0.34), h: h * (i ? 0.42 + 0.4 * speck(i + 4, seed) : 1), seed: seed + 13 * i };
+  });
+  for (const m of list.sort((a, b) => a.y - b.y)) spire(ctx, m, pal, eye);
+}
+
+function spire(ctx, { x, y, w, h, seed }, pal, eye) {
+  const near = eye.see(w, 9, 18);
+  // How wide each layer is, from the foot up.
+  const layers = 5 + (seed % 3);
+  const wide = Array.from({ length: layers }, (_, i) => (i === layers - 1 ? 0.86 + 0.2 * speck(seed, 30) : i === layers - 2 ? 0.44 + 0.1 * speck(seed, 31) : 1.06 - (0.5 * i) / layers + 0.24 * (speck(seed, i + 32) - 0.5)));
+  const level = Array.from({ length: layers + 1 }, (_, i) => h * ((i + (i && i < layers ? 0.5 * (speck(seed, i + 40) - 0.5) : 0)) / layers));
+  const lean = 0.16 * (speck(seed, 50) - 0.5);
+  const edge = (s) => wide.flatMap((k, i) => [[0.9, 0.06], [1.05, 0.5], [0.92, 0.94]].flatMap(([out, t]) => {
+    const v = level[i] + (level[i + 1] - level[i]) * t;
+    return [x + lean * v + (s * w * k * out) / 2, y - v];
+  }));
+  const [west, east] = [edge(-1), edge(1)].map((line) => rough(smooth(line, 1), 3 * eye.px, 0.1));
+  const all = [...west, ...curve(4, (t) => [west.at(-2) + (east.at(-2) - west.at(-2)) * t, west.at(-1) - 0.1 * h * Math.sin(Math.PI * t) * speck(seed, 51)])];
+  for (let i = east.length - 2; i >= 0; i -= 2) all.push(east[i], east[i + 1]);
+  solid(ctx, pal, pal.land, all);
+  const dark = [];
+  for (let i = 0; i < east.length; i += 2) dark.push(east[i] - w * (0.26 + 0.05 * Math.sin(i)), east[i + 1]);
+  for (let i = east.length - 2; i >= 0; i -= 2) dark.push(east[i], east[i + 1]);
+  solid(ctx, pal, pal.shade, dark, near);
+  shadow(ctx, x + w * 0.3, y, w * 1.1, eye);
+  rungs(h, 2.5, eye, (t, grown) => {
+    const [a, b] = down(east, t);
+    const k = speck(seed, t * 64);
+    flick(ctx, a, b, a - w * (0.16 + 0.24 * k) * grown, b + w * 0.05, 0.5 * eye.pen, 0.06);
+  });
+  for (let i = 1; i < layers; i++) {
+    const [a, b] = [down(west, i / layers), down(east, i / layers)];
+    const k = speck(seed, i + 60);
+    swell(ctx, rough([a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.05 * w, ...(k < 0.4 ? [] : b)], 4 * eye.px, 0.07), 0.44 * eye.pen, { taper: 0.7 });
+  }
+  swell(ctx, west, 0.5 * eye.pen, { taper: 0.5, from: 0.2 });
+  swell(ctx, all.slice(west.length - 2), 0.8 * eye.pen, { taper: 0.5, from: 0.2 });
+}
+
+// Thick leaves with a thorn at the end of each, and every few years a flower that is
+// taller than all the rest of it.
+function aloe(ctx, { x, y, h, seed }, pal, eye) {
+  const near = eye.see(h, 7, 12);
+  const many = 9 + (seed % 3);
+  shadow(ctx, x + h * 0.15, y, h * 1.1, eye);
+  if (seed % 10 < 3) {
+    const [a, b] = [x + h * 0.14, y - h * 2.1];
+    swell(ctx, [x, y - h * 0.3, x + h * 0.08, y - h * 1.2, a, b], 0.8 * eye.pen, { taper: 0.5, from: 0.4 });
+    for (let i = 0; i < 16; i++) {
+      const t = i / 16;
+      lash(ctx, a - h * 0.05 * (1 - t), b + h * 0.75 * (1 - t), a + (i % 2 ? 1 : -1) * h * (0.04 + 0.13 * (1 - t)), b + h * (0.8 * (1 - t) + 0.06), Math.max(0.5 * eye.pen, h * 0.03), 0.2);
+    }
+  }
+  for (let i = 0; i < many; i++) {
+    // From the middle to the sides, as the lower ones are in front.
+    const a = (i % 2 ? 1 : -1) * 1.42 * (Math.ceil(i / 2) / Math.floor(many / 2)) + 0.16 * (speck(seed, i) - 0.5);
+    const long = h * (1.02 - 0.16 * Math.abs(a)) * (0.85 + 0.25 * speck(i, seed));
+    const [s, c] = [Math.sin(a), Math.cos(a)];
+    const at = (t, side) => {
+      const wide = side * long * 0.1 * (1 - t) ** 0.7 * (0.7 + 1.2 * t);
+      return [x + s * long * t + c * wide + Math.sign(a) * 0.1 * long * t * t, y - c * long * t + s * wide - 0.16 * long * Math.sin(Math.PI * t * 0.8) * Math.abs(s)];
+    };
+    const [left, right] = [curve(7, (t) => at(t, -1)), curve(7, (t) => at(1 - t, 1))];
+    solid(ctx, pal, pal.card, [...left, ...right], near);
+    swell(ctx, left, 0.5 * eye.pen, { taper: 0.4 });
+    swell(ctx, right, 0.62 * eye.pen, { taper: 0.4 });
+    lash(ctx, ...at(0.12, 0.2), ...at(0.86, 0.1), 0.34 * eye.pen * near, 0.02);
+    if (eye.see(h, 18, 30)) for (let t = 0.2; t < 0.9; t += 0.14) for (const side of [-1, 1]) {
+      const [p, q] = at(t, side);
+      const [e, f] = at(t + 0.06, side * 1.5);
+      flick(ctx, p, q, e, f, 0.5 * eye.pen * eye.see(h, 18, 30));
+    }
+  }
+}
+
+// Somebody has come this way, and the wind has not yet taken the prints.
+function tracks(ctx, { x, y, w, h, seed }, pal, eye) {
+  const many = Math.round(w / 0.5);
+  const [a, b] = [speck(seed, 1) * 6, 0.7 + speck(seed, 2)];
+  for (let i = 0; i < many; i++) {
+    const t = (i + 0.5) / many;
+    const grown = Math.min(1, 5 * t, 5 * (1 - t));
+    const [p, q] = [x + (t - 0.5) * w, y - h / 2 + 0.36 * h * Math.sin(t * 4.4 * b + a) + (i % 2 ? 0.13 : -0.13)];
+    for (const v of [-0.035, 0.035]) lash(ctx, p - 0.1 * grown, q + v, p + 0.1 * grown, q + v - 0.01, Math.max(0.028, 0.34 * eye.pen) * grown, v > 0 ? -0.1 : 0.1);
+  }
+}
+
+// Melons as bitter as they are pretty.
+function gourds(ctx, { x, y, w, seed }, pal, eye) {
+  const many = 3 + (seed % 2);
+  const vine = curve(10, (t) => [x + (t - 0.5) * w * 1.1, y - 0.03 * w + 0.07 * w * Math.sin(t * 8 + seed)]);
+  swell(ctx, vine, 0.5 * eye.pen, { taper: 0.6 });
+  for (let i = 0; i < 9; i++) {
+    const [a, b] = down(vine, (i + 0.5) / 9);
+    const s = i % 2 ? 1 : -1;
+    for (const turn of [-0.5, 0.1, 0.7]) flick(ctx, a, b, a + w * 0.07 * Math.sin(turn), b - s * w * 0.07 * Math.cos(turn), 0.9 * eye.pen);
+  }
+  for (let i = 0; i < many; i++) {
+    const r = w * (0.085 + 0.035 * speck(seed, i));
+    const [a, b] = [x + ((i + 0.1 + 0.8 * speck(i, seed)) / many - 0.5) * w, y - r * 0.7 + w * 0.14 * (speck(seed, i + 9) - 0.5)];
+    const rim = curve(16, (t) => [a + Math.cos(t * TAU) * r * 1.08, b + Math.sin(t * TAU) * r]);
+    solid(ctx, pal, pal.card, rim);
+    swell(ctx, rim, 0.56 * eye.pen, { taper: 0.3 });
+    for (const k of [-0.8, -0.34, 0.14, 0.6]) lash(ctx, a, b - r * 0.94, a, b + r * 0.94, 0.5 * eye.pen * eye.see(r, 2.5, 6), k * 1.1);
+    lash(ctx, a - r, b + r * 1.06, a + r * 1.6, b + r * 1.06, 0.4 * eye.pen);
+  }
+}
+
+// A beetle, and the ball that it rolls home.
+function scarab(ctx, { x, y, w, seed }, pal, eye) {
+  const near = eye.see(w, 9, 15);
+  const s = seed % 2 ? 1 : -1;
+  const at = (u, v) => [x + s * u * w, y - v * w];
+  const oval = (u, v, a, b) => curve(16, (t) => at(u + Math.cos(t * TAU) * a, v + Math.sin(t * TAU) * b));
+  const [ball, body, head] = [oval(0.24, 0.27, 0.27, 0.27), oval(-0.26, 0.2, 0.2, 0.13), oval(-0.45, 0.13, 0.07, 0.07)];
+  // Its back is to the ball, and its hind legs push.
+  for (const [a, b, c, d] of [[-0.14, 0.26, 0.04, 0.42], [-0.18, 0.2, 0.02, 0.24], [-0.24, 0.1, -0.16, 0], [-0.34, 0.1, -0.3, 0], [-0.4, 0.12, -0.48, 0]]) flick(ctx, ...at(a, b), ...at(c, d), 0.9 * eye.pen * near);
+  for (const line of [ball, head, body]) {
+    solid(ctx, pal, line === ball ? pal.card : pal.soft, line, near);
+    swell(ctx, line, 0.56 * eye.pen * near, { taper: 0.2 });
+  }
+  for (let i = 0; i < 16 * near; i++) {
+    const [a, far] = [i * 2.4, 0.22 * Math.sqrt(speck(seed, i))];
+    lash(ctx, ...at(0.24 + Math.cos(a) * far, 0.27 + Math.sin(a) * far), ...at(0.28 + Math.cos(a) * far, 0.25 + Math.sin(a) * far), 0.5 * eye.pen);
+  }
+  for (const v of [-0.03, 0.02]) lash(ctx, ...at(0.5, v), ...at(1.7, v - 0.02), 0.34 * eye.pen * near);
+}
+
 function tuft(ctx, { x, y, h, seed }, pal, eye) {
   blades(ctx, x, y, h, 5 + 7 * eye.see(h, 12, 48), seed, eye);
   if (eye.see(h, 8, 14)) shadow(ctx, x, y + h * 0.04, h * 0.9, eye);
@@ -215,19 +370,59 @@ function meadow(ctx, { x, y, w, h, seed }, pal, eye) {
     const [a, b] = [x + u * w, y + v * w * 0.32];
     if (flowers && k < 0.62) {
       const head = flower(ctx, a, b, h * (0.85 + 0.5 * k) * grown, flowers, seed + i, eye);
-      if (flowers === 1) poppies.push(head);
+      if (flowers === 1) poppies.push([...head, seed + i]);
     }
     blades(ctx, a, b, h * (0.5 + 0.6 * k) * grown, 3 + 6 * eye.see(h, 8, 40) * k, seed + 9 * i, eye);
   }
   if (!poppies.length) return;
-  solid(ctx, pal, pal.red, (c) => {
+  // From afar they are nothing but red.
+  const near = eye.see(h, 11, 20);
+  if (near < 1) solid(ctx, pal, pal.red, (c) => {
     for (const [a, b, r] of poppies) {
       c.moveTo(a + r * 1.15, b);
       c.ellipse(a, b, r * 1.15, r * 0.85, 0, 0, TAU);
     }
-  }, 0.75);
-  const near = eye.see(h, 14, 34);
-  if (near) for (const [a, b, r] of poppies) for (const v of [0, 0.3]) lash(ctx, a - r * (1.1 - v), b - r * v, a + r * (1.15 - v), b - r * v, 0.38 * eye.pen * near, -0.34);
+  }, 0.75 * (1 - near));
+  if (near) for (const one of poppies) poppy(ctx, one, near, pal, eye);
+}
+
+// Petals as thin as paper around a dark heart: seen from above or from the side, or still
+// in a bud that hangs its head.
+const PETALS = [
+  { back: [-0.9, 0, -1.02, -0.52, -0.5, -0.94, 0, -0.76, 0.42, -1, 1, -0.6, 0.92, 0], front: [-1.14, -0.16, -1.1, 0.4, -0.55, 0.7, -0.06, 0.52, 0.42, 0.76, 1.08, 0.4, 1.16, -0.2, 0.5, -0.08, 0.02, -0.16, -0.5, -0.06, -1.14, -0.16], folds: [-0.06, 0.52, -0.02, 0.06, -0.62, 0.46, -0.3, 0.02, 0.6, 0.5, 0.3, 0.02, -0.5, -0.66, -0.2, -0.3, 0.52, -0.7, 0.2, -0.3], heart: [0, -0.16, 0.36, 0.22] },
+  { back: [-1, -0.2, -0.86, -0.74, -0.4, -0.66, 0, -0.92, 0.46, -0.68, 0.96, -0.62, 1, -0.1], front: [-1.14, -0.36, -0.7, -0.2, -0.36, -0.42, 0.1, -0.2, 0.5, -0.42, 1.16, -0.3, 0.98, 0.26, 0.4, 0.74, -0.34, 0.74, -0.98, 0.3, -1.14, -0.36], folds: [-0.04, 0.68, 0.08, -0.12, -0.2, 0.64, -0.64, -0.08, 0.2, 0.64, 0.7, -0.12, -0.1, 0.66, -0.3, -0.2, 0.1, 0.66, 0.4, -0.26] },
+];
+function poppy(ctx, [x, y, r, seed], near, pal, eye) {
+  const luck = speck(seed, 70);
+  const lean = 0.9 * (speck(seed, 71) - 0.5);
+  const [c, s] = [Math.cos(lean), Math.sin(lean)];
+  const at = (u, v) => [x + r * (u * c - v * s), y + r * (u * s + v * c)];
+  const pen = eye.pen * near;
+  if (luck < 0.16) {
+    const side = seed % 2 ? 1 : -1;
+    const bud = smooth(corners(at, [0.5, -0.5, 0.86, -0.1, 0.78, 0.5, 0.5, 0.72, 0.2, 0.5, 0.14, -0.1, 0.5, -0.5].map((v, i) => (i % 2 ? v : v * side))), 2);
+    swell(ctx, smooth(corners(at, [0, 0.3, 0.02 * side, -0.5, 0.3 * side, -0.9, 0.5 * side, -0.46]), 1), 0.6 * pen, { taper: 0.1 });
+    solid(ctx, pal, pal.card, bud, near);
+    swell(ctx, bud, 0.5 * pen, { taper: 0.2 });
+    lash(ctx, ...at(0.5 * side, -0.3), ...at(0.46 * side, 0.66), r * 0.16, 0.1);
+    for (const u of [0.28, 0.72]) lash(ctx, ...at(u * side, -0.1), ...at((0.5 + (u - 0.5) * 0.7) * side, 0.5), 0.36 * pen, 0.1);
+    return;
+  }
+  const { back, front, folds, heart } = PETALS[luck < 0.6 ? 0 : 1];
+  for (const petal of [back, front]) {
+    const line = smooth(corners(at, petal), 2);
+    solid(ctx, pal, pal.card, line, near);
+    solid(ctx, pal, pal.red, line, (petal === back ? 0.86 : 0.7) * near);
+    swell(ctx, line, 0.46 * pen, { taper: 0.25 });
+  }
+  const fine = eye.see(r, 2.6, 4.4);
+  for (let i = 0; i < folds.length * fine; i += 4) lash(ctx, ...at(folds[i], folds[i + 1]), ...at(folds[i + 2], folds[i + 3]), 0.36 * pen * fine, 0.06);
+  if (!heart) return;
+  solid(ctx, pal, pal.ink, (o) => o.ellipse(...at(heart[0], heart[1]), r * heart[2], r * heart[3], lean, 0, TAU), 0.9 * near);
+  for (let i = 0; i < 11 * fine; i++) {
+    const a = (i / 11) * TAU;
+    dot(ctx, ...at(Math.cos(a) * 0.56, heart[1] + Math.sin(a) * 0.36), r * 0.05);
+  }
 }
 
 // One flower: poppy, daisy, cow parsley or bellflower. Tells where its head is.
@@ -235,7 +430,7 @@ function flower(ctx, x, y, h, kind, seed, eye) {
   const k = speck(seed, 7);
   const [hx, hy] = [x + (0.1 + 0.25 * k) * h, y - h];
   const r = h * [0, 0.15, 0.15, 0.24, 0.1][kind];
-  flick(ctx, x, y, hx, hy, 0.46 * eye.pen, 0.08 + 0.1 * k);
+  flick(ctx, x, y, hx, hy, Math.max(0.46 * eye.pen, 0.03 * h), 0.08 + 0.1 * k);
   if (kind === 2) {
     for (let i = 0; i < 9; i++) {
       const [c, s] = [Math.cos((i / 9) * TAU), Math.sin((i / 9) * TAU) * 0.8];
@@ -304,6 +499,36 @@ function bush(ctx, { x, y, w, h, seed }, pal, eye) {
   });
   if (seed % 9 || !eye.see(w, 40, 60)) return;
   for (let i = 0; i < 14; i++) solid(ctx, pal, pal.red, (c) => dot(c, x + (spread(i) - 0.45) * w * 0.7, y - h * (0.15 + 0.6 * speck(seed, i + 60)), w * 0.013), eye.see(w, 40, 60)); // berries
+}
+
+// Where the bushes of a thicket stand, those behind first: across, towards us,
+// how wide and how tall. A small one is a single bush.
+const THICKETS = [
+  [[0, 0, 1, 1]],
+  [[-0.17, -0.04, 0.62, 1], [0.25, 0.03, 0.5, 0.74]],
+  [[0.08, -0.05, 0.5, 1], [-0.28, 0, 0.44, 0.8], [0.29, 0.04, 0.42, 0.62]],
+  [[-0.11, -0.06, 0.42, 1], [0.21, -0.04, 0.4, 0.86], [-0.34, 0.01, 0.34, 0.66], [0.05, 0.04, 0.34, 0.58], [0.37, 0.03, 0.27, 0.5]],
+];
+
+// Close by a large bush has as many leaves as the trees beside it.
+function thicket(ctx, { x, y, w, h, seed }, pal, eye) {
+  const near = eye.see(0.44, 1.5, 2.3);
+  const much = ctx.globalAlpha;
+  const turned = seed % 2 ? -1 : 1;
+  THICKETS[[4.4, 6.2, 8].filter((most) => w > most).length].forEach(([u, v, wide, tall], i) => {
+    const k = speck(seed, i + 30);
+    const one = { x: x + turned * u * w, y: y + v * w, w: wide * w * (0.92 + 0.14 * k), h: tall * h * (1.04 - 0.16 * k), seed: seed + 17 * i };
+    if (near < 1) {
+      if (near) solid(ctx, pal, pal.land, (c) => c.ellipse(one.x, one.y - 0.45 * one.h, 0.42 * one.w, 0.45 * one.h, 0, 0, TAU));
+      ctx.globalAlpha = much * (1 - near);
+      bush(ctx, one, pal, eye);
+      ink(ctx);
+    }
+    if (near) hazel(ctx, one, near, pal, eye);
+    ctx.globalAlpha = much;
+    ctx.fillStyle = pal.soft;
+    ctx.beginPath();
+  });
 }
 
 // One bump on the edge of a mass of leaves.
@@ -683,9 +908,13 @@ function leaves(ctx, { x, y, w, seed }, pal, eye) {
   }
 }
 
-// A rick of hay around a pole, taller than a man.
-function rick(ctx, { x, y, w, h, seed }, pal, eye) {
-  const reach = (v) => (v < 0.3 ? 0.84 + 0.53 * v : Math.cos(((v - 0.3) / 0.7) * Math.PI * 0.5) ** 0.75);
+// A rick of hay around a pole, taller than a man. Some are round like a loaf and
+// some as steep as a hat, for each farmer has his own way.
+function rick(ctx, { x, y, w: room, h: tall, seed }, pal, eye) {
+  const luck = (i) => speck(seed, 20 + i);
+  const [w, h] = [room * (0.78 + 0.28 * luck(0)), tall * (0.78 + 0.42 * luck(1))];
+  const [foot, belly, steep] = [0.72 + 0.22 * luck(2), 0.14 + 0.3 * luck(3), 0.55 + 0.75 * luck(4) ** 1.5];
+  const reach = (v) => (v < belly ? foot + ((1 - foot) * v) / belly : Math.cos(((v - belly) / (1 - belly)) * Math.PI * 0.5) ** steep);
   const at = (u, v) => [x + (u * w * reach(v)) / 2 + v * v * w * 0.05 * (speck(seed, 3) - 0.5), y - v * h];
   shadow(ctx, x + w * 0.2, y, w, eye);
   const pole = [x - w * 0.025, y - h * 0.9, x - w * 0.02, y - h * 1.17, x + w * 0.03, y - h * 1.18, x + w * 0.035, y - h * 0.9];
@@ -704,16 +933,28 @@ function rick(ctx, { x, y, w, h, seed }, pal, eye) {
   });
   swell(ctx, rough(west, 5 * eye.px, 0.09), 0.56 * eye.pen, { taper: 0.4 });
   swell(ctx, rough(east, 5 * eye.px, 0.09), 0.95 * eye.pen, { taper: 0.4 });
-  // Loose hay at its foot, and now and then the ladder.
+  // Loose hay at its foot, and now and then a ladder, a fork or a bird.
   rungs(w * 1.1, 3.4, eye, (t, grown) => {
     const k = speck(seed + 9, t * 64);
     flick(ctx, x + (t - 0.5) * w * 1.05, y + h * 0.02, x + (t - 0.5) * w * 1.05 + (k - 0.5) * h * 0.2, y - h * 0.13 * k * grown, 0.5 * eye.pen);
   });
-  const near = seed % 3 ? 0 : eye.see(h, 12, 22);
+  const near = eye.see(h, 12, 22);
   if (!near) return;
-  const rail = (s, t) => [x - w * (0.62 - 0.36 * t) + s * h * 0.07, y - h * 0.92 * t];
-  for (const s of [-1, 1]) flick(ctx, ...rail(s, 0), ...rail(s, 1), 0.8 * eye.pen * near);
-  for (let i = 1; i < 9; i++) lash(ctx, ...rail(-1, i / 9), ...rail(1, i / 9), 0.6 * eye.pen * near);
+  const what = luck(5);
+  if (what < 0.24) {
+    const rail = (s, t) => [x - w * (0.62 - 0.36 * t) + s * h * 0.07, y - h * 0.92 * t];
+    for (const s of [-1, 1]) flick(ctx, ...rail(s, 0), ...rail(s, 1), 0.8 * eye.pen * near);
+    for (let i = 1; i < 9; i++) lash(ctx, ...rail(-1, i / 9), ...rail(1, i / 9), 0.6 * eye.pen * near);
+  } else if (what < 0.4) {
+    // Stuck into the ground beside it.
+    const s = what < 0.32 ? 1 : -1;
+    const [a, b] = [x + 0.66 * w * s, y - 1.1];
+    swell(ctx, [a - 0.12 * s, y + 0.06, a, b], 0.07 * near, { taper: 0.1 });
+    for (const d of [-0.16, 0, 0.16]) flick(ctx, a, b, a + d + 0.05 * s, b - 0.42, 0.05 * near, d * 1.4);
+  } else if (what < 0.56) {
+    const bird = what < 0.47 ? crow : finch;
+    bird(ctx, { x: x + w * 0.005, y: y - h * 1.18, h: what < 0.47 ? 0.5 : 0.36, seed }, pal, eye);
+  }
 }
 
 // Sheaves leaning together until the cart comes.
@@ -952,6 +1193,13 @@ const BEASTS = {
     back: [[-0.24, 0.3, -0.18, 0, 3, 0.1], [0.52, 0.32, 0.68, 0.02, 3, -0.1]],
     lines: [[-0.3, 0.56, -0.38, 0.3, 0.7, -0.3], [0.52, 0.62, 0.46, 0.38, 0.7, -0.2], [-0.96, 0.3, -1.12, 0.17, 0.8, 0.2], [-0.9, 0.36, -0.96, 0.18, 0.7, 0.2], [-0.1, 0.36, 0.2, 0.36, 0.6, 0.1], [-0.6, 0.32, -0.8, 0.24, 0.6, 0], [0.7, 0.62, 0.62, 0.5, 0.6, 0]],
     eye: [0.9, 0.66],
+  },
+  // A small fox that hears the beetles walk under the sand.
+  fennec: {
+    body: [1.06, 0.6, 0.95, 0.74, 0.91, 0.8, 1.02, 1.2, 0.9, 1.12, 0.79, 0.86, 0.72, 0.86, 0.62, 1.24, 0.55, 1.02, 0.6, 0.76, 0.48, 0.66, 0.3, 0.6, 0, 0.6, -0.3, 0.58, -0.45, 0.5, -0.7, 0.48, -0.98, 0.36, -1.12, 0.18, -0.9, 0.12, -0.66, 0.2, -0.46, 0.34, -0.44, 0.24, -0.5, 0.02, -0.4, 0, -0.32, 0.18, -0.16, 0.28, 0.1, 0.28, 0.3, 0.25, 0.32, 0.14, 0.28, 0, 0.37, 0, 0.44, 0.16, 0.5, 0.32, 0.66, 0.42, 0.8, 0.52, 0.94, 0.52],
+    back: [[-0.24, 0.3, -0.18, 0, 2.6, 0.1], [0.52, 0.32, 0.66, 0.02, 2.6, -0.1]],
+    lines: [[0.96, 1.1, 0.84, 0.86, 0.9, 0.1], [0.62, 1.1, 0.67, 0.84, 0.9, -0.1], [-0.3, 0.54, -0.38, 0.28, 0.7, -0.3], [0.52, 0.6, 0.46, 0.36, 0.7, -0.2], [-0.92, 0.3, -1.06, 0.18, 1, 0.2], [-0.86, 0.34, -0.92, 0.16, 0.8, 0.2], [-0.1, 0.34, 0.2, 0.34, 0.6, 0.1]],
+    eye: [0.88, 0.66],
   },
   deer: {
     body: [0.47, 0.57, 0.43, 0.61, 0.37, 0.66, 0.32, 0.67, 0.23, 0.71, 0.28, 0.63, 0.24, 0.54, 0.18, 0.47, 0.1, 0.43, -0.08, 0.42, -0.25, 0.43, -0.33, 0.38, -0.36, 0.29, -0.32, 0.28, -0.32, 0.15, -0.33, 0, -0.29, 0, -0.27, 0.14, -0.2, 0.24, -0.07, 0.25, 0.07, 0.23, 0.1, 0.17, 0.09, 0, 0.13, 0, 0.15, 0.14, 0.2, 0.25, 0.25, 0.34, 0.31, 0.46, 0.35, 0.53, 0.42, 0.55],
@@ -1274,7 +1522,7 @@ function ring(ctx, { x, y, w, h, seed }, pal, eye) {
   for (const [a, b, i] of spots) mushroom(ctx, a, b, w * (0.035 + 0.022 * speck(i, seed)), 39 * i + (seed % 2 ? 13 : 2), pal, eye);
 }
 
-const [rabbit, fox, deer, squirrel, crow, wader, finch, duck, frog] = Object.keys(BEASTS).map(animal);
+const [rabbit, fox, fennec, deer, squirrel, crow, wader, finch, duck, frog] = Object.keys(BEASTS).map(animal);
 const KINDS = ['rock', 'hill', 'wood', 'field', 'moor', 'waste', 'shore'];
 const [FIELD, WASTE] = [3, 5];
 const GROUND = { peak: 'rock', hill: 'hill', tree: 'wood', field: 'field', mill: 'field', tuft: 'moor', ruin: 'moor', dune: 'waste', pyramid: 'waste' };
@@ -1291,22 +1539,22 @@ const GROWS = {
     [[pebbles, 0.9, 0.2], [tuft, 0.4, 0.4]],
   ],
   hill: [
-    [[stones, 9, 2.8], [bush, 6, 3.6], [bush, 7.4, 4.2]],
-    [[stone, 3.4, 2], [stones, 5, 1.6], [meadow, 7, 1.3], [bush, 3.6, 2.3], [bush, 4.6, 2.8]],
+    [[stones, 9, 2.8], [thicket, 6, 3.6], [thicket, 7.4, 4.2]],
+    [[stone, 3.4, 2], [stones, 5, 1.6], [meadow, 7, 1.3], [thicket, 3.6, 2.3], [thicket, 4.6, 2.8]],
     [[stones, 3, 1], [thistle, 1.1, 1.3], [meadow, 4, 0.9], [bush, 2.2, 1.4]],
     [[pebbles, 1.9, 0.4], [meadow, 2, 0.6], [tuft, 0.8, 0.8]],
     [[pebbles, 0.9, 0.2], [tuft, 0.4, 0.4]],
   ],
   wood: [
-    [[trunk, 8, 1.6], [bush, 8, 4.6]],
-    [[trunk, 5.5, 1.1], [stump, 2.4, 1.3], [mushrooms, 2.2, 1.3], [fern, 3, 1.5], [sapling, 1.6, 3.4], [bush, 4.6, 3]],
+    [[trunk, 8, 1.6], [thicket, 8, 4.6]],
+    [[trunk, 5.5, 1.1], [stump, 2.4, 1.3], [mushrooms, 2.2, 1.3], [fern, 3, 1.5], [sapling, 1.6, 3.4], [thicket, 4.6, 3]],
     [[leaves, 3, 0.8], [mushrooms, 1.5, 0.9], [fern, 2, 1], [sapling, 1, 2], [meadow, 3.6, 0.8], [bush, 2.2, 1.5]],
     [[leaves, 1.7, 0.5], [mushrooms, 0.9, 0.6], [fern, 1.1, 0.6], [tuft, 0.8, 0.8]],
     [[leaves, 0.9, 0.3], [tuft, 0.4, 0.4]],
   ],
   field: [
-    [[rick, 4, 3.3], [bush, 6, 3.6], [bush, 8, 4.6]],
-    [[rick, 3, 2.6], [stook, 2.4, 1.8], [molehills, 3.4, 0.7], [meadow, 8, 1.4], [meadow, 7, 1.2], [bush, 4.6, 2.8]],
+    [[rick, 4, 3.3], [thicket, 6, 3.6], [thicket, 8, 4.6]],
+    [[rick, 3, 2.6], [stook, 2.4, 1.8], [molehills, 3.4, 0.7], [meadow, 8, 1.4], [meadow, 7, 1.2], [thicket, 4.6, 2.8]],
     [[molehills, 1.8, 0.5], [meadow, 4, 0.9], [meadow, 4, 1], [bush, 2.2, 1.4]],
     [[meadow, 2, 0.6], [tuft, 0.8, 0.8]],
     [[tuft, 0.4, 0.4]],
@@ -1319,10 +1567,10 @@ const GROWS = {
     [[tuft, 0.4, 0.45]],
   ],
   waste: [
-    [[cracks, 13, 4.6], [stones, 9, 2.8]],
-    [[cracks, 7, 2.6], [shrub, 2.4, 1.8], [stone, 4, 2.2], [stones, 5, 1.6]],
-    [[cracks, 3.6, 1.4], [grains, 4, 1.4], [shrub, 1.4, 1], [stones, 2.6, 0.9]],
-    [[grains, 2, 0.7], [shrub, 0.7, 0.5], [pebbles, 1.9, 0.3]],
+    [[cracks, 13, 4.6], [ripples, 12, 3.8], [ripples, 10, 3.2], [stones, 9, 2.8], [spires, 5.4, 5]],
+    [[cracks, 7, 2.6], [ripples, 7, 2.6], [ripples, 6, 2.2], [tracks, 9, 1.3], [shrub, 2.4, 1.8], [aloe, 2.2, 1.6], [stone, 4, 2.2], [stones, 5, 1.6], [spires, 3, 2.9]],
+    [[cracks, 3.6, 1.4], [ripples, 4.4, 1.6], [ripples, 3.6, 1.3], [grains, 4, 1.4], [gourds, 2, 0.6], [shrub, 1.4, 1], [aloe, 1.3, 1], [stones, 2.6, 0.9]],
+    [[ripples, 2.4, 0.9], [ripples, 2, 0.8], [grains, 2, 0.7], [shrub, 0.7, 0.5], [pebbles, 1.9, 0.3]],
     [[grains, 1, 0.4], [pebbles, 0.9, 0.2]],
   ],
   shore: [
@@ -1341,7 +1589,7 @@ const GUESTS = {
   wood: [[deer, 1.9, 2.5, 0.014], [squirrel, 0.7, 0.62, 0.02], [hedgehog, 0.9, 0.42, 0.016], [fox, 1.8, 0.8, 0.007], [finch, 0.6, 0.42, 0.02], [ring, 3.4, 1.3, 0.008]],
   field: [[rabbit, 0.7, 0.55, 0.03], [finch, 0.6, 0.42, 0.04], [butterflies, 2.4, 1.6, 0.03], [crow, 0.8, 0.55, 0.015], [scarecrow, 2, 2.3, 0.016], [skeps, 2.6, 1.5, 0.01], [hedgehog, 0.9, 0.42, 0.01], [wheel, 1.3, 1.3, 0.004]],
   moor: [[wader, 1, 0.95, 0.03], [frog, 0.5, 0.36, 0.03], [butterflies, 2.4, 1.6, 0.02]],
-  waste: [[lizard, 1.1, 0.3, 0.03], [snake, 2, 0.4, 0.016], [bones, 4.4, 1.9, 0.01], [crow, 0.8, 0.55, 0.008]],
+  waste: [[lizard, 1.1, 0.3, 0.03], [snake, 2, 0.4, 0.016], [bones, 4.4, 1.9, 0.01], [crow, 0.8, 0.55, 0.008], [fennec, 1, 0.62, 0.02], [scarab, 0.6, 0.34, 0.02]],
   shore: [[wader, 0.9, 0.8, 0.04], [crab, 0.9, 0.42, 0.03], [boat, 4.4, 1.3, 0.008]],
 };
 const OPEN = new Set([meadow, pebbles, leaves, grains, shells, tuft]); // smaller things may stand among these
@@ -1495,7 +1743,7 @@ function clash(o, { x, y, half, h, line }) {
   }
   // A little overlap brings plants together.
   if (o.type === EARLIER) return dx + half * 0.3 < o.half && (y > o.y ? h > o.h * 0.5 && y - h < o.y : y > o.y - o.h);
-  if (line) return false; // hedges, fences and walls go on behind trees and hills
+  if (line && !o.built) return false; // hedges, fences and walls go on behind trees and hills
   if (y > o.y) return y - h < o.y + o.front;
   // Behind it, and out of sight.
   const up = (o.y - y) / o.h;
@@ -1507,7 +1755,7 @@ function clash(o, { x, y, half, h, line }) {
 // where a mill has its yard and a pyramid its visitors.
 function footprint({ type, x, y, w, h, kb = 4 }) {
   if (type === 'peak') return { x, y, half: w / 2, h, front: w * 0.08, lean: 1, foot: 0, type: LATER };
-  if (type === 'pyramid') return { x, y, half: w / 2, h: w * 0.72, front: 4, lean: 1, foot: 0, type: LATER };
+  if (type === 'pyramid') return { x, y, half: w / 2, h: w * 0.72, front: 4, lean: 1, foot: 0, built: true, type: LATER };
   if (type === 'hill') {
     const r = Math.min(9.5, w * 0.42) * (0.7 + 0.12 * Math.log2(1 + kb));
     return { x, y, half: r, h: r * 0.8, front: r * 0.3, lean: 0.6, foot: 0, type: LATER };
@@ -1516,7 +1764,7 @@ function footprint({ type, x, y, w, h, kb = 4 }) {
     const r = Math.min(5.6, w * 0.36) * (0.78 + 0.1 * Math.log2(1 + kb));
     return { x, y, half: r, h: r * 2.8, front: 0, lean: 0.4, foot: 0.25, type: LATER };
   }
-  if (type === 'mill' || type === 'ruin') return { x, y, half: w * 0.6, h: w, front: 3, lean: 0.5, foot: 0, type: LATER };
+  if (type === 'mill' || type === 'ruin') return { x, y, half: w * 0.6, h: w, front: 3, lean: 0.5, foot: 0, built: true, type: LATER };
   // The reeds of a moor stand at a pool.
   if (type === 'tuft') return { x, y: y + 0.5, half: Math.min(6.4, w * 0.36), h: 2.8, type: FLAT };
   const r = type === 'field' ? Math.min(9, w * 0.44) : Math.min(10, w * 0.8);
@@ -1565,12 +1813,17 @@ function strew(ctx, level, size, { box, land, room, pal, eye, share }) {
   }
   for (const m of found) if (!OPEN.has(m.draw)) room.put(m);
   for (const m of found) m.gone = room.late(m);
-  const seen = found.filter((m) => !m.gone && speck(m.seed, 11) < share && eye.near(m.x, m.y - m.h / 2, Math.max(m.w, m.h)));
+  // Each has its own time to come, and comes softly.
+  const grown = (m) => Math.min(1, (1.25 * share - speck(m.seed, 11)) * 4);
+  const seen = found.filter((m) => !m.gone && grown(m) > 0 && eye.near(m.x, m.y - m.h / 2, Math.max(m.w, m.h)));
   seen.sort((a, b) => a.y - b.y);
+  const strong = ctx.globalAlpha;
   for (const m of seen) {
+    ctx.globalAlpha = strong * grown(m);
     m.draw(ctx, m, pal, eye);
     ink(ctx);
   }
+  ctx.globalAlpha = strong;
 }
 
 // What grows in one square, if there is room for it.
@@ -1589,10 +1842,11 @@ function sprout(level, size, i, j, { box, land, room }) {
   if (shore < 1) return null;
   // Thick and thin patches, near and far, and paths where little grows.
   const thick = 0.5 - 0.05 * level + 0.9 * lush(x / 57, y / 57) + 1.5 * lush(x / (size * 4.2) + 9, y / (size * 4.2));
-  if (speck(seed, 3) > Math.min(0.85, thick)) return null;
-  if (speck(seed, 9) < 0.9 && Math.abs(lush(x / 52 + 90, y / 52)) < 0.04) return null;
   const beach = shore < 4 + 12 * speck(seed, 4);
   const kind = beach ? 'shore' : KINDS[land.kind[node(x + (speck(seed, 5) - 0.5) * 14, y + (speck(seed, 6) - 0.5) * 14)]];
+  // The wind leaves no sand as it was.
+  if (speck(seed, 3) > Math.min(0.85, thick + (kind === 'waste' ? 0.16 : 0))) return null;
+  if (speck(seed, 9) < 0.9 && Math.abs(lush(x / 52 + 90, y / 52)) < 0.04) return null;
   const list = GROWS[kind][Math.min(level, 4)];
   const drift = 0.5 + 1.1 * lush(x / (size * 5) + 40, y / (size * 5) + 3) + (speck(seed, 7) - 0.5) * 0.7;
   const [draw, wide, tall] = list[Math.floor(Math.max(0, Math.min(0.999, drift)) * list.length)];

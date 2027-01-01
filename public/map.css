@@ -8,6 +8,7 @@
 
 html, body { margin: 0; height: 100%; background: var(--sheet); overflow: hidden; color: var(--ink); font: 16px/1.3 'Fell', Georgia, serif; }
 canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#land { width: 100vw; height: 100vh; }
 #life { width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
 #life.held { cursor: grabbing; }
 #life.on { cursor: pointer; }

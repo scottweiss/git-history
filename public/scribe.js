@@ -2,26 +2,23 @@
 // finished picture, and the page fades from one to the next.
 
 import { drawLand } from './draw-land.js';
+import { FONTS } from './fonts.js';
+import { smoke } from './heights.js';
+import { cutting } from './letters.js';
 import { letter } from './names.js';
-import { parchment, shallows, wash } from './paper.js';
+import { paper, soak } from './paper.js';
 import { Past } from './past.js';
 import { PALETTES } from './pen.js';
 import { build } from './world.js';
 
-const FONTS = { Fell: 'fell', 'Fell Italic': 'fell-italic', 'Fell Caps': 'fell-caps', Uncial: 'uncial' };
-
 let past = null;
 let colors = null;
-const papers = {};
 const canvas = new OffscreenCanvas(8, 8);
 // Drawn without the graphics card, which the page needs for itself.
 const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
 async function open({ land, annals, labels, trunk, tints }) {
-  await Promise.all(Object.entries(FONTS).map(async ([name, file]) => {
-    const font = new FontFace(name, `url(/fonts/${file}.ttf)`);
-    self.fonts.add(await font.load());
-  }));
+  await FONTS;
   colors = tints;
   const world = Object.assign(build(land), { trunk });
   past = new Past(world, land, annals, labels, (away) => letter(ctx, away));
@@ -49,15 +46,16 @@ function draw({ id, at, half, only, view, width, height, dpr, fit, moon, names }
   Object.assign(canvas, { width: Math.round(width * dpr), height: Math.round(height * dpr) });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // The page writes the date itself, as two dates would blur while they fade.
-  drawLand(ctx, f.world, view, {
-    width, height, pal, fit, names, quick: true, labels: f.labels, roads: [], made: [], fires: new Set(f.fires.map((p) => p.path)), lit: new Set(),
-    paper: (papers[look] ??= parchment(moon)),
-    water: shallows(f.world, pal),
-    paint: wash(f.world, f.heat, (s) => [past.x[s], past.y[s]], (h) => colors[look][h], pal),
+  const marks = drawLand(ctx, f.world, view, {
+    width, height, pal, fit, names, bare: !names, quick: true, labels: f.labels, roads: [], made: [], fires: new Set(f.fires.map((p) => p.path)), lit: new Set(),
+    paper: paper(look),
+    stains: soak(f.heat.map(([s, much, h]) => [past.x[s], past.y[s], much, colors[look][h]])),
   });
   const picture = canvas.transferToImageBitmap();
-  const fires = f.fires.map(({ x, y, w, h }) => ({ x, y, w, h }));
-  postMessage({ picture: { id, picture, fires, counts: f.counts, files: f.files, lands: f.lands, took: performance.now() - began } }, [picture]);
+  // The page lets smoke rise over it, and shows the names there once more.
+  const fires = f.fires.map(({ x, y, w, h, seed }) => ({ x, y, w, h, seed }));
+  const above = fires.flatMap((p) => cutting(marks, smoke(p, view).box, { view, fit, width, height, pal, trunk: f.world.trunk }, dpr) ?? []);
+  postMessage({ picture: { id, picture, above, fires, counts: f.counts, files: f.files, lands: f.lands, took: performance.now() - began } }, [picture, ...above.map((o) => o.picture)]);
 }
 
 onmessage = async ({ data }) => {
