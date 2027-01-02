@@ -2,6 +2,7 @@
 // and whatever there is in the sand.
 
 import { arc, dash, drift, grass, ink, palm, put, rungs, scallops, scratch, thorns, water } from './country.js';
+import { campfire, stand } from './folk.js';
 import { dice } from './noise.js';
 import { TAU, mix } from './numbers.js';
 import { back, black, down, hatch, lash, rough, smooth, speck, spread, swell, tinted, trace } from './pen.js';
@@ -325,7 +326,7 @@ function wanderer(ctx, { land, r, seed }, pal, eye) {
     }
   });
   if (r > 6 && speck(seed, 61) < 0.6) put(ctx, 'camel', ...land.sky(0.27), pal, eye, { size: 1.15, shadow: false });
-  put(ctx, 'traveler', ...at(1), pal, eye, { shadow: false });
+  put(ctx, 'nomad', ...at(1), pal, eye, { shadow: false });
 }
 
 // The head of a king whose name nobody knows.
@@ -336,7 +337,7 @@ function colossus(ctx, { x, y, r, seed, near }, pal, eye) {
   const [a, b] = [x + r * 0.32, y + r * 0.2];
   put(ctx, 'head', a, b + 0.4 * luck(66), pal, eye, { size, lean: turn * (0.12 + 0.18 * luck(62)), near });
   drift(ctx, a - 1.1 * size, b + 0.35, a + 0.85 * size, b + 0.25, 0.55 + 0.45 * luck(66), seed + 5, pal, eye, { peak: 0.25 + 0.4 * luck(67), near });
-  put(ctx, luck(68) < 0.5 ? 'gazer' : 'traveler', a + turn * (2 + 1.2 * luck(69)), b + 0.6, pal, eye, { turn: -turn });
+  put(ctx, luck(68) < 0.5 ? 'gazer' : 'nomad', a + turn * (2 + 1.2 * luck(69)), b + 0.6, pal, eye, { turn: -turn });
 }
 
 // Somebody has lost this, or hidden it, or there was a battle here, or a sea.
@@ -478,11 +479,12 @@ function caravan(ctx, { land, x, y, r, seed, near }, pal, eye) {
       ctx.quadraticCurveTo((from[0] + to[0]) / 2, Math.max(from[1], to[1]) + 0.22, ...to);
     }
   });
-  put(ctx, 'traveler', ...spots[0], pal, eye, { turn, near, size: 1.05, shadow: !over });
+  put(ctx, 'nomad', ...spots[0], pal, eye, { turn, near, size: 1.05, shadow: !over });
   for (let i = 1; i < spots.length; i++) {
     const s = size(i);
-    put(ctx, 'camel', ...spots[i], pal, eye, { turn, near, size: s, shadow: !over });
-    if (luck(80 + i) < 0.4) put(ctx, 'rider', spots[i][0] + turn * 0.05 * s, spots[i][1] - 1.3 * s, pal, eye, { turn, near, size: 0.92, shadow: false });
+    const ridden = luck(80 + i) < 0.4;
+    put(ctx, ridden ? 'mount' : 'camel', ...spots[i], pal, eye, { turn, near, size: s, shadow: !over });
+    if (ridden) put(ctx, 'rider', spots[i][0] + turn * 0.05 * s, spots[i][1] - 1.3 * s, pal, eye, { turn, near, size: 0.92, shadow: false });
   }
 }
 
@@ -501,16 +503,18 @@ function nomads(ctx, { x, y, r, seed, near }, pal, eye) {
       ctx.bezierCurveTo(u - 0.3 + 0.1 * i, v - 1.1, u + 0.5, v - 1.5, u + 0.2 + 0.1 * i, v - 2.3 - 0.3 * i);
     }
   });
-  const flame = [u - 0.17, v, u - 0.2, v - 0.18, u - 0.08, v - 0.3, u - 0.04, v - 0.52, u + 0.08, v - 0.34, u + 0.14, v - 0.4, u + 0.2, v - 0.16, u + 0.15, v];
-  ink(ctx, tinted(pal.red, pal.card, 0.75), seen, () => trace(ctx, smooth(flame, 1)));
-  scratch(ctx, pal.ink, seen, eye, () => {
-    trace(ctx, smooth(flame, 1));
-    for (const s of [-1, 1]) {
-      dash(ctx, u - 0.32 * s, v + 0.08, u + 0.26 * s, v - 0.06);
-      dash(ctx, u - 0.3 * s, v + 0.13, u + 0.28 * s, v - 0.01);
-    }
-  });
-  put(ctx, luck(65) < 0.5 ? 'gazer' : 'traveler', u + turn * 0.9, v + 0.08, pal, eye, { turn: -turn, near });
+  if (!stand(ctx, campfire, u, v + 0.06, pal, eye, { seed, wide: 0 })) {
+    const flame = [u - 0.17, v, u - 0.2, v - 0.18, u - 0.08, v - 0.3, u - 0.04, v - 0.52, u + 0.08, v - 0.34, u + 0.14, v - 0.4, u + 0.2, v - 0.16, u + 0.15, v];
+    ink(ctx, tinted(pal.red, pal.card, 0.75), seen, () => trace(ctx, smooth(flame, 1)));
+    scratch(ctx, pal.ink, seen, eye, () => {
+      trace(ctx, smooth(flame, 1));
+      for (const s of [-1, 1]) {
+        dash(ctx, u - 0.32 * s, v + 0.08, u + 0.26 * s, v - 0.06);
+        dash(ctx, u - 0.3 * s, v + 0.13, u + 0.28 * s, v - 0.01);
+      }
+    });
+  }
+  put(ctx, luck(65) < 0.5 ? 'gazer' : 'nomad', u + turn * 0.9, v + 0.08, pal, eye, { turn: -turn, near });
   if (luck(66) < 0.7) put(ctx, 'camel', a + turn * (luck(64) < 0.75 ? 4.4 : 2.4), b + 0.5, pal, eye, { size: 1.2, turn, near });
   if (luck(67) < 0.5) put(ctx, 'jar', u - turn * 0.9, v, pal, eye, { size: 0.5, near });
 }

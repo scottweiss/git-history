@@ -2,6 +2,9 @@
 // It is strewn in squares, and each closer look has squares half as large. By
 // then what was small has become a drawing, with smaller things around it.
 
+import { AFIELD, YARD } from './beasts.js';
+import { between as blend, tone } from './figures.js';
+import { dyed, scarecrow as strawman, stand, sunlit, warmth } from './folk.js';
 import { CELL, COLS, HIGH, ROWS, WIDE, node } from './grid.js';
 import { dice, noise } from './noise.js';
 import { TAU } from './numbers.js';
@@ -1245,22 +1248,79 @@ const BEASTS = {
   },
 };
 
-const animal = (name) => (ctx, { x, y, h, seed }, pal, eye) => {
+// Up close they have the color of their coat, and what of it has another one: shapes that end
+// wherever the animal does.
+const COATS = {
+  fox: ['russet', ['linen', [-1.4, 0.05, -1.3, 0.3, -1.02, 0.37, -0.92, 0.28, -0.96, 0.08]], ['linen', [0.42, 0.18, 0.48, 0.44, 0.7, 0.56, 0.9, 0.62, 1.16, 0.61, 0.96, 0.44, 0.66, 0.32]], ['umber', [-0.62, -0.1, -0.62, 0.13, 0.52, 0.13, 0.52, -0.1]]],
+  fennec: ['camel', ['umber', [-1.3, 0.05, -1.2, 0.3, -1.0, 0.37, -0.95, 0.26, -0.98, 0.08]], ['linen', [0.42, 0.18, 0.48, 0.42, 0.7, 0.54, 0.9, 0.6, 1.1, 0.58, 0.94, 0.42, 0.66, 0.32]], ['rose', [0.86, 0.86, 0.95, 1.08, 1.0, 1.12, 0.95, 0.92]], ['rose', [0.63, 0.82, 0.58, 1.02, 0.61, 1.12, 0.69, 0.86]]],
+  deer: ['ox', ['linen', [-0.4, 0.44, -0.31, 0.43, -0.28, 0.32, -0.34, 0.26, -0.42, 0.28]], ['flax', [-0.24, 0.2, -0.18, 0.29, 0, 0.3, 0.13, 0.28, 0.13, 0.2]], ['flax', [0.18, 0.3, 0.2, 0.42, 0.31, 0.56, 0.45, 0.58, 0.44, 0.52, 0.34, 0.46, 0.27, 0.32]],
+    ...[[-0.24, 0.38], [-0.17, 0.4], [-0.09, 0.38], [-0.02, 0.4], [0.05, 0.37], [-0.21, 0.34], [-0.13, 0.35], [-0.05, 0.34], [0.02, 0.345]].map(([a, b]) => ['linen', [a - 0.009, b, a, b + 0.009, a + 0.009, b, a, b - 0.009]])],
+  squirrel: ['copper', ['linen', [0.34, 0.5, 0.2, 0.4, 0.17, 0.24, 0.24, 0.06, 0.42, 0.06, 0.42, 0.42]]],
+  wader: ['linen', ['walnut', [-0.62, 0.44, -0.18, 0.68, 0.1, 0.74, 0.18, 0.62, 0.02, 0.5, -0.28, 0.43]], ['black', [0.38, 0.92, 0.44, 0.8, 0.8, 0.6, 0.72, 0.5, 0.36, 0.76]]],
+  frog: ['moss', ['linen', [0.24, 0.16, 0.3, 0.42, 0.46, 0.52, 0.64, 0.5, 0.5, 0.3, 0.46, 0.1]]],
+};
+// Some are the same as elsewhere: the drawing, its size and its shadow.
+const SAME = { rabbit: [AFIELD.rabbit, 0.82, 1.5], crow: [AFIELD.crow, 1.3, 1.6], finch: [AFIELD.finch, 1.4, 1], duck: [YARD.duck, 1.1, 0] };
+
+const animal = (name) => (ctx, { x, y, h, seed }, flat, eye) => {
   const near = eye.see(h, 5, 9);
   if (!near) return;
   const { body, back = [], lines = [], eye: look, dark } = BEASTS[name];
   const s = seed % 2 ? 1 : -1;
   const at = (u, v) => [x + s * u * h, y - v * h];
+  if (full(ctx, SAME[name], x, y, flat, eye, s, seed)) return;
+  const [coat, ...patches] = COATS[name] ?? [];
+  const warm = coat ? warmth(eye) : 0;
+  const pal = warm ? { ...flat, soft: blend(flat.soft, flat.ink, 0.8 * warm) } : flat;
+  if (warm) {
+    ink(ctx);
+    ctx.fillStyle = pal.soft;
+  }
   const outline = corners(at, body);
   const shape = smooth([...outline, outline[0], outline[1]], eye.see(h, 13) ? 2 : 1);
-  lash(ctx, ...at(-0.7, -0.02), ...at(0.9, -0.02), 0.5 * eye.pen * near);
+  if (warm) shadow(ctx, x, y, h * 0.5, eye);
+  else lash(ctx, ...at(-0.7, -0.02), ...at(0.9, -0.02), 0.5 * eye.pen * near);
   for (const [a, b, c, d, wide, bend] of back) flick(ctx, ...at(a, b), ...at(c, d), Math.max(wide * 0.6 * eye.pen, h * 0.02 * wide) * near, bend * s);
-  solid(ctx, pal, dark ? pal.soft : pal.card, shape, near);
+  solid(ctx, pal, dyed(dark ? pal.soft : pal.card, coat, warm, pal), shape, near);
+  if (warm) {
+    const draw = (right, low) => trace(ctx, shape.map((v, i) => v + (i % 2 ? low : right)));
+    ctx.save();
+    draw(0, 0);
+    ctx.clip();
+    ctx.globalAlpha *= warm;
+    for (const [tint, line] of patches) {
+      const patch = corners(at, line);
+      ctx.fillStyle = tone(tint, pal);
+      ctx.beginPath();
+      trace(ctx, smooth([...patch, patch[0], patch[1]], 1));
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.beginPath();
+    draw(0, 0);
+    sunlit(ctx, x, y, h, body, warm, pal, draw);
+    ctx.beginPath();
+    ctx.fillStyle = pal.soft;
+  }
   swell(ctx, shape, (dark ? 0.4 : 0.62) * eye.pen * near, { taper: 0.3 });
   for (const [a, b, c, d, wide, bend] of lines) flick(ctx, ...at(a, b), ...at(c, d), wide * 0.6 * eye.pen * near, bend * s);
   if (look) dot(ctx, ...at(...look), Math.max(0.5 * eye.px, h * (name === 'deer' ? 0.012 : 0.03)));
   if (!dark) fur(ctx, shape, h * 0.09, eye);
+  if (!warm) return;
+  ink(ctx);
+  ctx.fillStyle = flat.soft;
 };
+
+// Draws one that is known from elsewhere, once it can be told. What waits to be inked
+// comes first.
+function full(ctx, known, x, y, pal, eye, turn, seed) {
+  if (!known) return false;
+  ink(ctx);
+  const [draw, size, wide] = known;
+  const done = stand(ctx, draw, x, y, pal, eye, { size, turn, seed, wide });
+  ctx.beginPath();
+  return done;
+}
 
 // Short strokes inside an outline, where it turns away from the light.
 function fur(ctx, shape, long, eye) {
@@ -1300,7 +1360,7 @@ function hedgehog(ctx, { x, y, h, seed }, pal, eye) {
   const s = seed % 2 ? 1 : -1;
   const at = (u, v) => [x + s * u * h, y - v * h];
   const body = smooth(corners(at, [-0.85, 0.1, -0.7, 0.6, -0.1, 0.9, 0.5, 0.66, 0.8, 0.36, 1.18, 0.2, 1.14, 0.1, 0.7, 0.02, -0.7, 0, -0.85, 0.1]), 1);
-  solid(ctx, pal, pal.card, body, near);
+  solid(ctx, pal, dyed(pal.card, 'hound', warmth(eye), pal), body, near);
   swell(ctx, body.slice(16), 0.6 * eye.pen * near, { taper: 0.2 });
   for (const u of [-0.5, -0.3, 0.4, 0.58]) flick(ctx, ...at(u, 0.05), ...at(u + 0.1, -0.05), 1.1 * eye.pen * near);
   dot(ctx, ...at(1.16, 0.16), h * 0.05 * near);
@@ -1325,7 +1385,7 @@ function lizard(ctx, { x, y, w, seed }, pal, eye) {
     lash(ctx, p, q, e, f, Math.max(0.8 * eye.pen, w * 0.02) * near);
     for (const v of [-0.02, 0.015]) lash(ctx, e, f, p + s * c * w, q + (d + v) * w, Math.max(0.6 * eye.pen, w * 0.01) * near);
   }
-  solid(ctx, pal, pal.card, body, near);
+  solid(ctx, pal, dyed(pal.card, 'moss', warmth(eye), pal), body, near);
   swell(ctx, [...body, body[0], body[1]], 0.56 * eye.pen * near, { taper: 0.2 });
   rungs(0.4 * w, 2.6, eye, (t, grown) => {
     const [p, q] = at(0.36 + 0.46 * t);
@@ -1341,7 +1401,7 @@ function snake(ctx, { x, y, w, seed }, pal, eye) {
   const at = (t) => [x + s * (t - 0.5) * w, y - w * 0.1 + Math.sin(t * 17 + 1) * w * 0.06 * (1.1 - 0.6 * t * t)];
   const thick = (t) => w * (t < 0.92 ? 0.004 + 0.028 * Math.min(1, t * 2.4) : 0.034 * Math.sqrt(Math.max(0, 1 - ((t - 0.95) / 0.052) ** 2)) + 0.004);
   const body = tube(44, at, thick);
-  solid(ctx, pal, pal.card, body, near);
+  solid(ctx, pal, dyed(pal.card, 'weld', warmth(eye), pal), body, near);
   swell(ctx, [...body, body[0], body[1]], 0.56 * eye.pen * near, { taper: 0.2 });
   rungs(w * 1.4, 3, eye, (t, grown) => {
     if (t > 0.9) return;
@@ -1354,6 +1414,7 @@ function snake(ctx, { x, y, w, seed }, pal, eye) {
 
 function crab(ctx, { x, y, h, seed }, pal, eye) {
   const near = eye.see(h, 5, 9);
+  const shelled = dyed(pal.card, 'madder', warmth(eye), pal);
   for (const s of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
       const [a, b] = [x + s * h * (0.7 + 0.12 * i), y - h * (0.5 - 0.1 * i)];
@@ -1362,13 +1423,13 @@ function crab(ctx, { x, y, h, seed }, pal, eye) {
     }
     flick(ctx, x + s * h * 0.5, y - h * 0.5, x + s * h * 0.95, y - h * 0.86, 1.2 * eye.pen * near, -0.2 * s);
     const claw = corners((u, v) => [x + s * h * u, y - h * v], [0.9, 0.8, 0.72, 1.12, 0.9, 1.24, 0.94, 1.04, 1.12, 1.16, 1.1, 0.9, 0.9, 0.8]);
-    solid(ctx, pal, pal.card, claw, near);
+    solid(ctx, pal, shelled, claw, near);
     swell(ctx, claw, 0.56 * eye.pen * near, { taper: 0.3 });
     lash(ctx, x + s * h * 0.16, y - h * 0.7, x + s * h * 0.2, y - h * 0.9, 0.8 * eye.pen * near);
     dot(ctx, x + s * h * 0.2, y - h * 0.92, h * 0.05 * near);
   }
   const shell = curve(16, (t) => [x + Math.cos(t * TAU) * h * 0.62, y - h * 0.44 + Math.sin(t * TAU) * h * (Math.sin(t * TAU) > 0 ? 0.26 : 0.34)]);
-  solid(ctx, pal, pal.card, shell, near);
+  solid(ctx, pal, shelled, shell, near);
   if (seed % 2) solid(ctx, pal, pal.red, shell, 0.4 * near);
   swell(ctx, shell, 0.62 * eye.pen * near, { taper: 0.3 });
   lash(ctx, x - h * 0.3, y - h * 0.5, x + h * 0.3, y - h * 0.5, 0.4 * eye.pen * near, 0.3);
@@ -1385,7 +1446,8 @@ function butterflies(ctx, { x, y, w, h, seed }, pal, eye) {
     const at = (a, b) => [cx + r * (a * Math.cos(turn) - b * Math.sin(turn)), cy + r * (a * Math.sin(turn) + b * Math.cos(turn))];
     for (const s of [-1, 1]) {
       const wing = smooth(corners(at, [0, 0, s * 0.5, -0.95, s * 1.15, -0.85, s * 0.95, -0.1, s * 0.8, 0.5, s * 0.35, 0.66, 0, 0]), 2);
-      solid(ctx, pal, i ? pal.card : pal.red, wing, i ? near : 0.6 * near);
+      const warm = warmth(eye);
+      solid(ctx, pal, i ? dyed(pal.card, i % 2 ? 'weld' : 'woad', warm, pal) : pal.red, wing, i ? near : (0.6 + 0.3 * warm) * near);
       swell(ctx, wing, 0.5 * eye.pen * near, { taper: 0.3 });
       lash(ctx, ...at(0, 0), ...at(s * 0.85, -0.6), 0.4 * eye.pen * near);
       lash(ctx, ...at(0, 0.05), ...at(s * 0.95, -0.1), 0.4 * eye.pen * near);
@@ -1400,6 +1462,7 @@ function butterflies(ctx, { x, y, w, h, seed }, pal, eye) {
 function scarecrow(ctx, { x, y, h, seed }, pal, eye) {
   const s = seed % 2 ? 1 : -1;
   const at = (u, v) => [x + s * u * h, y - v * h];
+  if (full(ctx, [strawman, 1.5, 2.4], x, y, pal, eye, s, seed)) return crow(ctx, { x: x - s * 0.55, y: y - 1.04, h: 0.45, seed: seed + 1 }, pal, eye);
   shadow(ctx, x + h * 0.06, y, h * 0.5, eye);
   flick(ctx, ...at(0, 0.6), ...at(0.01, -0.02), Math.max(1.4 * eye.pen, h * 0.04));
   lash(ctx, ...at(-0.44, 0.7), ...at(0.44, 0.75), Math.max(1.3 * eye.pen, h * 0.03));
@@ -1427,14 +1490,15 @@ function skeps(ctx, { x, y, w, h, seed }, pal, eye) {
   shadow(ctx, x + w * 0.1, y, w * 0.9, eye);
   for (const u of [-0.42, 0.42]) flick(ctx, x + u * w, seat, x + u * w * 1.04, y, Math.max(1.3 * eye.pen, h * 0.07));
   const bench = [x - w * 0.52, seat, x + w * 0.52, seat, x + w * 0.52, seat + h * 0.07, x - w * 0.52, seat + h * 0.07, x - w * 0.52, seat];
-  solid(ctx, pal, pal.land, bench);
+  const warm = warmth(eye);
+  solid(ctx, pal, dyed(pal.land, 'pale', warm, pal), bench);
   swell(ctx, bench, 0.56 * eye.pen, { taper: 0.2 });
   for (let i = 0; i < many; i++) {
     const [c, r] = [x + ((i + 0.5) / many - 0.5) * w * 0.94, (w / many) * 0.4];
     const tall = h * (0.62 + 0.12 * speck(seed, i));
     const reach = (v) => r * Math.cos(Math.min(1, v * 1.02) ** 2.4 * Math.PI * 0.5) ** 0.55;
     const dome = [...curve(10, (t) => [c - reach(t), seat - t * tall]), ...curve(10, (t) => [c + reach(1 - t), seat - (1 - t) * tall])];
-    solid(ctx, pal, pal.card, dome);
+    solid(ctx, pal, dyed(pal.card, 'corn', warm, pal), dome);
     rungs(tall, 2.8, eye, (t, grown) => {
       if (t < 0.05 || t > 0.93) return;
       lash(ctx, c - reach(t) * (0.95 - 1.1 * (1 - grown)), seat - t * tall, c + reach(t) * 0.97, seat - t * tall, 0.46 * eye.pen, -0.09);
@@ -1451,7 +1515,7 @@ function skeps(ctx, { x, y, w, h, seed }, pal, eye) {
 function sword(ctx, { x, y, w, h, seed }, pal, eye) {
   const at = (u, v) => [x + u * h - v * h * 0.12, y - v * h];
   const blade = corners(at, [-0.035, 0.3, -0.035, 0.7, 0.035, 0.7, 0.035, 0.3]);
-  solid(ctx, pal, pal.card, blade);
+  solid(ctx, pal, dyed(pal.card, 'steel', warmth(eye), pal), blade);
   swell(ctx, blade.slice(0, 4), 0.5 * eye.pen, { taper: 0.2 });
   swell(ctx, blade.slice(4), 0.8 * eye.pen, { taper: 0.2 });
   lash(ctx, ...at(0, 0.34), ...at(0, 0.68), 0.36 * eye.pen);
@@ -1466,7 +1530,8 @@ function wheel(ctx, { x, y, h, seed }, pal, eye) {
   const r = h / 2;
   const ring = (k) => curve(20, (t) => [x + Math.cos(t * TAU) * r * 0.82 * k, y - r + Math.sin(t * TAU) * r * k]);
   shadow(ctx, x, y, h, eye);
-  solid(ctx, pal, pal.land, ring(1));
+  const wood = dyed(pal.land, 'cut', warmth(eye), pal);
+  solid(ctx, pal, wood, ring(1));
   const near = eye.see(r, 5, 9);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * TAU + speck(seed, 1);
@@ -1474,7 +1539,7 @@ function wheel(ctx, { x, y, h, seed }, pal, eye) {
   }
   swell(ctx, ring(1), 0.8 * eye.pen, { taper: 0.2 });
   swell(ctx, ring(0.84), 0.5 * eye.pen * near, { taper: 0.2 });
-  solid(ctx, pal, pal.land, ring(0.2));
+  solid(ctx, pal, wood, ring(0.2));
   swell(ctx, ring(0.2), 0.6 * eye.pen, { taper: 0.2 });
   blades(ctx, x - r * 0.5, y + r * 0.08, r * 1.2, 7, seed, eye);
   blades(ctx, x + r * 0.4, y + r * 0.12, r * 0.9, 5, seed + 1, eye);
@@ -1488,7 +1553,8 @@ function boat(ctx, { x, y, w, h, seed }, pal, eye) {
   const far = curve(10, (t) => at(-0.94 + 1.94 * t, 0.62 + 0.42 * (t * 1.7 - 0.8) ** 2 + 0.06));
   const rim = curve(10, (t) => at(1 - 1.94 * t, 0.34 + 0.6 * ((1 - t) * 1.7 - 0.8) ** 2));
   const keel = curve(10, (t) => at(-0.86 + 1.86 * t ** 0.94, 0.02 + 0.92 * Math.max(0, t - 0.72) ** 1.4 * 6 * 0.6));
-  solid(ctx, pal, pal.land, [...far, ...rim]);
+  const wood = dyed(pal.land, 'pale', warmth(eye), pal);
+  solid(ctx, pal, wood, [...far, ...rim]);
   solid(ctx, pal, pal.shade, [...far, ...rim]);
   for (const u of [-0.45, 0.05, 0.45]) {
     lash(ctx, ...at(u, 0.6), ...at(u + 0.04, 0.42), Math.max(1.6 * eye.pen, h * 0.07));
@@ -1497,7 +1563,7 @@ function boat(ctx, { x, y, w, h, seed }, pal, eye) {
   for (let i = rim.length - 2; i >= 0; i -= 2) back.push(rim[i], rim[i + 1]);
   const under = [];
   for (let i = keel.length - 2; i >= 0; i -= 2) under.push(keel[i], keel[i + 1]);
-  solid(ctx, pal, pal.land, [...back, ...under]);
+  solid(ctx, pal, wood, [...back, ...under]);
   for (const k of [0.3, 0.58, 0.82]) {
     const plank = curve(10, (t) => {
       const [[a, b], [c, d]] = [down(back, t), down(keel, t)];
@@ -1779,7 +1845,9 @@ function footprint({ type, x, y, w, h, kb = 4 }) {
 
 const NONE = [];
 
-export function cover(ctx, world, pal, eye, ways = NONE) {
+// Animals and other rare things are added to `later`, if there is one, and drawn with that.
+// It tells them what color the land has where they are.
+export function cover(ctx, world, pal, eye, ways = NONE, later = null) {
   if (!eye.see(WIDEST, 26, 42)) return;
   const box = eye.box ?? { left: 0, top: 0, right: WIDE, low: HIGH };
   const land = survey(world);
@@ -1803,7 +1871,17 @@ export function cover(ctx, world, pal, eye, ways = NONE) {
     if (level === 0) beach(ctx, { box, land, eye });
     ctx.globalAlpha = 0.92 * strong;
     strew(ctx, level, size, { box, land, room, pal, eye: own, share, full: eye, seen });
-    if (level === 2) guests(ctx, { box, land, room, pal, eye: own });
+    if (level === 2) {
+      const draw = guests({ box, land, room, eye: own });
+      if (!later) draw(ctx, () => pal);
+      else later.push((paint) => {
+        ctx.fillStyle = pal.soft;
+        ctx.globalAlpha = 0.92 * strong;
+        ctx.beginPath();
+        draw(ctx, paint);
+        ctx.globalAlpha = 1;
+      });
+    }
   }
   ctx.globalAlpha = 1;
 }
@@ -1864,8 +1942,9 @@ function sprout(level, size, i, j, { box, land, room }) {
 
 const scramble = (i, j, level) => (Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(level + 1, 1274126177)) >>> 1;
 
-// Rare things, one to a square of the third size at most.
-function guests(ctx, { box, land, room, pal, eye }) {
+// Rare things, one to a square of the third size at most. The answer draws them, each with
+// the palette for its spot.
+function guests({ box, land, room, eye }) {
   const size = WIDEST / 4;
   const found = [];
   for (let j = Math.floor(box.top / size - MARGIN); j < box.low / size + MARGIN; j++) {
@@ -1887,8 +1966,10 @@ function guests(ctx, { box, land, room, pal, eye }) {
   }
   found.sort((a, b) => a.y - b.y);
   for (const m of found) room.put(m);
-  for (const m of found) if (eye.near(m.x, m.y - m.h / 2, m.w + m.h)) m.draw(ctx, m, pal, eye);
-  ink(ctx);
+  return (ctx, paint) => {
+    for (const m of found) if (eye.near(m.x, m.y - m.h / 2, m.w + m.h)) m.draw(ctx, m, paint(m), eye);
+    ink(ctx);
+  };
 }
 
 // Heights by chance, looked up as that is quicker than working them out. Rows

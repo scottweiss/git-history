@@ -1,8 +1,9 @@
-// People, horses, fire and the small things around them, and how they are put on the
-// page. They are drawn in units of their own, `scale` pixels each. A person is 6.75 tall.
+// Horses, fire and the small things around people, and how they are put on the page. They
+// are drawn in units of their own, `scale` pixels each. A person, as `people.js` draws
+// them, is 6.75 tall.
 
 import { TAU, clamp, mix } from './numbers.js';
-import { Eye, channels, lash, speck, spread, trace } from './pen.js';
+import { Eye, black, channels, lash, moonlit, speck, spread, tinted, trace } from './pen.js';
 
 export const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
 
@@ -47,6 +48,15 @@ function resting(scale, clock) {
   if (since.size > 500) since.clear();
   since.set(key, { from, at: times });
   return times - from;
+}
+
+// Something smaller within a drawing, with an eye of its own.
+export function smaller(ctx, x, y, q, eye, draw) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(q, q);
+  draw(sight(eye.k * q, (eye.k * q) / eye.dim, 0, eye.one));
+  ctx.restore();
 }
 
 // The two halves of the way from a sign to a drawing. The drawing comes first, on
@@ -159,9 +169,30 @@ export const path = (draw, ...about) => {
   return p;
 };
 
+// Up close things have the colors of what they are made of. By moonlight there is little
+// left of them.
+const TONES = {
+  fair: '#ebc8a2', tan: '#d7a67a', brown: '#ad7a52', umber: '#7c5238',
+  hazel: '#6a4529', black: '#35261c', straw: '#b98a4a', copper: '#96502c', grey: '#cbc3b4',
+  linen: '#efe5cd', flax: '#dccaa6', hose: '#857054', leather: '#7a5233', strap: '#4b3222', steel: '#c2c6c0',
+  pale: '#b3925f', cut: '#dec497', corn: '#cfa552', stone: '#cdc5b3', marble: '#e4dcc9',
+  bay: '#8d5c36', dun: '#b58f5c', roan: '#b9ab97', ox: '#a3713f', camel: '#c59a60', hound: '#a67c4e', rose: '#dba892', russet: '#a9683a',
+  madder: '#a4503a', woad: '#64839a', weld: '#bb9a48', moss: '#74804c', walnut: '#7b6149', slate: '#868d90',
+};
+export const tone = (name, pal) => (TONES[name] ? (moonlit(pal) ? tinted(TONES[name], pal.card, 0.34) : TONES[name]) : (pal[name] ?? name));
+// Paper is dark by moonlight, but wool and linen are not: what is pale by day stays so, once
+// one is close enough to see what it is made of.
+export const paled = (flat, made, pal, seen) => (seen && moonlit(pal) ? between(flat, tone(made, pal), seen) : flat);
+export const shade = (pal, much) => `rgba(${moonlit(pal) ? '0, 0, 0' : '50, 26, 14'}, ${much})`;
+export const gleam = (pal, much) => `rgba(${moonlit(pal) ? '186, 206, 226' : '255, 246, 222'}, ${much})`;
+// How well one sees what is drawn: `near` the first lines on it, `close` light and shade, and
+// `keen` all there is.
+export const looked = (eye) => ({ near: eye.see(6.75, 13, 21), close: eye.see(6.75, 20, 32), keen: eye.see(6.75, 36, 60) });
+
 // Fills a shape and goes around it with the pen, which leans on the lower right,
-// where no light falls.
-export function form(ctx, p, color, pal, eye, width = 0.55) {
+// where no light falls. Closer by that side is darker, `deep` units of it, and the one
+// across from it is bright.
+export function form(ctx, p, color, pal, eye, width = 0.55, deep = 0.2) {
   const w = width * eye.pen;
   ctx.strokeStyle = pal.ink;
   ctx.lineWidth = w;
@@ -172,16 +203,20 @@ export function form(ctx, p, color, pal, eye, width = 0.55) {
   ctx.fillStyle = color;
   ctx.fill(p);
   ctx.stroke(p);
+  if (deep && color !== pal.ink && color !== black(pal)) lit(ctx, p, pal, eye, deep);
 }
-
-// The same for what moves, in one go: shapes that touch get one outline around all
-// of them, as the line is drawn first and half of it is covered.
-export function joined(ctx, p, color, pal, eye, width = 0.55) {
-  ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 2.3 * width * eye.pen;
-  ctx.stroke(p);
-  ctx.fillStyle = color;
-  ctx.fill(p);
+// The light on something that has a color already: one edge of it is bright, and the other dark.
+export function lit(ctx, p, pal, eye, deep = 0.2) {
+  const { close } = looked(eye);
+  if (close) within(ctx, p, () => {
+    for (const [wash, x, y] of [[gleam(pal, 0.24 * close), 0.6, 0.45], [shade(pal, 0.26 * close), -1, -0.45]]) {
+      ctx.fillStyle = wash;
+      ctx.fill(path((q) => {
+        q.rect(-60, -60, 120, 120);
+        q.addPath(p, { e: x * deep, f: y * deep });
+      }), 'evenodd');
+    }
+  });
 }
 
 // Draws only within a shape.
@@ -209,14 +244,24 @@ export function between(a, b, t) {
   const [p, q] = [channels(a), channels(b)];
   return `rgb(${p.map((v, i) => Math.round(mix(v, q[i], t)))})`;
 }
-const paint = (name, color, pal) => ({ cloth: color, pale: between(pal.soft, pal.card, 0.5) })[name] ?? pal[name] ?? name;
+const paint = (name, color, pal) => (name === 'cloth' ? color : tone(name, pal));
+
+// How far the shade reaches into something, which depends on how thick it is.
+const rounded = (line, size) => {
+  if (typeof line === 'function') return 0.05 * size;
+  const [w, h] = [0, 1].map((n) => line.filter((_, i) => i % 2 === n)).map((l) => Math.max(...l) - Math.min(...l));
+  return clamp(0.17 * Math.min(w, h), 0.05, 0.05 + 0.06 * size);
+};
 
 // Small things are lists of parts: the paint, the shape, and the fine lines on
 // it. A part without paint is only lines.
 export function parts(ctx, list, color, pal, eye, { size = 1, width = 0.45, from = 12 } = {}) {
   const close = eye.see(size, from, from * 1.6);
   for (const [tint, line, marks = []] of list) {
-    if (tint) form(ctx, path(typeof line === 'function' ? line : (p) => soft(p, line)), paint(tint, color, pal), pal, eye, width);
+    if (tint) {
+      const flat = paint(tint, color, pal);
+      form(ctx, path(typeof line === 'function' ? line : (p) => soft(p, line)), tint === 'card' ? paled(flat, 'linen', pal, close) : flat, pal, eye, width, rounded(line, size));
+    }
     else {
       ctx.strokeStyle = pal.ink;
       ctx.lineWidth = width * eye.pen;
@@ -237,6 +282,13 @@ export const round = (x, y, w, h = w) => (p) => {
 // The shadow at the foot of something, in level lines to the right.
 export function shadow(ctx, x, y, wide, pal, eye, seen = 1) {
   if (!seen) return;
+  const { close } = looked(eye);
+  if (close) {
+    ctx.fillStyle = shade(pal, 0.13 * close * seen);
+    ctx.beginPath();
+    ctx.ellipse(x + wide * 0.22, y + wide * 0.012, wide * 0.56, wide * 0.075, 0, 0, TAU);
+    ctx.fill();
+  }
   ctx.fillStyle = pal.ink;
   ctx.globalAlpha = 0.62 * seen;
   ctx.beginPath();
@@ -252,27 +304,11 @@ export function shadow(ctx, x, y, wide, pal, eye, seen = 1) {
 }
 
 // Where the knee or the elbow is, between two joints. `way` is the side it bends to.
-function joint([ax, ay], [bx, by], long, way) {
+export function joint([ax, ay], [bx, by], long, way) {
   const [dx, dy] = [bx - ax, by - ay];
   const far = Math.hypot(dx, dy) || 1;
   const out = way * Math.sqrt(Math.max(0, long * long - (far * far) / 4));
   return [(ax + bx) / 2 + (dy / far) * out, (ay + by) / 2 - (dx / far) * out];
-}
-
-// An arm or a leg through three joints, as wide as said at each of them.
-function limb(ctx, a, b, c, [p, q, r]) {
-  const off = ([ux, uy], [vx, vy], w) => {
-    const far = Math.hypot(vx - ux, vy - uy) || 1;
-    return [(-(vy - uy) / far) * w, ((vx - ux) / far) * w];
-  };
-  const [n, m, o] = [off(a, b, p), off(a, c, q), off(b, c, r)];
-  const past = (side) => [2 * (b[0] + side * m[0]) - (a[0] + side * n[0] + c[0] + side * o[0]) / 2, 2 * (b[1] + side * m[1]) - (a[1] + side * n[1] + c[1] + side * o[1]) / 2];
-  ctx.moveTo(a[0] + n[0], a[1] + n[1]);
-  ctx.quadraticCurveTo(...past(1), c[0] + o[0], c[1] + o[1]);
-  ctx.lineTo(c[0] - o[0], c[1] - o[1]);
-  ctx.quadraticCurveTo(...past(-1), a[0] - n[0], a[1] - n[1]);
-  ctx.quadraticCurveTo(a[0] + n[1] * 1.6, a[1] - n[0] * 1.6, a[0] + n[0], a[1] + n[1]);
-  ctx.closePath();
 }
 
 // A stick of some kind: one dark line, and up close the wood within it.
@@ -290,64 +326,6 @@ export function stick(ctx, line, width, pal, eye, wood = pal.soft) {
   ctx.stroke();
 }
 
-const HEAD = [-0.44, -0.5, -0.1, -0.8, 0.36, -0.74, 0.5, -0.36, 0.53, -0.12, 0.76, 0.12, 0.55, 0.2, 0.55, 0.46, 0.34, 0.78, -0.04, 0.68, -0.36, 0.42, -0.56, 0.08];
-const BEARD = [0.6, 0.24, 0.58, 0.62, 0.36, 1.12, 0.06, 0.92, -0.28, 0.5, -0.36, 0.1, -0.1, 0.34, 0.24, 0.36];
-const HAIR = [0.42, -0.62, 0.3, -0.92, -0.2, -0.96, -0.64, -0.62, -0.72, 0.1, -0.5, 0.6, -0.26, 0.5, -0.28, -0.1, 0, -0.42];
-
-// What is on their heads, looking to the right: the color, the shape, and lines on it.
-const HATS = {
-  kettle: [
-    ['card', [-0.66, -0.3, -0.6, -0.9, 0, -1.3, 0.6, -0.9, 0.66, -0.3], [[-0.1, -1.2, -0.06, -0.8, -0.1, -0.5], [0.38, -1.02, 0.46, -0.72, 0.46, -0.5]]],
-    ['card', [-1.2, -0.24, -0.62, -0.56, 0, -0.62, 0.62, -0.56, 1.22, -0.2, 0.62, -0.18, 0, -0.1, -0.62, -0.16], []],
-  ],
-  nasal: [
-    ['card', [-0.68, -0.04, -0.68, -0.04, -0.66, -0.72, -0.12, -1.48, -0.12, -1.48, 0.5, -0.86, 0.66, -0.16, 0.66, -0.16], [[-0.1, -1.3, 0.12, -0.8, 0.2, -0.3], [-0.66, -0.26, 0, -0.34, 0.64, -0.36]]],
-    ['card', [0.4, -0.34, 0.4, -0.34, 0.6, -0.34, 0.74, 0.16, 0.56, 0.2], []],
-  ],
-  mail: [
-    ['card', [-0.62, -0.6, -0.86, 0.3, -1.06, 1.12, 0, 1.4, 1.0, 1.06, 0.62, 0.62, 0.2, 0.62, 0.02, 0.1, 0.1, -0.5], 'mail'],
-    ['card', [-0.74, 0.16, -0.74, 0.16, -0.74, -0.7, -0.16, -1.42, -0.16, -1.42, 0.5, -0.86, 0.6, -0.34, 0.6, -0.34, 0.14, -0.3, 0, 0.12, 0, 0.12], [[-0.16, -1.36, -0.3, -0.8, -0.34, 0.1], [-0.72, -0.02, -0.34, 0.06, 0, -0.02]]],
-  ],
-  hood: [
-    ['cloth', [0.46, -0.6, 0.3, -1.02, -0.3, -1.06, -0.96, -0.72, -1.5, -0.1, -1.34, 0.1, -0.86, -0.2, -0.86, 0.5, -1.02, 1.1, 0, 1.36, 0.9, 1.06, 0.5, 0.7, 0.1, 0.66, -0.04, 0.1, 0.1, -0.4], [[-0.42, -0.7, -0.56, 0, -0.5, 0.7], [-0.1, 0.74, -0.14, 1.0, -0.06, 1.24], [0.4, 0.8, 0.46, 1.0, 0.44, 1.14]]],
-  ],
-  helm: [
-    ['card', [-0.62, 0.82, -0.62, 0.82, -0.72, -0.56, -0.5, -1.0, -0.5, -1.0, 0.36, -1.04, 0.36, -1.04, 0.72, -0.56, 0.84, 0.5, 0.84, 0.5, 0.3, 1.0, -0.2, 0.96], [[-0.68, -0.4, 0.1, -0.44, 0.74, -0.42], [0.34, -1.0, 0.4, -0.2, 0.36, 0.9], [0.5, 0.2, 0.52, 0.24], [0.64, 0.16, 0.66, 0.2], [0.52, 0.5, 0.54, 0.54], [0.66, 0.44, 0.68, 0.48]]],
-    ['ink', [-0.06, -0.24, -0.06, -0.24, 0.78, -0.26, 0.78, -0.26, 0.78, -0.08, 0.78, -0.08, -0.04, -0.06, -0.04, -0.06], []],
-  ],
-  cap: [
-    ['cloth', [-0.7, -0.34, -0.84, -0.86, -0.3, -1.24, 0.4, -1.06, 0.66, -0.5, 0.2, -0.4], [[-0.6, -0.5, -0.1, -0.62, 0.5, -0.6]]],
-  ],
-  bare: [],
-};
-
-// The same seen from the front, for whoever looks at us. What hangs around the face comes first.
-const FRONT = {
-  head: [0, -0.82, 0.5, -0.62, 0.62, -0.1, 0.5, 0.45, 0, 0.8, -0.5, 0.45, -0.62, -0.1, -0.5, -0.62],
-  hair: [-0.72, 0.14, -0.78, -0.6, 0, -1.1, 0.78, -0.6, 0.72, 0.14, 0.5, -0.32, 0, -0.5, -0.5, -0.32],
-  beard: [-0.58, 0.1, -0.5, 0.72, 0, 1.18, 0.5, 0.72, 0.58, 0.1, 0.26, 0.38, 0, 0.3, -0.26, 0.38],
-  around: {
-    hood: ['cloth', [0, -1.36, 0.72, -1.02, 0.94, -0.2, 0.8, 0.5, 1.04, 1.1, 0, 1.38, -1.04, 1.1, -0.8, 0.5, -0.94, -0.2, -0.72, -1.02]],
-    mail: ['card', [0, -1.1, 0.66, -0.8, 0.86, 0.3, 1.06, 1.12, 0, 1.4, -1.06, 1.12, -0.86, 0.3, -0.66, -0.8]],
-  },
-  hats: {
-    kettle: HATS.kettle,
-    cap: HATS.cap,
-    nasal: [
-      ['card', [-0.68, -0.14, -0.68, -0.14, -0.62, -0.84, 0, -1.5, 0, -1.5, 0.62, -0.84, 0.68, -0.14, 0.68, -0.14, 0, -0.36], [[0, -1.3, 0.04, -0.8, 0, -0.4]]],
-      ['card', [-0.1, -0.4, -0.1, -0.4, 0.1, -0.4, 0.1, -0.4, 0.12, 0.2, -0.12, 0.2], []],
-    ],
-    mail: [['card', [-0.66, -0.2, -0.66, -0.2, -0.62, -0.8, 0, -1.46, 0, -1.46, 0.62, -0.8, 0.66, -0.2, 0.66, -0.2, 0, -0.38], [[0, -1.3, 0.04, -0.8, 0, -0.4]]]],
-    helm: [
-      ['card', [-0.66, 0.84, -0.66, 0.84, -0.76, -0.56, -0.5, -1.02, -0.5, -1.02, 0.5, -1.02, 0.5, -1.02, 0.76, -0.56, 0.66, 0.84, 0.66, 0.84, 0, 1.06], [[0, -1, 0, -0.6, 0, -0.34], [0, 0.1, 0, 0.5, 0, 0.96]]],
-      ['ink', [-0.58, -0.32, -0.58, -0.32, 0.58, -0.32, 0.58, -0.32, 0.58, 0.04, 0.58, 0.04, -0.58, 0.04, -0.58, 0.04], []],
-    ],
-  },
-};
-
-// The hats of the captains carry feathers.
-const PLUME = [-0.12, -1.3, -0.5, -1.9, -1.2, -2.2, -2.0, -1.9, -2.4, -1.2, -1.9, -1.4, -1.5, -1.3, -1.2, -1.1, -0.8, -1.3, -0.4, -1.1];
-
 // What ends the shafts they carry, above the hand that holds them: the shape and
 // the lines on it, from the top of the shaft.
 export const BLADES = {
@@ -358,197 +336,50 @@ export const BLADES = {
   fork: [[0, -1.9, 0, -1.9, 0.14, -0.6, 0.5, -0.7, 0.66, -1.4, 0.66, -1.4, 0.74, -0.4, 0.14, 0.1, 0.12, 0.3, 0.12, 0.3, -0.12, 0.3, -0.12, 0.3, -0.14, 0.1, -0.74, -0.4, -0.66, -1.4, -0.66, -1.4, -0.5, -0.7, -0.14, -0.6], []],
 };
 
-export const SHIELD = [-0.86, -1.02, -0.86, -1.02, 0, -1.12, 0.86, -1.02, 0.86, -1.02, 0.9, 0.1, 0.5, 0.86, 0, 1.3, 0, 1.3, -0.5, 0.86, -0.9, 0.1];
+// What they hold, along the shaft from the nearer hand. What cuts is turned to the
+// right of it.
+export const TOOLS = {
+  axe: { shaft: [-0.7, 4.2], head: [3.4, -0.36, 3.4, -0.36, 4.3, -0.36, 4.3, -0.36, 4.4, 0.4, 5.0, 1.5, 5.0, 1.5, 4, 1.86, 2.9, 1.5, 2.9, 1.5, 3.4, 0.4], marks: [[3.1, 1.36, 4, 1.6, 4.8, 1.36], [3.5, 0, 4.3, 0]] },
+  pick: { shaft: [-0.7, 4.3], head: [3.7, -2.7, 3.7, -2.7, 4.5, -1.4, 4.7, 0, 4.5, 1.4, 3.7, 2.7, 3.7, 2.7, 3.9, 1.2, 4.0, 0, 3.9, -1.2], marks: [[4.2, -1.6, 4.4, 0, 4.2, 1.6], [4.0, -0.3, 4.66, -0.3], [4.0, 0.3, 4.66, 0.3]] },
+  maul: { shaft: [-0.5, 3.4], head: [2.7, -1.1, 2.7, -1.1, 4.1, -1.1, 4.1, -1.1, 4.1, 1.1, 4.1, 1.1, 2.7, 1.1, 2.7, 1.1], marks: [[2.7, -0.7, 4.1, -0.7], [2.7, 0.7, 4.1, 0.7]] },
+  scythe: { shaft: [-1.5, 4.9], head: [4.5, 0.3, 4.5, 0.3, 5.3, 0.3, 6.3, -1.1, 6.4, -4, 6.4, -4, 5.7, -1.7, 4.7, -0.4, 4.7, -0.4], marks: [[4.9, 0, 5.9, -1.3, 6.3, -3], [0.9, 0, 0.9, -0.7], [2.6, 0, 2.6, -0.7]] },
+  rake: { made: 'pale', shaft: [-1.3, 5.2], head: [5, -1.5, 5, -1.5, 5.4, -1.5, 5.4, -1.5, 5.4, 1.1, 5.4, 1.1, 5, 1.1, 5, 1.1], marks: [-1.3, -0.8, -0.3, 0.2, 0.7, 1].map((v) => [5.4, v, 6, v]) },
+  spade: { shaft: [-0.6, 3.6], head: [3.2, -0.76, 3.2, -0.76, 4.6, -0.7, 5.5, 0, 5.5, 0, 4.6, 0.7, 3.2, 0.76, 3.2, 0.76], marks: [[3.5, 0, 5, 0], [-0.6, -0.5, -0.6, 0.5]] },
+  hammer: { shaft: [-0.5, 2.5], head: [1.8, -0.86, 1.8, -0.86, 2.7, -0.86, 2.7, -0.86, 2.7, 0.74, 2.7, 0.74, 1.8, 0.74, 1.8, 0.74], marks: [[1.8, -0.5, 2.7, -0.5], [1.8, 0.4, 2.7, 0.4]] },
+  hoe: { shaft: [-1.2, 5], head: [4.74, -0.24, 4.74, -0.24, 5.2, -0.24, 5.2, -0.24, 5.3, 0.5, 5.2, 1.7, 5.2, 1.7, 4.5, 1.6, 4.5, 1.6, 4.76, 0.5], marks: [[4.6, 1.44, 5.16, 1.5]] },
+  broom: { made: 'corn', shaft: [-1.7, 3.9], head: [3.5, -0.22, 3.9, -0.4, 5.5, -1, 5.5, -1, 5.7, 0.9, 5.7, 0.9, 3.9, 0.42, 3.5, 0.22], marks: [[4.1, -0.44, 4, 0.44], ...[-0.66, -0.3, 0.04, 0.36, 0.66].map((v) => [4.2, v * 0.4, 5.6, v])] },
+  crook: { shaft: [-4.2, 3.1], curl: [3, 0, 4.2, 0, 4.8, 0.9, 4.1, 1.8, 3.4, 1.3] },
+};
 
-// Small rings, as mail is made of.
-function rings(ctx, x, y, wide, high, eye) {
-  const gap = Math.max(0.17, 1.5 * eye.px);
-  for (let j = 0; j * gap < high; j++) {
-    for (let i = 0; i * gap < wide; i++) {
-      const [a, b] = [x + (i + (j % 2) / 2) * gap, y + j * gap];
-      ctx.moveTo(a, b);
-      ctx.quadraticCurveTo(a + gap * 0.5, b + gap * 0.62, a + gap, b);
-    }
-  }
-}
-
-// A head that looks to the right, with whatever is on it.
-// Somebody who has been looked at for too long glances back over the shoulder, or right at us.
-export function face(ctx, who, color, pal, eye) {
-  if (who.look === 'us') return stare(ctx, who, color, pal, eye);
-  if (who.look !== 'back') return profile(ctx, who, color, pal, eye);
+// The end of a crook, as round as one can see.
+const HOOK = Array.from({ length: 25 }, (_, i) => [3.76 + 0.94 * Math.sin(i * 0.158), 0.86 - 0.86 * Math.cos(i * 0.158)]).flat();
+// Somebody's tool in full, as it is turned in the nearer hand.
+export function wield(ctx, { hands: [[x, y]], turn }, tool, pal, eye) {
+  const { shaft: [from, to], head, marks, curl, made = 'steel' } = TOOLS[tool];
   ctx.save();
-  ctx.scale(-1, 1);
-  profile(ctx, who, color, pal, eye);
+  ctx.translate(x, y);
+  ctx.rotate(turn);
+  stick(ctx, curl ? [from, 0, to, 0, ...HOOK] : [from, 0, to, 0], 0.3, pal, eye, tone('pale', pal));
+  if (head) parts(ctx, [[made, head, marks]], '', pal, eye, { size: 3, width: 0.42 });
   ctx.restore();
 }
-function stare(ctx, { hat = 'kettle', beard, plume, cloth }, color, pal, eye) {
-  const close = eye.see(1.5, 5, 7.6);
-  const tint = { card: pal.card, cloth: cloth ?? color, soft: pal.soft, ink: pal.ink };
-  if (plume) form(ctx, path(soft, PLUME), color, pal, eye, 0.4);
-  const about = FRONT.around[hat];
-  if (about) form(ctx, path(soft, about[1]), tint[about[0]], pal, eye, 0.45);
-  if (hat !== 'helm') {
-    form(ctx, path(soft, FRONT.head), pal.card, pal, eye, 0.45);
-    if (beard) form(ctx, path(soft, FRONT.beard), beard === 'grey' ? pal.card : pal.soft, pal, eye, 0.36);
-    if (hat === 'bare') form(ctx, path(soft, FRONT.hair), pal.soft, pal, eye, 0.4);
-    fine(ctx, close, pal, eye, () => {
-      for (const s of [-1, 1]) bend(ctx, [s * 0.1, -0.3, s * 0.24, -0.38, s * 0.4, -0.3]);
-      bend(ctx, [0.03, -0.1, 0.1, 0.16, -0.04, 0.18]);
-      if (!beard) bend(ctx, [-0.12, 0.44, 0, 0.42, 0.14, 0.44]);
-    });
-  }
-  for (const [paint, line, marks] of FRONT.hats[hat] ?? []) {
-    form(ctx, path(soft, line), tint[paint], pal, eye, 0.45);
-    if (paint !== 'ink') fine(ctx, close, pal, eye, () => marks.forEach((m) => bend(ctx, m)));
-  }
-  // The eyes are wide open, and can be seen from farther off than the rest.
-  ctx.fillStyle = hat === 'helm' ? pal.card : pal.ink;
-  ctx.beginPath();
-  for (const s of [-1, 1]) ctx.ellipse(s * 0.25, -0.08, 0.1, 0.13, 0, 0, TAU);
-  ctx.fill();
-}
-function profile(ctx, { hat = 'kettle', beard, plume, cloth }, color, pal, eye) {
-  const [near, close] = [eye.see(1.5, 3, 5), eye.see(1.5, 5, 7.6)];
-  const tint = { card: pal.card, cloth: cloth ?? color, soft: pal.soft, ink: pal.ink };
-  if (plume) form(ctx, path(soft, PLUME), color, pal, eye, 0.4);
-  if (hat !== 'helm') {
-    form(ctx, path(soft, HEAD), pal.card, pal, eye, 0.45);
-    if (hat === 'bare') form(ctx, path(soft, HAIR), pal.soft, pal, eye, 0.4);
-    if (beard) form(ctx, path(soft, BEARD), beard === 'grey' ? pal.card : pal.soft, pal, eye, 0.36);
-    fine(ctx, near, pal, eye, () => {
-      for (const x of [0.14, 0.46]) {
-        ctx.moveTo(x, -0.14);
-        ctx.lineTo(x + 0.02, 0);
-      }
-    }, 1.9);
-    fine(ctx, close, pal, eye, () => {
-      // Brows, the nose, the mouth, and the shade under the cheek.
-      bend(ctx, [0, -0.28, 0.12, -0.34, 0.24, -0.28]);
-      bend(ctx, [0.4, -0.3, 0.44, -0.02, 0.62, 0.16, 0.44, 0.2]);
-      if (!beard) bend(ctx, [0.2, 0.42, 0.34, 0.46, 0.46, 0.4]);
-      for (let i = 0; i < 4; i++) bend(ctx, [-0.32 + i * 0.1, 0.1 + i * 0.1, -0.24 + i * 0.1, 0.24 + i * 0.09, -0.14 + i * 0.1, 0.32 + i * 0.08]);
-      if (beard) for (let i = 0; i < 5; i++) bend(ctx, [-0.12 + i * 0.13, 0.42 + (i % 2) * 0.06, 0 + i * 0.11, 0.66, 0.12 + i * 0.08, 0.86 - Math.abs(i - 2) * 0.05]);
-    });
-  }
-  for (const [paint, line, marks] of HATS[hat]) {
-    const p = path(soft, line);
-    form(ctx, p, tint[paint], pal, eye, 0.45);
-    if (paint === 'ink') continue;
-    fine(ctx, close, pal, eye, () => {
-      if (marks === 'mail') return;
-      for (const m of marks) bend(ctx, m);
-    });
-    if (!close) continue;
-    within(ctx, p, () => fine(ctx, close, pal, eye, () => {
-      if (marks === 'mail') return rings(ctx, -1.1, -0.5, 2.2, 2, eye);
-      // Shade on the back and below.
-      for (let i = 0; i < 9; i++) bend(ctx, [0.86 - i * 0.12, -1.3 + i * 0.03, 0.96 - i * 0.12, -0.7, 0.8 - i * 0.12, 0.2 - i * 0.04]);
-    }));
-  }
-}
 
-const upright = { hip: [0, -2.95], tilt: 0, nod: 0, feet: [[-0.62, 0.04], [0.6, -0.08]], hands: [[-0.86, -3.1], [1.9, -4.3]] };
-
-// Somebody who looks to the right. The pose says where the hips, feet and hands
-// are, and knees and elbows follow. The first hand and foot are the nearer ones.
-export function man(ctx, who, pose, color, pal, eye) {
-  const { hip: [hx, hy], tilt, nod, feet, hands } = { ...upright, ...pose };
-  const [near, close] = [eye.see(6.75, 13, 21), eye.see(6.75, 20, 32)];
-  const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
-  // From the hips up, everything leans as the body does.
-  const up = (x, y) => [hx + x * c - y * s, hy + x * s + y * c];
-  const tops = [up(-0.72, -1.72), up(0.7, -1.76)];
-  const [coat, hose] = [who.coat ? pal[who.coat] : color, pal[who.hose ?? 'soft']];
-
-  const leg = (i) => {
-    const from = [hx + (i ? 0.34 : -0.34), hy - 0.1];
-    const knee = joint(from, feet[i], 1.56, 1);
-    form(ctx, path(limb, from, knee, [feet[i][0], feet[i][1] - 0.3], [0.44, 0.36, 0.24]), hose, pal, eye, 0.45);
-    // Boots come up to the calf.
-    const [x, y] = feet[i];
-    const [lx, ly] = [knee[0] - x, knee[1] - y];
-    const far = Math.hypot(lx, ly) || 1;
-    const [tx, ty] = [x + (lx / far) * 1.0, y + (ly / far) * 1.0];
-    form(ctx, path(soft, [tx - 0.3, ty, tx - 0.3, ty, x - 0.26, y - 0.4, x - 0.34, y, x - 0.34, y, x + 0.4, y + 0.06, x + 0.82, y, x + 0.72, y - 0.2, x + 0.28, y - 0.4, tx + 0.3, ty, tx + 0.3, ty]), i || !near ? pal.soft : between(pal.soft, pal.card, 0.45), pal, eye, 0.45);
-    fine(ctx, close, pal, eye, () => {
-      bend(ctx, [tx - 0.32, ty + 0.18, tx, ty + 0.26, tx + 0.32, ty + 0.18]);
-      for (let k = 0; k < 3; k++) bend(ctx, [x - 0.02 + k * 0.1, y - 0.62 + k * 0.12, x + 0.12 + k * 0.1, y - 0.5 + k * 0.12, x + 0.2 + k * 0.1, y - 0.5 + k * 0.12]);
-    });
-    return knee;
+// A barrow before whoever pushes it, full of something or empty. Its handles can be lifted.
+export const BARROW = (load, lift = 0) => {
+  // It tips over its wheel as the handles go up.
+  const turn = (v, i, l) => {
+    const [x, y] = i % 2 ? [l[i - 1] - 6.2, v + 0.8] : [v - 6.2, l[i + 1] + 0.8];
+    return i % 2 ? -0.8 + x * Math.sin(lift) + y * Math.cos(lift) : 6.2 + x * Math.cos(lift) - y * Math.sin(lift);
   };
-  const arm = (i) => {
-    const elbow = joint(tops[i], hands[i], 0.98, who.elbow?.[i] ?? -1);
-    form(ctx, path(limb, tops[i], elbow, hands[i], [0.38, 0.3, 0.2]), who.sleeves ? pal[who.sleeves] : pal.card, pal, eye, 0.45);
-    if (close && !who.sleeves) within(ctx, path(limb, tops[i], elbow, hands[i], [0.38, 0.3, 0.2]), () => fine(ctx, close, pal, eye, () => rings(ctx, Math.min(tops[i][0], elbow[0], hands[i][0]) - 0.4, Math.min(tops[i][1], hands[i][1]) - 0.4, 3, 3, eye)));
-    const [x, y] = hands[i];
-    form(ctx, path((p) => p.ellipse(x, y, 0.25, 0.23, 0, 0, TAU)), pal.card, pal, eye, 0.4);
-  };
-
-  const far = leg(1);
-  who.hold?.(ctx, hands[1], pal, eye);
-  arm(1);
-  const knee = leg(0);
-
-  // The coat: its skirt goes where the knees go, and lies over them when he sits.
-  const sits = hy > -2.3;
-  const [low, high] = [Math.min(hx - 0.98, knee[0] - 0.42, far[0] - 0.42), Math.max(hx + 0.98, far[0] + 0.42, knee[0] + 0.42)];
-  const foot = hy + (sits ? 0.5 : 1.02);
-  const at = (t) => mix(low, high, t);
-  const hem = sits
-    ? [low, foot, low, foot, at(0.4), foot + 0.12, knee[0] + 0.1, knee[1] + 0.9, knee[0] + 0.5, knee[1] + 0.5, knee[0] + 0.36, knee[1] - 0.36]
-    : [low, foot, low, foot, at(0.25), foot + 0.18, at(0.5), foot + 0.02, at(0.75), foot + 0.2, high, foot, high, foot];
-  const line = [
-    ...up(-0.4, -2.06), ...up(-0.98, -1.86), ...up(-0.86, -1.1), ...up(-0.66, -0.42), ...hem,
-    ...up(0.68, -0.42), ...up(0.88, -1.1), ...up(0.96, -1.9), ...up(0.4, -2.08),
+  return [
+    ['', [[1, -2.7, 3, -2.4, 6.2, -0.9], [3.2, -2, 2.9, 0]].map((l) => l.map(turn))],
+    ...(load ? [[load, [2.6, -2.8, 3.1, -3.9, 4.2, -4.3, 5.2, -4.2, 6, -3.2, 6.2, -2.8].map(turn), [[3.4, -3.6, 4, -3.2], [4.6, -3.9, 5, -3.2]].map((l) => l.map(turn)), true]] : []),
+    ['pale', [2.3, -3, 2.3, -3, 6.6, -3, 6.6, -3, 5.7, -1.4, 5.7, -1.4, 3.1, -1.5, 3.1, -1.5].map(turn), [[2.7, -2.4, 6.1, -2.4]].map((l) => l.map(turn)), true],
+    ['cut', round(6.2, -0.8, 0.86), [[5.5, -0.8, 6.9, -0.8], [6.2, -1.5, 6.2, -0.1]]],
   ];
-  const cloth = path(soft, line);
-  form(ctx, cloth, coat, pal, eye, 0.55);
-  const [bx, by] = up(0, -0.42);
-  if (near && !sits) within(ctx, cloth, () => {
-    // Folds fall from the belt, and the right side is in shade.
-    fine(ctx, near, pal, eye, () => {
-      for (const [t, k] of [[0.16, 0.5], [0.34, 0.8], [0.52, 0.6], [0.7, 0.9], [0.86, 0.75]]) bend(ctx, [bx + (t - 0.5) * 1.1, by + 0.16, mix(bx + (t - 0.5) * 1.2, at(t), 0.5), by + 0.8 * k, at(t) + 0.04, by + 0.3 + 1.2 * k]);
-    }, 1.2);
-    fine(ctx, close, pal, eye, () => {
-      for (let i = 0; i < 7; i++) {
-        const [px, py] = up(0.92 - i * 0.05, -1.7 + i * 0.2);
-        ctx.moveTo(px, py);
-        ctx.lineTo(px - 0.5 + i * 0.03, py + 0.2);
-      }
-      for (let i = 0; i < 6; i++) {
-        ctx.moveTo(high - 0.02 - i * 0.035, foot - 0.08 - i * 0.17);
-        ctx.lineTo(high - 0.42 - (i % 2) * 0.12, foot + 0.06 - i * 0.17);
-      }
-    });
-  });
-  // The belt, its buckle and its loose end.
-  if (near) {
-    const belt = [...up(-0.7, -0.4), ...up(0, -0.28), ...up(0.72, -0.4)];
-    ctx.globalAlpha = near;
-    ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = 0.3;
-    ctx.beginPath();
-    bend(ctx, belt);
-    ctx.moveTo(bx + 0.12, by + 0.1);
-    ctx.lineTo(bx + 0.2, by + 0.72);
-    ctx.stroke();
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(bx - 0.08, by - 0.06, 0.3, 0.26);
-    ctx.globalAlpha = 1;
-  }
-  who.front?.(ctx);
-  if (who.near !== false) {
-    arm(0);
-    who.carry?.(ctx, hands[0], pal, eye);
-  }
-  const [ox, oy] = up(0.02, -2.76);
-  ctx.save();
-  ctx.translate(ox, oy);
-  ctx.rotate(tilt * 0.5 + nod);
-  face(ctx, who, color, pal, eye);
-  ctx.restore();
-}
+};
+
+export const SHIELD = [-0.86, -1.02, -0.86, -1.02, 0, -1.12, 0.86, -1.02, 0.86, -1.02, 0.9, 0.1, 0.5, 0.86, 0, 1.3, 0, 1.3, -0.5, 0.86, -0.9, 0.1];
 
 // The outline of a horse that looks to the right, 5.9 tall at the withers. The
 // neck comes first, as it can be lowered.
@@ -593,7 +424,7 @@ function shank(ctx, a, b, c, [p, q, r]) {
 // `bow` lowers the head. `gait` is where it is in its step, or nothing when it stands.
 export function horse(ctx, { coat = 'pale', bow = 0, gait = null, cloth = false }, color, pal, eye) {
   const [near, close] = [eye.see(6, 12, 20), eye.see(6, 20, 32)];
-  const fur = paint(coat, color, pal);
+  const fur = coat === 'card' ? paled(pal.card, 'linen', pal, close) : paint(coat, color, pal);
   const dark = coat === 'card' ? paint('pale', color, pal) : pal.soft;
   const foot = (i, x, still) => {
     if (gait === null) return [x + still, 0];
@@ -862,8 +693,10 @@ function smoke(ctx, x, y, r, clock, much, pal, eye) {
   for (const [t, a] of [[0, 0], [0.1, 0.7], [0.45, 0.36], [0.8, 0]]) tint.addColorStop(t, color.replace('rgb', 'rgba').replace(')', `, ${a})`));
   ctx.fillStyle = tint;
   ctx.beginPath();
-  for (let i = 0; i <= 12; i++) ctx.lineTo(...at(i / 12, -1.1));
-  for (let i = 12; i >= 0; i--) ctx.lineTo(...at(i / 12, 1.1));
+  // As round as one can see.
+  const many = much ? 36 : 12;
+  for (let i = 0; i <= many; i++) ctx.lineTo(...at(i / many, -1.1));
+  for (let i = many; i >= 0; i--) ctx.lineTo(...at(i / many, 1.1));
   ctx.fill();
   // From afar there are only a few strands.
   for (const few of [true, false]) fine(ctx, few ? 1 : much, pal, eye, () => {
@@ -872,7 +705,7 @@ function smoke(ctx, x, y, r, clock, much, pal, eye) {
       // Strands lie closer together on the side in shade.
       const u = 1 - 2 * (i / 12) ** 1.3;
       const [from, to] = [0.03 + 0.16 * speck(i, 6), 0.5 + 0.48 * speck(6, i)];
-      for (let j = 0; j <= 14; j++) ctx[j ? 'lineTo' : 'moveTo'](...at(mix(from, to, j / 14), u));
+      for (let j = 0; j <= many; j++) ctx[j ? 'lineTo' : 'moveTo'](...at(mix(from, to, j / many), u));
     }
     // Some of it leaves at the edges, curls up and is carried along.
     if (!few) for (let i = 0; i < 6; i++) {
@@ -884,7 +717,7 @@ function smoke(ctx, x, y, r, clock, much, pal, eye) {
       const [a, b] = at(t, side);
       ctx.moveTo(...at(t - 0.1, side * 0.96));
       ctx.lineTo(...at(t - 0.05, side));
-      for (let j = 0; j <= 13; j++) {
+      for (let j = 0; j <= 13; j += 0.25) {
         const turn = (side > 0 ? Math.PI : 0) + side * j * 0.58;
         const k = size * (1 - j * 0.062);
         ctx.lineTo(a + side * size + Math.cos(turn) * k, b + Math.sin(turn) * k);

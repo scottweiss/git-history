@@ -1,9 +1,13 @@
 // Open country: farmland for texts, moors for settings, and pyramids for what is
 // generated. The deserts around these are in desert.js.
 
+import { AFIELD, YARD } from './beasts.js';
+import { parts, round as disc, tone } from './figures.js';
+import { WITH, among, clad, dyed, loaded, scarecrow, stand, sunlit, warmth } from './folk.js';
 import { dice } from './noise.js';
 import { TAU, clamp, mix } from './numbers.js';
 import { back, black, down, flick, lash, rough, smooth, speck, spread, swell, tinted, trace } from './pen.js';
+import { PLOW } from './works.js';
 
 export const arc = (a, b, c, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
 
@@ -326,19 +330,90 @@ const THINGS = {
   ],
 };
 
+// Some who look the same from afar.
+Object.assign(THINGS, { nomad: THINGS.traveler, herder: THINGS.traveler, plowman: THINGS.digger.filter((_, i) => i !== 2 && i !== 3), mount: THINGS.camel });
+
+// Somebody who sits or lies there.
+const DOZES = loaded([[1.0, -1.62], [0.5, -1.5]], [['flax', [-3.5, 0.1, -3.7, -0.9, -3.0, -1.9, -1.9, -2.1, -0.8, -1.5, -0.3, 0.1], [[-3.1, -1.6, -2.6, -0.8], [-2.2, -1.9, -2.0, -1.2], [-3.3, -0.4, -2.8, -0.2]]], ['flax', [-3.3, -1.5, -4.0, -2.0, -3.9, -2.5, -3.2, -2.3, -2.6, -2.6, -2.6, -1.9]]], { hip: [0.9, -0.62], tilt: -1.0, nod: 0.52, feet: [[2.6, 0.02], [3.9, -0.04]] });
+const RIDES = { hip: [-0.3, 1.5], tilt: 0.06, feet: [[1.7, 3.6], [2.2, 3.5]], hands: [[1.6, 0.5], [1.8, 0.2]] };
+// Everybody in full, for when one is close: the drawing, how wide the shadow is, and how large
+// the small animals are then, beside people.
+const FULL = {
+  traveler: [among(
+    clad({ hat: 'bare', over: 'broad', felt: 'madder', beard: 'soft', sleeves: 'linen' }, 'walnut', WITH.staff),
+    clad({ hat: 'hood', skin: 1, beard: 'grey', sleeves: 'linen', hose: 'card' }, 'woad', WITH.staff),
+    clad({ hat: 'bare', gown: true, over: 'straw', skin: 2, sleeves: 'linen' }, 'moss', WITH.staff),
+  )],
+  // Whoever knows the way through the desert.
+  nomad: [among(
+    clad({ hat: 'bare', over: 'turban', felt: 'linen', skin: 3, beard: 'soft', sleeves: 'linen', hose: 'card' }, 'flax', WITH.staff),
+    clad({ hat: 'bare', over: 'wrap', skin: 1, beard: 'soft', sleeves: 'linen', hose: 'card' }, 'woad', WITH.staff),
+    clad({ hat: 'bare', over: 'turban', felt: 'madder', skin: 4, beard: 'grey', sleeves: 'linen' }, 'walnut', WITH.staff),
+  )],
+  gazer: [among(
+    clad({ hat: 'bare', over: 'wrap', gown: 'plain', skin: 1, sleeves: 'flax' }, 'flax', WITH.looks),
+    clad({ hat: 'bare', over: 'turban', felt: 'linen', gown: 'plain', skin: 3, beard: 'soft', sleeves: 'woad' }, 'woad', WITH.looks),
+    clad({ hat: 'hood', gown: 'plain', sleeves: 'walnut' }, 'walnut', WITH.looks),
+  )],
+  herder: [among(
+    clad({ hat: 'hood', beard: 'grey', sleeves: 'linen' }, 'woad', WITH.crook),
+    clad({ hat: 'bare', gown: true, over: 'straw', skin: 2, sleeves: 'linen' }, 'madder', WITH.crook),
+    clad({ hat: 'bare', over: 'straw', skin: 1, beard: 'soft', sleeves: 'card' }, 'walnut', WITH.crook),
+  )],
+  reaper: [among(
+    clad({ hat: 'bare', over: 'straw', skin: 1, sleeves: 'card', hose: 'card' }, 'woad', WITH.scythe),
+    clad({ hat: 'bare', over: 'straw', beard: 'soft', sleeves: 'card' }, 'moss', WITH.scythe),
+  )],
+  digger: [among(
+    clad({ hat: 'bare', over: 'straw', beard: 'soft', sleeves: 'card', hose: 'card' }, 'madder', WITH.hoe),
+    clad({ hat: 'bare', gown: true, over: 'scarf', skin: 1, sleeves: 'card' }, 'woad', WITH.hoe),
+    clad({ hat: 'bare', over: 'straw', skin: 4, sleeves: 'card' }, 'weld', WITH.hoe),
+  )],
+  plowman: [clad({ hat: 'bare', over: 'straw', beard: 'soft', sleeves: 'card', hose: 'card' }, 'madder', WITH.plow)],
+  picker: [among(
+    clad({ hat: 'bare', gown: true, over: 'scarf', sleeves: 'linen' }, 'woad', WITH.basket),
+    clad({ hat: 'bare', gown: true, over: 'straw', skin: 1, sleeves: 'card' }, 'madder', WITH.basket),
+    clad({ hat: 'bare', gown: true, skin: 4, sleeves: 'linen' }, 'weld', WITH.basket),
+  )],
+  sleeper: [among(
+    clad({ hat: 'bare', over: 'straw', sleeves: 'card', hose: 'card' }, 'moss', DOZES),
+    clad({ hat: 'bare', over: 'broad', felt: 'madder', skin: 1, beard: 'soft', sleeves: 'linen' }, 'woad', DOZES),
+  ), 5],
+  miller: [clad({ hat: 'cap', cloth: 'linen', beard: 'grey', sleeves: 'linen', hose: 'card' }, 'linen', WITH.sack)],
+  rider: [among(
+    clad({ hat: 'bare', over: 'turban', felt: 'linen', skin: 3, beard: 'soft', sleeves: 'linen', hose: 'card' }, 'madder', RIDES),
+    clad({ hat: 'bare', over: 'wrap', skin: 1, sleeves: 'linen', hose: 'card' }, 'linen', RIDES),
+  ), 0],
+  scarecrow: [scarecrow, 2.4, 1.15],
+  plow: [(ctx, seed, pal, eye) => {
+    ctx.translate(-6.9, 0);
+    parts(ctx, [...PLOW, ['cut', disc(7.3, -0.9, 0.9), [[6.4, -0.9, 8.2, -0.9], [7.3, -1.8, 7.3, 0], [6.7, -1.5, 7.9, -0.3], [6.7, -0.3, 7.9, -1.5]]]], '', pal, eye, { size: 5 });
+  }, 5],
+  camel: [AFIELD.camel, 5.6], mount: [AFIELD.mount, 5.6], horse: [AFIELD.horse, 5.4], pulls: [AFIELD.pulls, 5.4], donkey: [AFIELD.donkey, 3.8],
+  goose: [YARD.goose, 2, 1.1], hen: [YARD.hen, 1.6, 1.1], crow: [AFIELD.crow, 1.6, 1.1], stork: [AFIELD.stork, 0, 1.1], heron: [AFIELD.heron, 1.6, 1.1], finch: [AFIELD.finch, 0, 1.1],
+};
+THINGS.pulls = THINGS.horse;
+
+// What the rest is made of, and what has such a color then: the numbers of its parts.
+const MADE = {
+  basket: { 1: 'madder', 2: 'cut' }, cart: { 1: 'pale', 3: 'cut' }, sacks: { 0: 'flax', 1: 'flax', 2: 'flax' }, stone: { 0: 'stone' }, frog: { 0: 'moss' },
+  skull: { 0: 'linen', 3: 'linen' }, head: { 0: 'stone' }, jar: { 0: 'copper', 1: 'copper' }, shards: { 0: 'copper', 1: 'copper', 2: 'copper', 3: 'copper', 4: 'copper' },
+  chest: { 0: 'pale', 2: 'corn', 3: 'pale', 4: 'steel', 5: 'steel', 9: 'corn', 10: 'corn' }, sword: { 0: 'steel', 2: 'corn', 3: 'leather', 4: 'corn' }, helmet: { 0: 'madder', 1: 'steel' }, anchor: { 0: 'walnut', 2: 'walnut', 3: 'pale', 4: 'walnut' },
+};
+
 export function put(ctx, name, x, y, pal, eye, { size = 1, turn = 1, lean = 0, shadow = true, near = 1 } = {}) {
   if (!eye.near(x, y - size * 0.6, 1.6 * size) || !eye.see(size, 4)) return;
+  const [full, wide, real = size] = FULL[name] ?? [];
+  if (near > 0.5 && stand(ctx, full, x, y, pal, eye, { size: real, turn, wide: shadow ? wide : 0 })) return;
   const [c, s] = [Math.cos(lean) * size, Math.sin(lean) * size];
-  const at = (line, i) => [x + (line[i] * c + line[i + 1] * s) * turn, y - line[i + 1] * c + line[i] * s];
+  let [right, low] = [x, y];
+  const at = (line, i) => [right + (line[i] * c + line[i + 1] * s) * turn, low - line[i + 1] * c + line[i] * s];
   if (shadow) {
     scratch(ctx, pal.ink, 0.7 * near * eye.see(size, 7, 12), eye, () => {
       for (let i = 0; i < 4; i++) dash(ctx, x - (0.06 - 0.05 * i) * size, y + (0.02 + 0.045 * i) * size, x + (0.42 + 0.3 * speck(i, 3)) * size, y + (0.02 + 0.045 * i) * size);
     });
   }
-  for (const [how, color, from, line] of THINGS[name]) {
-    const alpha = near * eye.see(size, from, from * 1.6);
-    if (!alpha) continue;
-    ctx.beginPath();
+  const run = (how, line) => {
     if (how === 'line') {
       for (const l of line) for (let i = 0; i < l.length; i += 2) ctx[i ? 'lineTo' : 'moveTo'](...at(l, i));
     } else if (how === 'soft') {
@@ -350,15 +425,34 @@ export function put(ctx, name, x, y, pal, eye, { size = 1, turn = 1, lean = 0, s
         else ctx.moveTo((a + c) / 2, (b + d) / 2);
       }
     } else for (let i = 0; i < line.length + 2; i += 2) ctx[i ? 'lineTo' : 'moveTo'](...at(line, i % line.length));
+  };
+  const warm = near * warmth(eye, size);
+  THINGS[name].forEach(([how, color, from, line], i) => {
+    const alpha = near * eye.see(size, from, from * 1.6);
+    if (!alpha) return;
+    ctx.beginPath();
+    run(how, line);
     ctx.globalAlpha = alpha;
     if (how !== 'line') {
-      ctx.fillStyle = { card: pal.card, land: pal.land, shade: pal.shade, ink: pal.ink, dark: black(pal) }[color] ?? tinted(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
+      const flat = { card: pal.card, land: pal.land, shade: pal.shade, ink: pal.ink, dark: black(pal) }[color] ?? tinted(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
+      const made = warm && MADE[name]?.[i];
+      ctx.fillStyle = made ? dyed(flat, made, warm, pal) : flat;
       ctx.fill();
+      if (made) sunlit(ctx, x, y, size, line, warm, pal, (a, b) => {
+        [right, low] = [x + a, y + b];
+        run(how, line);
+      });
     }
     ctx.strokeStyle = pal.ink;
-    ctx.lineWidth = color === 'limb' ? Math.max(0.066 * size, eye.px * 0.49) : eye.px * 0.49;
+    ctx.lineWidth = color === 'limb' ? Math.max(0.066 * size, eye.px * 0.49) : eye.px * (how !== 'line' && MADE[name] ? 0.49 + 0.7 * warm : 0.49);
     if (color !== 'shade') ctx.stroke();
-  }
+    if (color !== 'limb' || !warm) return;
+    // Shafts and poles are of wood.
+    ctx.lineWidth = Math.max(0, 0.066 * size - 1.1 * eye.px);
+    ctx.strokeStyle = tone('pale', pal);
+    ctx.globalAlpha = alpha * warm;
+    ctx.stroke();
+  });
   ctx.globalAlpha = 1;
 }
 
@@ -601,7 +695,7 @@ export function field(ctx, { x, y, w, seed }, pal, eye) {
     const [front, behind] = [[at(-0.4, 0.2), size(0.78, 0), size(0.72, 1)], [at(0.35, -0.2), size(0.66, 2), size(0.56, 3)]];
     rick(ctx, front, 1, pal, eye);
     rick(ctx, behind, 1, pal, eye);
-    hay(ctx, behind, seed + 1, pal, eye);
+    hay(ctx, behind, seed + 1, pal, eye, 0.7);
     rick(ctx, front, eye.see(3.4, 11.6, 13), pal, eye);
     hay(ctx, front, seed, pal, eye);
   }
@@ -1186,14 +1280,13 @@ const turned = (plot, i) => (i < teamAt(plot) ? 1 : i === teamAt(plot) ? 0.42 : 
 
 // Earth that has been turned over in long ridges.
 function plowed(ctx, plot, v, i, pal, eye) {
-  const { seed, row, last, luck } = plot;
+  const { seed, long, row, last, luck } = plot;
   const [team, end] = [teamAt(plot), turned(plot, i)];
   if (end < 1) straw(ctx, plot, v, i, end, pal, eye);
   if (end) ridge(ctx, plot, v, i, end, pal, eye);
   if (i === team) {
-    put(ctx, 'digger', ...row(v, 0.17), pal, eye, { size: 1.1 });
-    put(ctx, 'plow', ...row(v, 0.42), pal, eye, { size: 1.05 });
-    put(ctx, 'horse', ...row(v, 0.76), pal, eye, { size: 1.15 });
+    // The plow is in his hands, and close behind the horse.
+    for (const [name, off, size] of [['plowman', -1.05, 1.1], ['pulls', 1.9, 1.15], ['plow', 0, 1.1]]) put(ctx, name, ...row(v, 0.42 + off / long), pal, eye, { size });
   } else if (i === last - 2 && team > last && luck(2) < 0.3) put(ctx, 'plow', ...row(v, 0.3 + 0.4 * luck(3)), pal, eye, { size: 1.05 });
   if (i < team && luck(4) < 0.6 && speck(seed + i, 77) < 0.36) put(ctx, 'crow', ...row(v, 0.1 + 0.8 * speck(i, seed + 5)), pal, eye, { size: 0.55, turn: i % 2 ? 1 : -1, shadow: false });
 }
@@ -1419,16 +1512,17 @@ function pasture(ctx, plot, v, i, pal, eye) {
   });
   for (const [x, y, h, way, own] of flock(plot, v, i)) if (eye.near(x, y, 1.5)) ewe(ctx, x, y, h, way, own, near, pal, eye);
   if (i !== last - 1) return;
-  if (luck(1) < 0.34) put(ctx, 'traveler', ...row(v, 0.2 + 0.6 * luck(2)), pal, eye, { size: 1.1, turn: luck(3) < 0.5 ? 1 : -1 });
+  if (luck(1) < 0.34) put(ctx, 'herder', ...row(v, 0.2 + 0.6 * luck(2)), pal, eye, { size: 1.1, turn: luck(3) < 0.5 ? 1 : -1 });
   else if (luck(1) < 0.5) put(ctx, 'sleeper', ...row(v, 0.3 + 0.4 * luck(2)), pal, eye, { size: 1.1 });
 }
 
 // A sheep, all wool, with its nose in the grass more often than not.
 function ewe(ctx, x, y, h, way, seed, near, pal, eye) {
+  const low = speck(seed, 30) < 0.64;
+  if (near > 0.5 && stand(ctx, AFIELD[low ? 'grazing' : 'sheep'], x, y, pal, eye, { size: 1.2 * h, turn: way, seed, wide: 2.8 })) return;
   const at = (u, v) => [x + way * u * h, y - v * h];
   const [cx, cy] = at(-0.04, 0.54);
   const rim = around(cx, cy, 0.44 * h, 0.27 * h, 11, seed, 0.16);
-  const low = speck(seed, 30) < 0.64;
   const [hx, hy] = low ? [0.5, 0.26] : [0.52, 0.74];
   const leg = Math.max(0.06 * h, 0.8 * eye.px);
   scratch(ctx, pal.soft, near, eye, () => {
@@ -1479,7 +1573,9 @@ function poles({ seed, long, row }, v, i) {
 // Hops climb up their poles, and along the strings from one to the next.
 function hops(ctx, plot, v, i, pal, eye) {
   const { near, row, last, luck } = plot;
-  const all = poles(plot, v, i);
+  // Where somebody picks them, those in front are down already.
+  const [a, b] = luck(1) < 0.5 ? row(0.16, 0.24 + 0.5 * luck(2)) : [];
+  const all = poles(plot, v, i).filter(([x, y, h]) => !(i > last / 2 && Math.abs(x - a) < 0.68 && y - h < b));
   if (!all.length) return;
   scratch(ctx, pal.soft, near, eye, () => all.forEach(([x, y, h, own], j) => {
     for (let n = 0; n < 4; n++) dash(ctx, x, y + 0.02 + 0.05 * n, x + 0.7 + 0.5 * speck(own, n), y + 0.02 + 0.05 * n);
@@ -1532,7 +1628,6 @@ function hops(ctx, plot, v, i, pal, eye) {
     }
   }));
   if (i === last / 2 && luck(1) < 0.5) {
-    const [a, b] = row(v + 0.16, 0.24 + 0.5 * luck(2));
     put(ctx, 'picker', a, b, pal, eye, { size: 1.1, turn: luck(3) < 0.5 ? 1 : -1 });
     if (luck(4) < 0.6) put(ctx, 'basket', a + 0.7, b + 0.12, pal, eye, { size: 0.55 });
   }
@@ -2174,8 +2269,9 @@ function web(ctx, [ax, ay], [bx, by], [cx, cy], near, pal, eye) {
   });
 }
 
-// A haystack from up close: hay in layers around a pole.
-function hay(ctx, [[x, y], wide, high], seed, pal, eye) {
+// A haystack from up close: hay in layers around a pole. Who sleeps at one that stands
+// behind another lies to the right, or the other would hide them: that is what `aside` tells.
+function hay(ctx, [[x, y], wide, high], seed, pal, eye, aside = 0) {
   const near = eye.see(3.4, 11, 18);
   if (!near || !eye.near(x, y - 1, 3)) return;
   // How far to the side from -1 to 1, and how far up from 0 to 1.
@@ -2219,7 +2315,7 @@ function hay(ctx, [[x, y], wide, high], seed, pal, eye) {
   else if (luck(3) < 0.72) thatch(ctx, at, seed, near, pal, eye);
   else if (luck(4) < 0.7) put(ctx, luck(4) < 0.5 ? 'crow' : 'stork', x + 0.02, top - 0.44, pal, eye, { size: luck(4) < 0.5 ? 0.55 : 1, turn: luck(5) < 0.5 ? 1 : -1, shadow: false });
   if (luck(1) < 0.24) ladder(ctx, x - 1.7 * wide - 0.35, y + 1.15, at(-1, 0.42)[0] - 0.12, at(-1, 0.48)[1], near, pal, eye);
-  else if (luck(1) < 0.34) put(ctx, 'sleeper', x - 0.7 + 1.1 * luck(4), y + 1.2, pal, eye, { size: 1.1, shadow: false });
+  else if (luck(1) < 0.34) put(ctx, 'sleeper', x - 0.5 + aside + (1.1 - aside) * luck(4), y + 1.2, pal, eye, { size: 1.1, shadow: false });
   else if (luck(1) < 0.56) put(ctx, 'fork', x + (luck(4) < 0.5 ? -1.05 : 0.95), y + 1.24, pal, eye, { size: 1.25, turn: luck(4) < 0.5 ? 1 : -1, shadow: false });
   if (luck(2) < 0.26) for (let i = 0; i < 3; i++) put(ctx, 'hen', x - 1.5 + 0.75 * i + 0.3 * luck(5 + i), y + 1.4 + 0.2 * luck(8 + i), pal, eye, { size: 0.4, turn: luck(11 + i) < 0.5 ? 1 : -1 });
 }
@@ -3596,10 +3692,10 @@ function before(ctx, p, pal, eye) {
   } else if (scene === 1) {
     for (let i = 0; i < 3; i++) {
       const [c, d] = [a - room - 0.7 - 2.9 * i, b + 2.9 + 0.25 * speck(i, seed)];
-      put(ctx, 'camel', c, d, pal, eye, { size: 1.25 });
+      put(ctx, 'mount', c, d, pal, eye, { size: 1.25 });
       put(ctx, 'rider', c + 0.05, d - 1.62, pal, eye, { size: 0.95, shadow: false });
     }
-    put(ctx, 'traveler', a - room + 1.6, b + 2.9, pal, eye, { size: 1.1 });
+    put(ctx, 'nomad', a - room + 1.6, b + 2.9, pal, eye, { size: 1.1 });
   } else if (scene === 2) {
     const side = luck(5) < 0.5 ? -1 : 1;
     sphinx(ctx, a - side * (room + 2.5), b + 2.2, side, seed, pal, eye);

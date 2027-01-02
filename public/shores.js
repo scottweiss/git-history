@@ -1,5 +1,7 @@
 // Where the land meets the sea: the coast, its cliffs and the waves along it.
 
+import { AFIELD, YARD } from './beasts.js';
+import { dyed, stand, warmth } from './folk.js';
 import { HIGH, WIDE, node } from './grid.js';
 import { noise } from './noise.js';
 import { TAU, clamp, mix } from './numbers.js';
@@ -301,7 +303,8 @@ export function coast(world, eye) {
 
 // The outline of the land. The pen leans on it where the shore turns from the
 // light, and hardly touches the paper along a beach.
-export function coastline(ctx, world, shape, pal, eye) {
+// Who is there is added to `later`, if there is one.
+export function coastline(ctx, world, shape, pal, eye, later) {
   const { zoom, px, pen } = eye;
   ctx.strokeStyle = ctx.fillStyle = pal.ink;
   if (plain(eye)) {
@@ -347,7 +350,11 @@ export function coastline(ctx, world, shape, pal, eye) {
   brink(ctx, world, pal, eye);
   for (const { rocks, finds } of survey(world).shores) {
     for (const r of rocks) if (r.front) crag(ctx, r, pal, eye);
-    for (const f of finds) if (eye.near(f.x, f.y, f.r * 1.6 + 2)) f.draw(ctx, f, pal, eye);
+    for (const f of finds) {
+      if (!eye.near(f.x, f.y, f.r * 1.6 + 2)) continue;
+      if (later && KEEPS.has(f.draw)) later.push(() => f.draw(ctx, f, pal, eye));
+      else f.draw(ctx, f, pal, eye);
+    }
   }
 }
 
@@ -1211,7 +1218,7 @@ function hermit(ctx, face, pal, eye) {
   const [fx, fy] = face.spot(t + 0.2, 1.02);
   const door = soft(eye, [-0.32, 0, -0.32, -0.72, -0.2, -1.02, 0.06, -1.1, 0.28, -0.96, 0.34, -0.7, 0.34, 0], x, y);
   const post = (a, b, c, d, w) => spar(ctx, [a, b], [c, d], w, w, 0.7 * eye.pen, pal, eye);
-  solid(ctx, pal.card, door, near);
+  solid(ctx, dyed(pal.card, 'pale', warmth(eye), pal), door, near);
   solid(ctx, pal.soft, door, 0.35 * near);
   ink(ctx, pal.ink, near, () => {
     contour(ctx, door, 0.9 * eye.pen);
@@ -1287,7 +1294,7 @@ function jetty(ctx, ax, ay, bx, by, near, pal, eye) {
   ink(ctx, pal.ink, near, () => {
     for (let k = 1; k <= many; k++) for (const o of [-0.8, 0.9]) flick(ctx, mix(ax, bx, k / many) + px * o, mix(ay, by, k / many) + py * o - 0.05, mix(ax, bx, k / many) + px * o, mix(ay, by, k / many) + py * o + 0.55, 0.15);
   });
-  solid(ctx, pal.card, deck, near);
+  solid(ctx, dyed(pal.card, 'pale', warmth(eye), pal), deck, near);
   ink(ctx, pal.ink, near, () => {
     contour(ctx, deck, 0.8 * eye.pen);
     swell(ctx, [bx + px, by + py + 0.07, ax + px, ay + py + 0.07], 0.7 * eye.pen, { taper: 0.3 });
@@ -1322,7 +1329,7 @@ function seal(ctx, x, y, s, turn, seed, pal, eye) {
     -0.7, -0.24, -0.6, -0.2, -0.46, -0.12, -0.3, -0.17, -0.05, -0.27, 0.16, -0.31, 0.29, -0.39, 0.38, -0.49, 0.5, -0.5, 0.6, -0.42,
     0.56, -0.36, 0.46, -0.33, 0.42, -0.2, 0.35, -0.05, 0.18, 0.01, -0.1, 0.03, -0.35, 0.01, -0.5, -0.05, -0.68, -0.12, -0.7, -0.24,
   ], x, y, s, turn);
-  solid(ctx, pal.card, body, near);
+  solid(ctx, dyed(pal.card, seed % 3 ? 'slate' : 'roan', warmth(eye, s), pal), body, near);
   solid(ctx, pal.shade, body, near);
   ink(ctx, pal.ink, near, () => {
     contour(ctx, body, Math.min(0.9 * eye.pen, 0.06 * s));
@@ -1364,12 +1371,14 @@ function mermaid(ctx, x, y, turn, pal, eye) {
   const tail = at([-0.15, -0.1, 0.06, -0.3, 0.36, -0.28, 0.66, -0.12, 0.88, 0, 1.12, -0.2, 1.3, -0.16, 1.12, 0.04, 1.26, 0.22, 1.04, 0.2, 0.84, 0.12, 0.56, 0.1, 0.26, 0.02, 0, 0.04, -0.15, -0.1]);
   const body = at([-0.1, -0.1, -0.13, -0.34, -0.09, -0.6, 0.02, -0.68, 0.12, -0.6, 0.12, -0.38, 0.2, -0.2, 0.08, -0.06, -0.1, -0.1]);
   const hair = at([0.07, -0.97, -0.08, -0.93, -0.17, -0.76, -0.2, -0.5, -0.28, -0.2, -0.13, -0.13, -0.05, -0.4, 0, -0.6, -0.02, -0.78, 0.06, -0.87, 0.15, -0.84, 0.14, -0.93, 0.07, -0.97]);
-  for (const part of [tail, body]) solid(ctx, pal.card, part, near);
+  const warm = warmth(eye);
+  solid(ctx, dyed(pal.card, 'moss', warm, pal), tail, near);
+  solid(ctx, dyed(pal.card, 'fair', warm, pal), body, near);
   solid(ctx, pal.shade, tail, near);
   const w = Math.min(0.8 * eye.pen, 0.05);
   const [hx, hy] = put([0.06, -0.82], x, y, 1.1, turn);
   ink(ctx, pal.ink, near, () => { disc(ctx, hx, hy, 0.11 + w / 2); });
-  ink(ctx, pal.card, near, () => { disc(ctx, hx, hy, 0.11 - w / 2); });
+  ink(ctx, dyed(pal.card, 'fair', warm, pal), near, () => { disc(ctx, hx, hy, 0.11 - w / 2); });
   ink(ctx, pal.ink, near, () => {
     for (const part of [tail, body]) contour(ctx, part, w);
     for (let k = 0; k < 7; k++) for (const o of [-1, 0, 1]) lash(ctx, ...put([0.12 + 0.1 * k + 0.05 * (o & 1), -0.12 + 0.02 * k + 0.055 * o, 0.18 + 0.1 * k + 0.05 * (o & 1), -0.1 + 0.02 * k + 0.055 * o], x, y, 1.1, turn), 0.5 * eye.px * eye.see(0.1, 1.5, 3), 0.4);
@@ -1379,6 +1388,9 @@ function mermaid(ctx, x, y, turn, pal, eye) {
   solid(ctx, pal.red, hair, 0.85 * near);
   ink(ctx, pal.ink, near, () => swell(ctx, hair, w, { taper: 0.4 }));
 }
+
+// What has a color of its own there.
+const KEEPS = new Set([landed, nets, castle, chest, angler, ducks, swans, heron]);
 
 // Finds a place for all of them along a coast. `off` is how far out in the water they
 // are, and what is less than nothing lies on the land.
@@ -1584,9 +1596,10 @@ function chest(ctx, { x, y, seed, turn }, pal, eye) {
   if (!near) return;
   const at = (list) => soft(eye, list, x, y, 1, turn);
   const [lid, box] = [at([-0.42, -0.42, -0.5, -0.66, -0.4, -0.86, 0.26, -0.86, 0.4, -0.66, 0.38, -0.42, -0.42, -0.42]), put([-0.44, -0.4, 0.42, -0.4, 0.4, 0.06, -0.38, 0.02, -0.44, -0.4], x, y, 1, turn)];
-  solid(ctx, pal.card, lid, near);
+  const warm = warmth(eye);
+  solid(ctx, dyed(pal.card, 'pale', warm, pal), lid, near);
   solid(ctx, pal.soft, lid, 0.45 * near);
-  solid(ctx, pal.card, box, near);
+  solid(ctx, dyed(pal.card, 'pale', warm, pal), box, near);
   ink(ctx, pal.ink, near, () => {
     contour(ctx, lid, 0.8 * eye.pen);
     contour(ctx, box, 0.9 * eye.pen);
@@ -1599,7 +1612,7 @@ function chest(ctx, { x, y, seed, turn }, pal, eye) {
     swell(ctx, put([0.68, -0.94, 0.88, -0.97], x, y, 1, turn), 0.05, { taper: 0 });
     swell(ctx, put([0.92, 0.12, 0.87, -0.22], x, y, 1, turn), 0.2, { taper: 0.1 });
   });
-  ink(ctx, pal.card, near, () => { for (let k = 0; k < 9; k++) disc(ctx, x + mix(-0.34, 0.32, speck(k, seed)), y - 0.42 - 0.06 * speck(seed, k), 0.035, 0.018); });
+  ink(ctx, dyed(pal.card, 'corn', warm, pal), near, () => { for (let k = 0; k < 9; k++) disc(ctx, x + mix(-0.34, 0.32, speck(k, seed)), y - 0.42 - 0.06 * speck(seed, k), 0.035, 0.018); });
   const mound = at([-0.75, 0.12, -0.5, -0.02, -0.2, 0.04, 0.1, -0.03, 0.45, 0.03, 0.7, 0.12]);
   solid(ctx, pal.land, mound, near);
   ink(ctx, pal.ink, near, () => swell(ctx, mound, 0.7 * eye.pen));
@@ -1684,7 +1697,7 @@ function ducks(ctx, { x, y, seed, turn }, pal, eye) {
 
 function duck(ctx, x, y, s, turn, drake, pal, eye) {
   const near = eye.see(s, 5, 10);
-  if (!near) return;
+  if (!near || stand(ctx, s < 0.5 ? AFIELD.duckling : YARD.duck, x, y, pal, eye, { size: s < 0.5 ? 1 : 1.2, turn, wide: 0 })) return;
   const body = soft(eye, [-0.52, -0.26, -0.3, -0.2, 0, -0.27, 0.16, -0.32, 0.2, -0.48, 0.3, -0.58, 0.43, -0.54, 0.47, -0.46, 0.6, -0.42, 0.44, -0.38, 0.4, -0.26, 0.43, -0.1, 0.24, 0.03, -0.2, 0.03, -0.4, -0.05, -0.52, -0.26], x, y, s, turn);
   solid(ctx, pal.card, body, near);
   ink(ctx, pal.ink, near, () => {
@@ -1707,6 +1720,7 @@ function swans(ctx, { x, y, seed, turn }, pal, eye) {
   if (!near) return;
   const pair = speck(seed, 3) < 0.6 ? [[0, 0, turn], [-1.9 * turn, 0.5, turn]] : [[0, 0, turn]];
   for (const [a, b, way] of pair) {
+    if (stand(ctx, AFIELD.swan, x + a, y + b, pal, eye, { size: 1.3, turn: way, wide: 0 })) continue;
     const at = (list) => soft(eye, list, x + a, y + b, 1.3, way);
     const bird = at([-0.56, -0.34, -0.36, -0.27, -0.12, -0.34, 0.1, -0.24, 0.22, -0.2, 0.28, -0.38, 0.2, -0.6, 0.22, -0.8, 0.34, -0.88, 0.45, -0.83, 0.58, -0.7, 0.46, -0.72, 0.36, -0.75, 0.32, -0.64, 0.41, -0.42, 0.42, -0.16, 0.3, 0, -0.1, 0.03, -0.4, -0.05, -0.56, -0.34]);
     solid(ctx, white(pal), bird, near);
@@ -1725,7 +1739,7 @@ function swans(ctx, { x, y, seed, turn }, pal, eye) {
 // He has stood there all morning.
 function heron(ctx, { x, y, turn }, pal, eye) {
   const near = eye.see(1.4, 8, 15);
-  if (!near) return;
+  if (!near || stand(ctx, AFIELD.heron, x, y, pal, eye, { size: 1.2, turn, wide: 0 })) return;
   const at = (list) => soft(eye, list, x, y, 1.45, turn);
   const bird = at([-0.36, -0.32, -0.22, -0.46, 0, -0.55, 0.07, -0.66, 0.01, -0.79, 0.05, -0.93, 0.15, -0.98, 0.25, -0.94, 0.54, -0.87, 0.25, -0.885, 0.15, -0.87, 0.12, -0.78, 0.19, -0.66, 0.16, -0.5, 0.04, -0.38, -0.12, -0.33, -0.36, -0.32]);
   ink(ctx, pal.ink, near, () => { for (const [a, b] of [[-0.03, 0], [0.05, 0.03]]) swell(ctx, put([a, -0.38, a + 0.03, -0.18, a, b], x, y, 1.45, turn), 0.035, { taper: 0 }); });

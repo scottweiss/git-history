@@ -1,7 +1,7 @@
 import { sigil } from './camps.js';
 import { HIGH, WIDE, level, node } from './grid.js';
 import { CLOSEST } from './letters.js';
-import { HOUR, Muster } from './muster.js';
+import { HOUR, LIFE, Muster } from './muster.js';
 import { dated, name as nameOf, plain } from './names.js';
 import { TAU, clamp } from './numbers.js';
 import { PALETTES } from './pen.js';
@@ -46,7 +46,6 @@ const zoom = () => view.k / fit();
 const lettering = () => Math.round(clamp(0.62 / fit(), 1, 1.9) * 10) / 10;
 // From afar banners are signs, which hardly grow as you come closer. Up close
 // they stand on the land, as large as they are beside its trees and houses.
-const LIFE = 0.214; // map units to a unit of what moves
 function scale() {
   const sign = clamp(Math.min(innerWidth / 1500, innerHeight / 940), 0.72, 2) * clamp(zoom() ** 0.22, 0.9, 1.5);
   return (sign ** 4 + (view.k * LIFE) ** 4) ** 0.25;
@@ -118,8 +117,7 @@ const only = (heat) => (muster.only ? heat.filter((h) => h[2] === muster.only) :
 
 // What was under the pointer is somewhere else once the map moves.
 function hush() {
-  over = muster.gaze = null;
-  feel();
+  over = null;
   $('card').hidden = true;
 }
 
@@ -157,6 +155,7 @@ function drawLife() {
     atop: names ? (...smoke) => land.names.atop(...smoke, dpr) : undefined,
   });
   if (sought) mark(ctx, PALETTES[land.shown.look], still.matches ? 0 : performance.now() / 1000);
+  mutter();
 }
 
 // A surveyor's mark around the place that was asked for.
@@ -619,12 +618,13 @@ function under(px, py) {
   return id >= 0 ? { type: 'land', of: world.provinces[id] } : null;
 }
 
-// What they make of it when one looks at them for too long. Not everybody says something.
+// What they make of it when one looks at them for too long, as they look back. Not everybody
+// says something.
 const MUTTER = {
-  worker: ['They have stopped. They would like it to look like a break.', 'One of them asks who keeps pointing at things.', 'They work faster when they feel looked at. Not better.', 'There has been an arrow in the sky all day, they say.'],
+  worker: ['They have stopped. They would like it to look like a break.', 'One of them asks if the sky has always been this close.', 'They work faster when they feel looked at. Not better.', 'There is somebody up there, they say. Somebody large.'],
   traveller: ['They are sure that they are being followed. The road is empty.', 'They took the long way round, in case.', 'They ask each other if the sky has just moved.'],
   rider: ['The orders were to trust nobody, least of all from above.', 'The rider has looked up twice now.'],
-  army: ['The sentries report an arrow in the sky. Nobody has shot it.', 'They were told to act as if nobody was there.'],
+  army: ['The sentries report a face in the sky. There is no drill for that.', 'They were told to act as if nobody was there.'],
   battle: ['Both sides agree on one thing: somebody is watching.'],
   tense: ['They lowered their voices just now.'],
   flag: ['They toast to absent friends, and look up as they do.'],
@@ -632,25 +632,37 @@ const MUTTER = {
   hamlet: ['Somebody in there has just put out the light.'],
   dragon: ['It does not mind being watched. It has always known.'],
 };
-let felt = {}; // who has been pointed at, and what they will say
-function feel(what = null) {
-  const who = what && (what.type === 'traveller' || what.type === 'worker' ? what.of : JSON.stringify([what.type, what.of?.path ?? what.of?.name ?? what.of?.list?.[0].id]));
-  if (who === felt.who) return;
-  clearTimeout(felt.timer);
-  const all = MUTTER[what?.type];
-  felt = { who };
-  if (!all || Math.random() < 0.4) return;
-  const mine = felt;
-  mine.timer = setTimeout(() => {
-    mine.says = all[Math.floor(Math.random() * all.length)];
-    if (felt === mine && over) showCard();
-  }, 6000);
+const INDOORS = 9; // seconds until they feel it in their houses
+let asked = null; // since when one has looked at the houses in the middle, if there are any
+let home = null;
+function indoors() {
+  const { gaze, held } = muster;
+  if (!gaze || ride || still.matches || performance.now() / 1000 - held.since < INDOORS) return null;
+  if (asked === held) return home;
+  asked = held;
+  const what = under(gaze.x, gaze.y);
+  return (home = ['town', 'hamlet'].includes(what?.type) ? { key: what.of.path, type: what.type, of: gaze } : null);
+}
+let felt = {}; // who looks at us, and what they say
+function mutter() {
+  const caught = muster.caught ?? indoors();
+  const box = $('mutter');
+  if (caught?.key !== felt.key) {
+    const all = MUTTER[caught?.type];
+    felt = { key: caught?.key, says: all && Math.random() < 0.6 ? all[Math.floor(Math.random() * all.length)] : '' };
+    if (felt.says) box.textContent = felt.says;
+    box.classList.toggle('on', Boolean(felt.says));
+  }
+  if (!felt.says) return;
+  // Below their feet, wherever they go.
+  const { x, y } = caught.of;
+  box.style.transform = `translate(-50%, 0) translate(${Math.round(clamp(x, 170, innerWidth - 170))}px, ${Math.round(clamp(y + 4 * scale(), 24, innerHeight - 60))}px)`;
 }
 
 let spot = [0, 0]; // where the pointer was last
 function showCard() {
   const card = $('card');
-  card.replaceChildren(...describe(over), ...(felt.says ? [make('p', felt.says, 'aside')] : []));
+  card.replaceChildren(...describe(over));
   const [w, h] = [card.offsetWidth, card.offsetHeight];
   // Below the feet of people, so that one sees their faces.
   const feet = ['traveller', 'rider', 'worker'].includes(over.type) ? over.of.y + 5 * scale() : 0;
@@ -660,13 +672,12 @@ function showCard() {
 }
 
 function point(e) {
-  spot = muster.gaze = [e.clientX, e.clientY];
+  spot = [e.clientX, e.clientY];
   look();
   if (still.matches) drawLife();
 }
 function look() {
   over = under(...spot);
-  feel(over);
   lifeCanvas.classList.toggle('on', over !== null && !['file', 'land', 'then'].includes(over.type));
   $('card').hidden = !over;
   if (over) showCard();
@@ -715,8 +726,9 @@ lifeCanvas.addEventListener('pointerup', (e) => {
   if (plainly(what)) return wake();
   if (['dragon', 'rider', 'traveller'].includes(what.type)) return join(what.of);
   const [x, y] = [(e.clientX - view.x) / view.k, (e.clientY - view.y) / view.k];
-  const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' ? [what.of.list[0].x, what.of.list[0].y] : what.type === 'worker' ? [what.of.mx, what.of.my] : what.at ? [what.at.x, what.at.y] : [x, y];
-  visit(...at, Math.max(zoom(), clamp(zoom() * 2.2, 2.6, 18)));
+  // Workers stand a little beside what they work on, and it is them one wants to see.
+  const at = what.type === 'battle' ? [what.of.mx, what.of.my] : what.type === 'army' && zoom() < 18 ? [what.of.list[0].x, what.of.list[0].y] : what.type === 'worker' ? [(what.of.x - view.x) / view.k, (what.of.y - 3 * scale() - view.y) / view.k] : what.at ? [what.at.x, what.at.y] : [x, y];
+  visit(...at, Math.max(zoom(), clamp(zoom() * 2.2, 2.6, FOLKSY.has(what.type) ? CLOSEST : 18)));
 });
 lifeCanvas.addEventListener('pointerleave', hush);
 // Twice on open land or water brings one closer, right there.
@@ -726,6 +738,8 @@ lifeCanvas.addEventListener('dblclick', (e) => {
   fly({ k, x: e.clientX - ((e.clientX - view.x) * k) / view.k, y: e.clientY - ((e.clientY - view.y) * k) / view.k });
 });
 
+// Where there are people, one can press again and again until one sees their faces.
+const FOLKSY = new Set(['worker', 'flag', 'tense', 'army']);
 // Whether there is nowhere to go if one presses there.
 const plainly = (what) => !what || ['file', 'land', 'then'].includes(what.type);
 function closer(x, y, much) {

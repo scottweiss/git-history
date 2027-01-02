@@ -3,8 +3,8 @@
 
 import { CELL, COLS, HIGH, ROWS, WIDE } from './grid.js';
 import { dice, noise } from './noise.js';
-import { clamp } from './numbers.js';
-import { channels } from './pen.js';
+import { clamp, mix } from './numbers.js';
+import { channels, moonlit } from './pen.js';
 
 function sheet(wide, high, paint) {
   const canvas = new OffscreenCanvas(wide, high);
@@ -279,6 +279,8 @@ function wander({ often, much, off }, x, y, to, n) {
 // color. From afar it is soft. Up close one sees thin layers of it, one over the other,
 // each with an uneven edge where it dried.
 const LAYERS = [0.13, 0.27, 0.52, 0.95, 1.7, 3];
+const TONES = LAYERS.map((t, i) => tone(i < LAYERS.length - 1 ? Math.sqrt(t * LAYERS[i + 1]) : t * 1.4));
+const wave = (n, size = 30 / 2 ** n) => ({ size, often: 16 / size, much: size * 0.34, off: n * 37.7 });
 export function wash(ctx, stains, eye, pal, { coarse = 2 } = {}) {
   const { k, zoom } = eye;
   const box = { left: Math.max(0, eye.box.left), top: Math.max(0, eye.box.top), right: Math.min(WIDE, eye.box.right), low: Math.min(HIGH, eye.box.low) };
@@ -287,8 +289,9 @@ export function wash(ctx, stains, eye, pal, { coarse = 2 } = {}) {
   // begin to as one comes closer.
   const close = clamp((zoom - 1.6) / 6);
   const waves = [];
-  for (let size = 30, n = 0; close && size * k > 8; size /= 2, n++) {
-    waves.push({ size, often: 16 / size, much: size * 0.34 * clamp((size * k) / 8 - 1) * clamp((zoom - 1.6) / 2.4), off: n * 37.7 });
+  for (let n = 0; close && wave(n).size * k > 8; n++) {
+    const { much, ...w } = wave(n);
+    waves.push({ ...w, much: much * clamp((w.size * k) / 8 - 1) * clamp((zoom - 1.6) / 2.4) });
   }
   const reach = waves.length ? 24 : 0;
   const [i0, i1] = [Math.max(0, Math.floor((box.left - reach) / CELL) - 1), Math.min(COLS - 1, Math.ceil((box.right + reach) / CELL) + 1)];
@@ -309,7 +312,6 @@ export function wash(ctx, stains, eye, pal, { coarse = 2 } = {}) {
   const inks = Float32Array.from(wet.flatMap(([color]) => channels(color)));
   const values = new Float32Array(wet.length);
   const above = new Float32Array(w);
-  const tones = LAYERS.map((t, i) => tone(i < LAYERS.length - 1 ? Math.sqrt(t * LAYERS[i + 1]) : t * 1.4));
   const [most, last] = [wide - 1.001, high - 1.001];
 
   // Broad waves hardly change from one point to the next: they are looked up at
@@ -384,8 +386,8 @@ export function wash(ctx, stains, eye, pal, { coarse = 2 } = {}) {
           const t = (much - LAYERS[l]) * edge;
           if (t <= 0) break;
           const full = t < 1 ? t : 1;
-          flat += (tones[l] - under) * full + (t < 5 ? 0.13 * full * (1 - t / 5) : 0);
-          under = tones[l];
+          flat += (TONES[l] - under) * full + (t < 5 ? 0.13 * full * (1 - t / 5) : 0);
+          under = TONES[l];
         }
         strong += (flat - strong) * close * 0.85;
       }
@@ -410,9 +412,48 @@ export function wash(ctx, stains, eye, pal, { coarse = 2 } = {}) {
     }
   }
   paint.ctx.putImageData(paint.image, 0, 0);
+  const [left, top] = [(c0 - 0.5) * step, (r0 - 0.5) * step];
   ctx.globalCompositeOperation = pal.paint;
-  ctx.drawImage(paint.canvas, (c0 - 0.5) * step, (r0 - 0.5) * step, w * step, h * step);
+  ctx.drawImage(paint.canvas, left, top, w * step, h * step);
   ctx.globalCompositeOperation = 'source-over';
+  return { canvas: paint.canvas, left, top, step };
+}
+
+// The land as it has become there, to paint with. Hills and mountains are made of it.
+export function soil(ctx, { canvas, left, top, step }, pal) {
+  const { width, height } = canvas;
+  const mixed = blotter('soil', width, height);
+  const on = mixed.ctx;
+  on.globalCompositeOperation = 'source-over';
+  on.fillStyle = pal.land;
+  on.fillRect(0, 0, width, height);
+  on.globalCompositeOperation = pal.paint;
+  on.drawImage(canvas, 0, 0);
+  const pattern = ctx.createPattern(mixed.canvas, 'no-repeat');
+  pattern.setTransform({ a: step, b: 0, c: 0, d: step, e: left, f: top });
+  return pattern;
+}
+
+// One who stands on it is painted with a single brushful: the land in the color that it
+// has at their feet.
+const BROAD = [0, 1, 2, 3].map((n) => wave(n));
+export function brushful(stains, x, y, pal) {
+  const at = [x, y];
+  for (const w of BROAD) wander(w, x, y, at, 0);
+  const [c, r] = [clamp(at[0] / CELL, 0, COLS - 1.001), clamp(at[1] / CELL, 0, ROWS - 1.001)];
+  const [u, v, i] = [c % 1, r % 1, Math.floor(r) * COLS + Math.floor(c)];
+  const look = (grid) => mix(mix(grid[i], grid[i + 1], u), mix(grid[i + COLS], grid[i + COLS + 1], u), v);
+  const wet = [...stains].map(([color, field]) => [channels(color), Math.max(0, look(field))]);
+  const much = wet.reduce((sum, [, w]) => sum + w, 0) * (1 + 0.45 * look(swell('wash', 11, 11, 3)));
+  const layer = LAYERS.filter((t) => t < much).length;
+  if (!layer) return pal.land;
+  const strong = Math.min(0.92, TONES[layer - 1] * pal.wash);
+  const all = wet.reduce((sum, [, w]) => sum + w ** 3, 0);
+  // There is no need to tell apart more colors than one can see.
+  return `rgb(${channels(pal.land).map((land, n) => {
+    const color = wet.reduce((sum, [ink, w]) => sum + ink[n] * w ** 3, 0) / all / 255;
+    return 3 * Math.round((moonlit(pal) ? land + strong * color * (255 - land) : land * (1 - strong * (1 - color))) / 3);
+  }).join(', ')})`;
 }
 
 // ---- Mixing ----

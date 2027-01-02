@@ -10,7 +10,7 @@ import { outskirts, peak } from './heights.js';
 import { hill } from './hills.js';
 import { ROOMY, covered, place, stepAt, write } from './letters.js';
 import { compass, frame, title, trimmings } from './ornaments.js';
-import { lay, sea as water, wash } from './paper.js';
+import { brushful, lay, sea as water, soil, wash } from './paper.js';
 import { Eye } from './pen.js';
 import { deep, serpent, ship } from './seas.js';
 import { cliffs, coast, coastline, rim, surf } from './shores.js';
@@ -21,6 +21,10 @@ import { borders, rivers, roads, wayside } from './ways.js';
 import { screen, tree } from './woods.js';
 
 const DRAW = { peak, hill, tree, field, mill, tuft, dune, pyramid, ruin, hamlet, town, compass, serpent, ship };
+
+// From how close on the color is on the ground alone, and what is ground itself.
+const GROUND = 24;
+const EARTH = new Set(['peak', 'hill', 'dune']);
 
 // Whether there is any land and any sea in a part of the map, and as far around it
 // as the shore can be seen.
@@ -94,10 +98,15 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, stains, 
   // filled would stand out from the stains around it.
   const over = Math.max(0, Math.min(1, (zoom - 1.6) / 2.4));
   lay(ctx, paper, box, 1 - over);
+  // From afar the color of a land is over all that is on it. Up close it is on the ground,
+  // and on what grows there. People, animals and what somebody has made keep colors of their
+  // own, so those who are out on the land or at the water come after it.
+  const ground = zoom > GROUND && !flat;
+  const visitors = ground ? [] : null;
   if (land) {
-    cover(ctx, world, pal, eye, ways);
-    rivers(ctx, world, pal, eye);
-    if (shape) coastline(ctx, world, shape, pal, eye);
+    cover(ctx, world, pal, eye, ways, visitors);
+    rivers(ctx, world, pal, eye, visitors);
+    if (shape) coastline(ctx, world, shape, pal, eye, visitors);
     borders(ctx, world, pal, eye);
   }
   roads(ctx, ways, pal, eye);
@@ -112,6 +121,25 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, stains, 
   const dry = (x, y, wide) => [[-wide - 1, 0], [wide + 1, 0], [0, -1], [0, 1]].every(([a, b]) => level(world, x + a, y + b) > 0);
   // One who walks on it needs the ground alone, as all else stands up around them.
   const all = flat ? within(world, box).filter((f) => f.type === 'field' && !hidden.has(f)) : upright(world, ways, eye, hidden);
+  const color = (above) => {
+    if (!stains || !land) return null;
+    ctx.save();
+    if (shape) {
+      rising(shape, world, above);
+      ctx.clip(shape);
+    }
+    const washed = wash(ctx, stains, eye, pal, { coarse: quick ? 4 : 2 });
+    ctx.restore();
+    return washed;
+  };
+  const washed = ground && color([]);
+  const earth = washed ? soil(ctx, washed, pal) : pal.land;
+  const own = (f) => {
+    if (!ground || !stains) return pal;
+    const turf = brushful(stains, f.x, f.y, pal);
+    return { ...pal, turf, land: EARTH.has(f.type) ? earth : f.type === 'town' || f.type === 'hamlet' ? pal.land : turf };
+  };
+  for (const draw of visitors ?? []) draw(own);
   for (const f of all) {
     if (f.type === 'town' || f.type === 'hamlet') Object.assign(f, { lit: lit.has(f.path), dry });
     if (f.type === 'peak') Object.assign(f, { fire: fires.has(f.path), gates: gates.filter((g) => g.peak === f.path) });
@@ -119,20 +147,12 @@ export function drawLand(ctx, world, view, { width, height, pal, paper, stains, 
     if (f.type === 'hamlet' && !close) continue;
     // From afar towns stand out from everything around them.
     if (f.type === 'town' && !close) later.push(f);
-    else if (f.draw) f.draw(ctx, pal);
-    else DRAW[f.type](ctx, f, pal, eye);
+    else if (f.draw) f.draw(ctx, own(f));
+    else DRAW[f.type](ctx, f, own(f), eye);
   }
   for (const t of later) town(ctx, t, pal, eye);
 
-  if (stains && land) {
-    ctx.save();
-    if (shape) {
-      rising(shape, world, all);
-      ctx.clip(shape);
-    }
-    wash(ctx, stains, eye, pal, { coarse: quick ? 4 : 2 });
-    ctx.restore();
-  }
+  if (!ground) color(all);
   if (flat) {
     lay(ctx, paper, box, over);
     ctx.restore();

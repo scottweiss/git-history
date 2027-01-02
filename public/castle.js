@@ -1,6 +1,9 @@
 // The castle: the trunk. Five towers behind one wall, with water around it.
 // A chapel and a tree look over it, and from up close there is a yard with people.
 
+import { AFIELD, YARD } from './beasts.js';
+import { SHIELD, parts } from './figures.js';
+import { WITH, among, clad, dyed, stand, warmth } from './folk.js';
 import { TAU, clamp, mix } from './numbers.js';
 import { Eye, back, black, channels, flick, hatch, lash, rough, speck, spread, swell, trace } from './pen.js';
 
@@ -323,9 +326,29 @@ const FIGURES = {
   ],
 };
 
+FIGURES.sweeper = FIGURES.maid;
+
+// And in full. The guards have the tree on their shields that is over the gate.
+const ARMS = [
+  ['madder', SHIELD.map((v, i) => 1.3 * v + (i % 2 ? -2.7 : -0.96)), [[-2.0, -3.84, -0.96, -3.98, 0.1, -3.84]]],
+  ['linen', [-0.96, -3.8, -0.5, -3.7, -0.2, -3.3, -0.24, -2.9, -0.6, -2.66, -0.84, -2.56, -0.8, -2.1, -0.5, -1.72, -0.5, -1.72, -1.42, -1.72, -1.42, -1.72, -1.12, -2.1, -1.08, -2.56, -1.32, -2.66, -1.68, -2.9, -1.72, -3.3, -1.42, -3.7], [[-0.96, -3.4, -0.96, -2.4], [-0.96, -2.7, -0.6, -3.2], [-0.96, -2.8, -1.3, -3.2]]],
+];
+const STEP = { hip: [0.1, -2.8], tilt: 0.16, feet: [[-0.9, -0.16], [0.9, -0.5]], hands: [[1.4, -4.3], [1.9, -4.5]] };
+const TREADS = among(clad({ hat: 'bare', beard: 'soft', sleeves: 'card', hose: 'card' }, 'moss', STEP), clad({ hat: 'cap', cloth: 'linen', skin: 1, sleeves: 'card' }, 'madder', STEP));
+const FULL = {
+  guard: clad({ hat: 'kettle', carry: (c, hand, pal, eye) => parts(c, ARMS, '', pal, eye, { size: 3, width: 0.45 }) }, 'madder', WITH.spear),
+  maid: clad({ hat: 'bare', gown: true, over: 'scarf', sleeves: 'card' }, 'woad', WITH.basket),
+  sweeper: clad({ hat: 'bare', gown: true, skin: 1, sleeves: 'card' }, 'weld', WITH.broom),
+  carrier: clad({ hat: 'bare', over: 'straw', skin: 2, beard: 'soft', sleeves: 'card', hose: 'card' }, 'moss', WITH.sack),
+  mason: clad({ hat: 'cap', cloth: 'linen', beard: 'soft', sleeves: 'card' }, 'walnut', WITH.hammer),
+  king: clad({ hat: 'bare', over: 'crown', beard: 'grey', gown: 'plain', sleeves: 'linen' }, 'madder', WITH.tells),
+  dog: YARD.dog, cat: YARD.cat, swan: AFIELD.swan,
+};
+
 function figure(ctx, name, x, y, pal, eye, { turn = 1, size = 1 } = {}) {
   const seen = eye.see(size, 5, 9);
   if (!seen || !eye.near(x, y - size / 2, 1.3 * size)) return;
+  if (stand(ctx, FULL[name], x, y, pal, eye, { size: 1.1 * size, turn, wide: name === 'swan' || name === 'cat' ? 0 : 3 })) return;
   for (const [color, ...lines] of FIGURES[name]) {
     const placed = lines.map((l) => l.map((v, i) => (i % 2 ? y + v * size : x + v * size * turn)));
     if (color === 'line') scratch(ctx, pal.ink, seen, eye, () => placed.forEach((l) => trace(ctx, l)));
@@ -1222,7 +1245,7 @@ function hall(ctx, w, low, pal, eye, seen) {
       ctx.quadraticCurveTo(a + 0.09, b - 0.08, a + 0.19, b);
     }
   });
-  figure(ctx, 'maid', 1.05, 2.2, pal, eye, { size: 0.8, turn: -1 });
+  figure(ctx, 'sweeper', 1.05, 2.2, pal, eye, { size: 0.8, turn: -1 });
   ink(ctx, black(pal), 0.22 * seen, () => close(ctx, [w - 0.3, low, w - 0.3, -0.9, w, -0.4, w, low]));
 }
 
@@ -1568,11 +1591,13 @@ function crane(ctx, pal, eye) {
   const seen = eye.see(4, 8, 10);
   if (!seen || !eye.near(21.5, -5.5, 7)) return;
   const [x, y] = [22.7, -10.5];
-  bars(ctx, Math.max(0.17, 0.95 * eye.px), pal, seen, eye, () => {
+  const wood = { ...pal, card: dyed(pal.card, 'pale', warmth(eye), pal) };
+  bars(ctx, Math.max(0.17, 0.95 * eye.px), wood, seen, eye, () => {
     for (const beam of [[19.9, -5.45, 19.9, -9.9], [19.3, -9.15, x + 0.2, y], [19.9, -7.6, 21.5, -10.05], [19.3, -5.45, 19.9, -7]]) trace(ctx, beam);
   });
   // A wheel that two men tread, and the rope that it winds.
-  bars(ctx, Math.max(0.12, 0.7 * eye.px), pal, seen, eye, () => {
+  for (const [i, a] of [-0.3, 0.3].entries()) stand(ctx, TREADS, 19.9 + a, -6.02, pal, eye, { size: 0.9, seed: 3 + i, wide: 0 });
+  bars(ctx, Math.max(0.12, 0.7 * eye.px), wood, seen, eye, () => {
     ball(ctx, 19.9, -6.75, 0.85);
     if (eye.see(0.85, 2.6, 2.7)) for (let i = 0; i < 4; i++) dash(ctx, [19.9 - 0.8 * Math.cos((i * Math.PI) / 4), -6.75 - 0.8 * Math.sin((i * Math.PI) / 4)], [19.9 + 0.8 * Math.cos((i * Math.PI) / 4), -6.75 + 0.8 * Math.sin((i * Math.PI) / 4)]);
   });

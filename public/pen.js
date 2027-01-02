@@ -5,15 +5,17 @@ import { mix, speck } from './numbers.js';
 
 export { speck };
 
-// Ink on parchment, or silver on black, as moon letters are.
+// Ink on parchment, or silver on black, as moon letters are. The `turf` is the land where
+// somebody stands: of the same color, unless there was work lately. For a hill the land is
+// not a color but a picture of the ground, so only the turf can be mixed with others.
 export const PALETTES = {
   day: {
-    road: '#7c4a26', river: '#7f9aa0', water: '#3f6470', sheet: '#e6d5b0', sea: [126, 142, 134], land: '#efe2c3', ink: '#3a2a1c', soft: '#6d5439', red: '#8c2f1e', blood: '#b3231a', dragon: '#8c3322',
+    road: '#7c4a26', river: '#7f9aa0', water: '#3f6470', sheet: '#e6d5b0', sea: [126, 142, 134], land: '#efe2c3', turf: '#efe2c3', ink: '#3a2a1c', soft: '#6d5439', red: '#8c2f1e', blood: '#b3231a', dragon: '#8c3322',
     glow: [255, 146, 42], paint: 'multiply', wash: 0.74, card: '#f4e8cb', shade: 'rgba(84, 56, 26, 0.16)',
     houses: ['#2c5f94', '#c07a12', '#4c7a3a', '#86407f', '#1f7f7d', '#a8502a', '#5c5f8a', '#7d6a2d'], plain: '#8a7a64',
   },
   moon: {
-    road: '#a98a63', river: '#3b617f', water: '#86b4d6', sheet: '#05070a', sea: [46, 72, 98], land: '#0a0f15', ink: '#a9bccd', soft: '#6b8093', red: '#d8a878', blood: '#ff5a47', dragon: '#b04330',
+    road: '#a98a63', river: '#3b617f', water: '#86b4d6', sheet: '#05070a', sea: [46, 72, 98], land: '#0a0f15', turf: '#0a0f15', ink: '#a9bccd', soft: '#6b8093', red: '#d8a878', blood: '#ff5a47', dragon: '#b04330',
     glow: [255, 150, 60], paint: 'screen', wash: 0.6, card: '#0e151d', shade: 'rgba(150, 185, 215, 0.10)',
     houses: ['#5aa0e6', '#e8a53a', '#7fbf62', '#c47bd0', '#4cc3bd', '#e2835a', '#969ae0', '#c9b45f'], plain: '#8b95a0',
   },

@@ -67,11 +67,13 @@ h2 { margin: 0 0 5px; font: 15px 'Uncial'; color: var(--red); }
 #card h3 { margin: 0; font: 18px 'Fell Caps'; color: var(--red); }
 #card p { margin: 2px 0 0; overflow-wrap: anywhere; }
 #card p.soft { color: var(--soft); font-family: 'Fell Italic'; }
-#card p.aside { margin-top: 7px; color: var(--soft); font: 14px 'Fell Italic'; }
 #card p.blood { color: var(--blood); }
 #card ul { margin: 5px 0 0; padding: 0; list-style: none; }
 #card li { padding: 1px 0; overflow-wrap: anywhere; line-height: 1.2; }
 #card code { font: 12.5px ui-monospace, Menlo, monospace; }
+#mutter { position: absolute; top: 0; left: 0; max-width: 320px; margin: 0; font: 19px/1.2 'Fell Italic'; text-align: center; text-shadow: 0 0 4px var(--card), 0 0 6px var(--card), 0 0 9px var(--card), 0 0 14px var(--card); opacity: 0; transition: opacity 0.5s ease; pointer-events: none; }
+#mutter.on { opacity: 1; transition-duration: 1.2s; }
+body.past #mutter, body.below #mutter, body.falling #mutter { display: none; }
 #seek { position: absolute; top: 16%; left: 50%; width: min(520px, 86vw); transform: translateX(-50%); padding: 10px 14px; background: var(--card); border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; box-shadow: 0 4px 24px rgb(40 20 0 / 0.36); }
 #seek[hidden] { display: none; }
 #seek input { box-sizing: border-box; width: 100%; padding: 2px 0 5px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); outline: none; background: none; color: inherit; font: 22px 'Fell'; }

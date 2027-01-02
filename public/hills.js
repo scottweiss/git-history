@@ -1,5 +1,8 @@
 // Hills: small files of code. Sheep graze on them, and somebody may live in one.
 
+import { AFIELD } from './beasts.js';
+import { parts, stick, tone } from './figures.js';
+import { among, clad, stand } from './folk.js';
 import { dice } from './noise.js';
 import { clamp, ease, mix, TAU } from './numbers.js';
 import { back, flick, lash, smooth, speck, spread, swell, tinted } from './pen.js';
@@ -11,6 +14,7 @@ import { tree } from './woods.js';
 function sheep(ctx, x, y, way, seed, pal, eye) {
   const at = place(x, y, way, 0.92);
   const grazing = speck(seed, 1) < 0.65;
+  if (stand(ctx, AFIELD[grazing ? 'grazing' : 'sheep'], x, y, pal, eye, { size: 1.05, turn: way, seed, wide: 2.8 })) return;
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
   for (const a of [-0.24, -0.15, 0.13, 0.22]) swell(ctx, at([a, 0.24, a + 0.02, 0]), 0.06, { taper: 0.3 });
@@ -249,6 +253,7 @@ function outcrop(ctx, { at }, seed, pal, eye) {
 }
 
 function rabbit(ctx, x, y, way, pal, eye) {
+  if (stand(ctx, AFIELD.rabbit, x, y, pal, eye, { size: 0.86, turn: way, wide: 1.5 })) return;
   const at = place(x, y, way, 1.15);
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
@@ -323,6 +328,14 @@ function barrow(ctx, { at }, seed, pal, eye) {
   stone(now > 0.7 ? [-0.72, 0.72, -0.58, 1, 0.42, 0.58, 1.18, 0.16, 1.02, -0.06, 0.3, 0.3] : [-0.82, 0.7, -0.77, 0.98, 0.1, 1.05, 0.84, 0.94, 0.81, 0.68]);
 }
 
+// Who lives there, up close: somebody small, in something bright and comfortable.
+const dweller = (pose) => among(
+  clad({ hat: 'bare', over: 'point', felt: 'moss', beard: 'grey', sleeves: 'linen', hose: 'card' }, 'madder', pose),
+  clad({ hat: 'bare', gown: true, over: 'scarf', skin: 1, sleeves: 'linen' }, 'weld', pose),
+  clad({ hat: 'bare', over: 'point', felt: 'madder', skin: 2, beard: 'soft', sleeves: 'card' }, 'woad', pose),
+);
+const LOOKS_OUT = dweller({ hands: [[-0.5, -3.4], [0.9, -3.3]] });
+
 // Whoever lives in a hill loves a round door. Each family has a color of its own,
 // and something else in front of the house.
 function smial(ctx, { at }, seed, pal, eye) {
@@ -332,7 +345,7 @@ function smial(ctx, { at }, seed, pal, eye) {
   const arc = (a, b, r, from = 0, to = TAU) => Array.from({ length: 21 }, (_, i) => [a + Math.cos(mix(from, to, i / 20)) * r, b - Math.sin(mix(from, to, i / 20)) * r]).flat();
   const thin = 0.32 * eye.pen;
   const dot = (a, b, r) => outline(ctx, arc(a, b, r));
-  const color = [pal.red, pal.river, pal.card, tinted(pal.red, pal.land, 0.45)][Math.floor(4 * luck(3))];
+  const color = [pal.red, pal.river, pal.card, tinted(pal.red, pal.turf, 0.45)][Math.floor(4 * luck(3))];
   const middle = y - 0.6;
   figure(ctx, arc(x, middle, 0.74), thin, pal, pal.card);
   if (luck(4) < 0.6) for (let i = 0; i < 16; i++) {
@@ -344,13 +357,15 @@ function smial(ctx, { at }, seed, pal, eye) {
   if (open) {
     // The upper half stands open, and somebody looks out.
     opening(ctx, arc(x, middle, 0.55), pal);
-    figure(ctx, smooth([x - 0.26, middle + 0.1, x - 0.2, middle - 0.1, x + 0.14, middle - 0.1, x + 0.2, middle + 0.1], 1), thin, pal, pal.card);
-    ctx.fill();
-    figure(ctx, arc(x - 0.03, middle - 0.17, 0.12), thin, pal, pal.land);
-    for (const a of [-0.07, 0.01]) lash(ctx, x + a, middle - 0.18, x + a, middle - 0.14, 0.022);
-    ctx.fill();
-    figure(ctx, [x - 0.19, middle - 0.21, x + 0.13, middle - 0.21, x + 0.02, middle - 0.34, x - 0.1 * way, middle - 0.5], thin, pal, luck(17) < 0.5 ? pal.land : pal.red);
-    ctx.fill();
+    if (!stand(ctx, LOOKS_OUT, x - 0.04 * way, middle + 0.52, pal, eye, { size: 0.84, turn: way, seed, wide: 0 })) {
+      figure(ctx, smooth([x - 0.26, middle + 0.1, x - 0.2, middle - 0.1, x + 0.14, middle - 0.1, x + 0.2, middle + 0.1], 1), thin, pal, pal.card);
+      ctx.fill();
+      figure(ctx, arc(x - 0.03, middle - 0.17, 0.12), thin, pal, pal.land);
+      for (const a of [-0.07, 0.01]) lash(ctx, x + a, middle - 0.18, x + a, middle - 0.14, 0.022);
+      ctx.fill();
+      figure(ctx, [x - 0.19, middle - 0.21, x + 0.13, middle - 0.21, x + 0.02, middle - 0.34, x - 0.1 * way, middle - 0.5], thin, pal, luck(17) < 0.5 ? pal.land : pal.red);
+      ctx.fill();
+    }
   }
   figure(ctx, open ? arc(x, middle, 0.55, Math.PI, TAU) : arc(x, middle, 0.55), thin, pal, color);
   const star = !open && luck(5) < 0.3;
@@ -430,8 +445,32 @@ function paling(ctx, x, y, way, seed, pal, eye) {
   }
 }
 
+// The same in full: the bench, the pipe, and the rings that somebody has blown.
+const BENCH = [
+  ...[-3.1, 1.3].map((x) => ['pale', [x, -1.6, x, -1.6, x + 0.56, -1.6, x + 0.56, -1.6, x + 0.66, 0.06, x + 0.66, 0.06, x - 0.1, 0.06, x - 0.1, 0.06]]),
+  ['pale', [-3.7, -1.98, -3.7, -1.98, 2.5, -1.98, 2.5, -1.98, 2.5, -1.54, 2.5, -1.54, -3.7, -1.54, -3.7, -1.54], [[-3.3, -1.74, -1.4, -1.78, 2.2, -1.72]]],
+];
+const SMOKES = dweller({ hip: [-0.2, -2.22], tilt: -0.08, feet: [[1.34, 0.04], [1.8, -0.06]], hands: [[0.9, -2.8], [1.7, -4.1]], hold(c, hand, pal, eye) {
+  stick(c, [0.3, -4.72, 1.6, -4.2, 2.9, -3.86], 0.13, pal, eye, tone('pale', pal));
+  parts(c, [['copper', [2.66, -4.5, 2.66, -4.5, 3.3, -4.5, 3.3, -4.5, 3.24, -3.84, 2.96, -3.64, 2.7, -3.84]]], '', pal, eye, { size: 2, width: 0.42 });
+} });
+const smoking = (ctx, seed, pal, eye) => {
+  parts(ctx, BENCH, '', pal, eye, { size: 4, width: 0.45 });
+  SMOKES(ctx, seed, pal, eye);
+  ctx.strokeStyle = pal.soft;
+  for (let i = 0; i < 3; i++) {
+    ctx.globalAlpha = 0.85 - 0.22 * i;
+    ctx.lineWidth = 0.16 - 0.03 * i;
+    ctx.beginPath();
+    ctx.ellipse(3.1 + 0.34 * i, -5.3 - 1.15 * i, 0.34 + 0.17 * i, 0.15 + 0.08 * i, -0.1, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+};
+
 // A bench in the sun, and somebody on it with a long pipe.
 function smoker(ctx, x, y, way, seed, pal, eye) {
+  if (stand(ctx, smoking, x - 1.5 * way, y + 0.1, pal, eye, { size: 0.9, turn: way, seed, wide: 3.6 })) return;
   const at = place(x - 1.5 * way, y + 0.1, way, 1);
   const thin = 0.28 * eye.pen;
   for (const a of [-0.52, 0.4]) {
@@ -500,7 +539,7 @@ function tubs(ctx, x, y, way, seed, pal, eye) {
 
 // The cat is out, and its milk is in the bowl.
 function puss(ctx, x, y, way, seed, pal, eye) {
-  cat(ctx, x - 0.95 * way, y + 0.2, way, pal);
+  cat(ctx, x - 0.95 * way, y + 0.2, way, pal, eye);
   figure(ctx, smooth([x - 0.5 * way - 0.16, y + 0.14, x - 0.5 * way - 0.1, y + 0.24, x - 0.5 * way + 0.1, y + 0.24, x - 0.5 * way + 0.16, y + 0.14], 1), 0.24 * eye.pen, pal, pal.card);
   ctx.fill();
 }
@@ -647,7 +686,7 @@ export function hill(ctx, f, pal, eye) {
     }
     ctx.fill();
   }
-  if (f.bears === 'tree') tree(ctx, { x: x + r * 0.9, y: y + r * 0.2, w: 11, seed, breed: f.breed }, pal, eye);
+  if (f.bears === 'tree') tree(ctx, { x: x + r * 0.9, y: y + r * 0.2, w: 11, seed, breed: f.breed }, { ...pal, land: pal.turf }, eye);
   else if (f.bears === 'stones') {
     ctx.beginPath();
     for (const [dx, tall] of CROWN) ctx.rect(x + dx - 0.7, y - h * 0.5 - tall, 1.4, tall);

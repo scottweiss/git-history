@@ -2,16 +2,16 @@
 // Where they stand is in map units. How big they are drawn is up to the screen,
 // and companies of one house that come close together march as one army.
 
-import { arrow, camp, cross, crossed, fight, numbered, pennant, plume, scout, signed, starry } from './camps.js';
+import { arrow, camp, cross, crossed, fight, numbered, pairs, pennant, plume, scout, signed, starry } from './camps.js';
 import { glow } from './figures.js';
-import { along, level, measured, node, spot } from './grid.js';
+import { along, encloses, level, measured, node, spot } from './grid.js';
 import { outskirts, smoke } from './heights.js';
 import { covered } from './letters.js';
 import { lay } from './names.js';
 import { hash } from './noise.js';
 import { TAU, clamp } from './numbers.js';
 import { path } from './roads.js';
-import { HAMLETS, crowded, shape, within } from './standing.js';
+import { HAMLETS, cover, crowded, shape, within } from './standing.js';
 import { outlines } from './towns.js';
 import { boat, courier, traveller } from './travellers.js';
 import { screen } from './woods.js';
@@ -60,6 +60,17 @@ function screens(f) {
 // How large a cart may be, to either side, to pass behind what is small. Trees and houses
 // that are smaller than it would only cut holes into it.
 const BEHIND = { tree: 7, mill: 7, town: 5, hamlet: 5 };
+const HIDES = new Set([...Object.keys(BEHIND), 'peak', 'pyramid']);
+const HIDDEN = new Set(['worker', 'traveller', 'rider']); // who passes behind them, as all else is in front
+
+// Where one can work by something: how far out from its middle, in parts of its width and
+// more, and how far down. All but the first are only there for people to be seen, as in a
+// wood most of it is behind trees, so they are the worse the farther away they are.
+const PLACES = [0, 1.5, 3, 4.5, 6].flatMap((down) => [[1, 0], [1, 2], [1, 4], [0.35, 0]].map(([part, more]) => ({ part, more, down, cost: 0.05 * (down + more + 4 * (1 - part)) }))).sort((a, b) => a.cost - b.cost);
+// How many map units there are to a unit of them up close, and what one wants to see around
+// where they stand: themselves above all, and what they work on to both sides.
+export const LIFE = 0.214;
+const SCENE = [-3, -1.8, -0.7, 0, 0.7, 1.8, 3].flatMap((u) => [0.2, 0.7, 1.3].map((v) => [u, v]));
 
 // The fire on a peak that changes a lot. The answer is the part of the screen that its
 // smoke takes up, if one sees it.
@@ -74,7 +85,9 @@ export function blaze(ctx, f, view, pal, clock) {
 }
 
 // What people do on each kind of ground.
-const TOO_LONG = 3.5; // seconds that one may look at somebody
+const TOO_LONG = 6; // seconds that one may look at somebody
+const FACES = 8; // pixels to a unit from which on one sees faces, and they see us
+const MIDDLE = 0.3; // how far from the middle one looks, in parts of the window
 const TRADE = { tree: 'woodcutter', field: 'farmer', peak: 'miner', mill: 'farmer', hill: 'shepherd', tuft: 'shepherd', dune: 'digger', pyramid: 'digger', town: 'mason', hamlet: 'mason' };
 const RIDERS = 5; // most of them that are on their way at once
 const NEWS = 12 * HOUR; // for how long something that landed is worth a ride
@@ -127,9 +140,13 @@ export class Muster {
   walkers = []; // who is on the roads
   paved = null; // the roads they were sent out on
   flight = null; // where the dragon is
-  gaze = null; // where the pointer is, which they can feel
+  gaze = null; // the part of the window that one looks at: its middle, and how far around
+  held = null; // where one looks from, and since when
+  caught = null; // who looks back at us right now, or the one nearest to the middle
+  first = null; // and who that was a moment ago
   mate = null; // whoever one travels along with
-  besides = new Map(); // on which side of a place people work
+  besides = new Map(); // where by a place people work
+  hiders = new Map(); // what stands in front of others, and hides them
   moods = new Map(); // how each of them takes it
   known = null; // who of those at work, at talks and at a feast was there a moment ago
 
@@ -142,6 +159,7 @@ export class Muster {
     this.screens.clear();
     this.stands.clear();
     this.besides.clear();
+    this.hiders.clear();
     this.moods.clear();
     for (const c of this.companies.values()) [c.x, c.y] = this.find(c.files[0]);
     this.riders = [];
@@ -160,11 +178,9 @@ export class Muster {
       // A file that one cannot see is somewhere in the houses of its folder.
       const f = things.get(path) ?? homes.get(path.slice(0, path.lastIndexOf('/')));
       if (!f || at.has(f)) continue;
-      const [half] = shape(f);
-      // Beside it, on whichever side there is land.
-      if (!this.besides.has(f.path)) this.besides.set(f.path, this.beside(f, half + 8));
-      const side = this.besides.get(f.path);
-      if (side) at.set(f, { path, house, at: when, kind: TRADE[f.type], seed: hash(path) % 997, side, half, mx: f.x, my: f.y });
+      if (!this.besides.has(f.path)) this.besides.set(f.path, this.beside(f));
+      const place = this.besides.get(f.path);
+      if (place) at.set(f, { path, house, at: when, kind: TRADE[f.type], seed: hash(path) % 997, ...place });
     }
     this.workers = thinned([...at.values()], 84);
 
@@ -367,7 +383,7 @@ export class Muster {
     for (const t of this.tense) t.wanted = view.k > 4.5 * this.whole && view.k / scale > t.from && free(t.x, t.y + 13 * scale, feasts);
     const talks = this.tense.filter((t) => t.wanted).map((t) => [t.x, t.y + 13 * scale, 32]);
     for (const w of this.workers) {
-      w.x = w.mx * view.k + view.x + w.side * (w.half * view.k + 8 * scale);
+      w.x = w.mx * view.k + view.x + w.side * 8 * scale;
       w.y = w.my * view.k + view.y + 2 * scale;
       w.wanted = close && view.k / scale > w.from && free(w.x, w.y, feasts.concat(talks));
     }
@@ -537,6 +553,7 @@ export class Muster {
 
   draw(ctx, view, { pal, scale, clock, over, zoom, still = false, atop = () => {} }) {
     const now = Date.now();
+    this.watch(view, scale, clock);
     this.whole = view.k / zoom;
     this.arrange(view, scale);
     this.walk(view, scale, still);
@@ -559,7 +576,7 @@ export class Muster {
       pennant(ctx, f, color, pal, scale, clock);
       if (!f.up) continue;
       const seed = hash(f.list[0].id) % 997;
-      const { look } = this.mood(f.list[0].id, f, seed, { scale, clock, still, wide: 20 });
+      const { look } = this.mood(f.list[0].id, f, seed, { type: 'flag', scale, clock, still });
       feast(ctx, f.x, f.y, scale * f.up, { color, seed, look }, clock, pal);
     }
 
@@ -594,52 +611,109 @@ export class Muster {
       }
       ctx.globalAlpha = 1;
     }
-    const feel = (key, a, wide) => this.mood(key, a, a.seed ?? hash(key) % 997, { scale, clock, still, wide });
+    const feel = (type, key, a) => this.mood(key, a, a.seed ?? hash(key) % 997, { type, scale, clock, still });
+    // In a battle every pair has a mood of its own. In a camp they all do as one, and they
+    // stand in a row from which the nearest is looked at.
+    const dry = (b) => (x, y) => clamp(level(this.world, b.mx + x / view.k, b.my + y / view.k) * 0.4);
+    const strife = (b) => {
+      if (!this.gaze) return undefined;
+      const [id] = b.sides;
+      const moods = new Map(pairs(b, scale, dry(b)).map((p) => [p.i, this.mood(`${id} ${p.i}`, p, hash(id) % 997 + p.i, { type: 'battle', scale, clock, still })]));
+      return (i) => moods.get(i) ?? { lost: 0 };
+    };
+    const row = (a) => {
+      const s = scale * sized(a);
+      return { x: clamp(this.gaze?.x ?? 0, a.x - 15 * s, a.x + 20 * s), y: a.y + 10 * s };
+    };
     const all = [
       ...this.scouts.map((c) => [c, () => scout(ctx, c, this.color(c.house, pal), pal, scale, clock, now)]),
-      ...this.armies.map((a) => [a, () => camp(ctx, a, { color: this.color(a.house, pal), mark: this.sigil(a.house), pal, scale, clock, now, zoom, mood: feel(a.list[0].id, a, 26) })]),
-      ...this.battles.map((b) => [b, () => fight(ctx, b, pal, scale, clock, this.sides(b).houses.map((h) => this.color(h, pal)), zoom, (x, y) => clamp(level(this.world, b.mx + x / view.k, b.my + y / view.k) * 0.4), feel([...b.sides][0], b, 34))]),
-      ...this.tense.filter((t) => t.up).map((t) => [t, () => parley(ctx, t.x, t.y + 13 * scale, scale * t.up, this.sides(t).houses.map((h) => this.color(h, pal)), clock, pal, feel(t.path, t, 18).look)]),
+      ...this.armies.map((a) => [a, () => camp(ctx, a, { color: this.color(a.house, pal), mark: this.sigil(a.house), pal, scale, clock, now, zoom, mood: feel('army', a.list[0].id, row(a)) })]),
+      ...this.battles.map((b) => [b, () => fight(ctx, b, pal, scale, clock, this.sides(b).houses.map((h) => this.color(h, pal)), zoom, dry(b), strife(b))]),
+      ...this.tense.filter((t) => t.up).map((t) => [t, () => parley(ctx, t.x, t.y + 13 * scale, scale * t.up, this.sides(t).houses.map((h) => this.color(h, pal)), clock, pal, feel('tense', t.path, t).look)]),
       ...this.workers.filter((w) => w.up).map((w) => [w, () => this.behind(ctx, (w.x - view.x) / view.k, (w.y - view.y) / view.k, view, (15 * scale) / view.k, () => {
-        const { look, lost } = feel(w.path, w);
+        const { look, lost } = feel('worker', w.path, w);
         worker(ctx, w.x, w.y, scale * w.up, { kind: w.kind, color: this.color(w.house, pal), seed: w.seed, way: -w.side, look }, clock - lost, pal);
       })]),
     ];
     for (const [, show] of all.filter(([o]) => seen(o.x, o.y)).sort((a, b) => a[0].y - b[0].y)) show();
     this.dragon(ctx, view, pal, scale, clock);
+    if (this.flight) this.mood('dragon', this.flight, 0, { type: 'dragon', scale, clock, still });
+  }
+
+  // Nobody feels a look from far away, or one that only passes over them: one has to see
+  // their faces, and hold the map still or travel along.
+  watch({ k, x, y, width, height }, scale, clock) {
+    const { held } = this;
+    if (!held || held.k !== k || held.x !== x || held.y !== y || clock < held.since) this.held = { k, x, y, since: clock };
+    [this.first, this.caught] = [this.caught?.key, null];
+    this.gaze = scale < FACES ? null : { x: width / 2, y: height / 2, wide: this.held.since < clock ? MIDDLE * width : 0, high: this.held.since < clock ? MIDDLE * height : 0 };
   }
 
   // Whoever is looked at for too long feels it: first a glance over the shoulder, and then
   // they stop and look back. If that does not help, they go on as if nothing was the matter,
   // but keep an eye on us. `lost` is how long they have stood still in all.
-  mood(key, { x, y }, seed, { scale, clock, still, wide = 13 }) {
+  mood(key, of, seed, { type, scale, clock, still }) {
     if (!this.moods.has(key)) this.moods.set(key, { lost: 0, eyed: 0, shy: 0 });
     const m = this.moods.get(key);
     const past = clamp(clock - (m.at ?? clock), 0, 0.25);
     m.at = clock;
     if (still) return m;
-    const [u, v] = this.gaze ?? [Infinity, 0];
-    const near = key === this.mate || Math.hypot(u - x, v - y + 5 * scale) < wide * scale;
+    const { gaze } = this;
+    const [u, v] = gaze ? [of.x - gaze.x, of.y - 4 * scale - gaze.y] : [0, 0];
+    let near = gaze && (of === this.mate || (Math.abs(u) < gaze.wide && Math.abs(v) < gaze.high));
+    if (near && HIDDEN.has(type) && this.veiled(of, scale)) near = false;
     m.eyed = near ? m.eyed + past : 0;
-    const t = m.eyed - TOO_LONG - (seed % 10) / 7;
+    // Some feel it sooner than others.
+    const t = m.eyed - TOO_LONG - (seed % 10) * 0.5;
     const caught = t > 1.7 && t < 9;
     // Once one looks away, it takes them a moment to go on.
     m.shy = caught ? 1.6 : Math.max(0, m.shy - past);
     if (m.shy > 0.9) m.lost += past;
+    // Whoever was the first stays the one.
+    const far = key === this.first ? -1 : Math.hypot(u, v);
+    if (caught && !(this.caught?.far <= far)) this.caught = { key, type, of, far };
     if (caught || (t >= 9 && (t - 9) % 6 > 4.8)) m.look = 'us';
     else m.look = (t > 0 && t < 1.2) || (m.shy && m.shy < 0.8) ? 'back' : undefined;
     return m;
   }
 
-  // On which side of `f` one can work: on land, and where less stands before it.
-  beside(f, far) {
-    const dry = (hash(f.path) % 2 ? [1, -1] : [-1, 1]).filter((way) => this.world.high[node(f.x + way * far, f.y)] > 0);
-    if (dry.length < 2) return dry[0];
-    const [a, b] = dry.map((way) => {
-      const x = f.x + way * far;
-      return within(this.world, { left: x - 5, top: f.y, right: x + 5, low: f.y + 16 }).filter((o) => o.path !== f.path && o.y > f.y).length;
+  // All that hides others in a part of the map, house by house: how far down it stands, and
+  // whether a spot is behind it.
+  hiding(box) {
+    return within(this.world, box).filter((f) => HIDES.has(f.type)).flatMap((f) => {
+      if (!this.hiders.has(f)) this.hiders.set(f, f.type === 'town' || f.type === 'hamlet' ? outlines(f).map(({ foot, line }) => [foot, (x, y) => encloses(line, x, y)]) : [[f.y, cover(f)]]);
+      return this.hiders.get(f);
     });
-    return dry[Number(b < a)];
+  }
+
+  // Where by `f` one can work: on land, close by, and where one can be seen.
+  beside(f) {
+    const [half, , low] = shape(f);
+    const dry = (x, y) => this.world.high[node(x, y)] > 0;
+    const around = this.hiding({ left: f.x - half - 9, top: f.y - 2, right: f.x + half + 9, low: f.y + low + 7 });
+    const ways = hash(f.path) % 2 ? [1, -1] : [-1, 1];
+    let [best, least] = [null, Infinity];
+    for (const { part, more, down, cost } of PLACES) {
+      if (cost >= least) break;
+      for (const side of ways) {
+        // Before it means before all of it.
+        const [mx, my] = [f.x + side * (half * part + more), f.y + down + (part < 1 ? low : 0)];
+        if (!dry(mx + side * 8, my) || !dry(mx + side * 2, my)) continue;
+        const [x, y] = [mx + side * 8 * LIFE, my + 2 * LIFE];
+        const front = around.filter(([foot]) => foot > y);
+        const veiled = SCENE.filter(([u, v]) => front.some(([, over]) => over(x + u, y - v))).length / SCENE.length;
+        if (veiled + cost < least) [best, least] = [{ mx, my, side }, veiled + cost];
+      }
+    }
+    return best;
+  }
+
+  // Whether somebody's face is behind something, so that they do not see us either.
+  veiled({ x, y }, scale) {
+    const { k, x: left, y: top } = this.held;
+    const [mx, my] = [(x - left) / k, (y - top) / k];
+    const face = my - (5.6 * scale) / k;
+    return this.hiding({ left: mx, top: face, right: mx, low: my }).some(([foot, over]) => foot > my && over(mx, face));
   }
 
   // The largest battle, if it is large enough, has drawn a dragon.
@@ -754,7 +828,7 @@ export class Muster {
       if (!w.seen) continue;
       const [nx] = spot(run, (t + (there ? 0.01 : -0.01)) * run.long);
       const way = nx < w.mx ? -1 : 1;
-      const { look } = this.mood(w, w, w.seed, { scale, clock, still });
+      const { look } = this.mood(w, w, w.seed, { type: 'traveller', scale, clock, still });
       const wet = road.ferries.some(([from, to]) => t * run.long > from && t * run.long < to);
       w.show = () => this.behind(ctx, w.mx, w.my, view, room, () => (wet ? boat(ctx, w.x, w.y, w.size, way, clock + w.seed, pal, w.seed, look) : traveller(ctx, w.x, w.y, w.size, way, clock + w.seed, pal, { ...w, look })));
     }
@@ -771,7 +845,7 @@ export class Muster {
       if (!r.seen) continue;
       const way = spot(r.run, gone + 3)[0] < r.mx ? -1 : 1;
       const color = this.color(r.house, pal);
-      const { look } = this.mood(r, r, r.seed, { scale, clock, still });
+      const { look } = this.mood(r, r, r.seed, { type: 'rider', scale, clock, still });
       const wet = this.world.high[node(r.mx, r.my)] <= 0;
       this.behind(ctx, r.mx, r.my, view, room, () => (wet ? boat(ctx, r.x, r.y, scale, way, clock + r.seed, pal, r.seed, look) : courier(ctx, r.x, r.y, scale, way, clock, pal, { color, seed: r.seed, look })));
     }

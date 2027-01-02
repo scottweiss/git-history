@@ -2,9 +2,10 @@
 // is an outline and a few strokes. Closer the outline breaks up into leaves or
 // needles, and there is bark, a shadow, and now and then something to find.
 
+import { among, clad, dyed, stand, warmth } from './folk.js';
 import { dice } from './noise.js';
 import { TAU, clamp, ease, mix } from './numbers.js';
-import { flick, hatch, lash, spread, trace } from './pen.js';
+import { flick, hatch, lash, spread, tinted, trace } from './pen.js';
 
 // How wide a fine line is, in pixels. Wider ones take ten times as long.
 const HAIR = 0.49;
@@ -136,19 +137,20 @@ function spray(ctx, { whole, twig }, x, y, turn, long, bend, from) {
 const hidden = (front, x, y, edge = 1.3) => front.some((o) => ((x - o.x) / o.a) ** 2 + ((y - o.y) / o.b) ** 2 < edge);
 
 // The paths of some clumps that are drawn together: their bodies, the leaves at
-// their edges, large and small and with thin and bold lines, and their shade.
-const layer = () => {
-  const [body, a, b, c, d, ...dark] = Array.from({ length: 8 }, () => new Path2D());
-  return { body, large: [a, b], tiny: [c, d], dark };
-};
+// their edges, large and small and with thin and bold lines, and their shade. Very close
+// the leaves of the shade go down in `rows`, like shingles, and some are darker than others.
+const [SHINGLES, TONES] = [9, 3];
+const layer = ({ whole }) => ({ body: new Path2D(), large: [], tiny: [], dark: [[], [], []], rows: whole ? SHINGLES : 1, sides: whole ? 3 : 1 });
+const onto = (list, i, ...leaf) => stamp((list[i] ??= new Path2D()), ...leaf);
 
 // How well each size of leaves can be seen. Closer there are small ones instead
-// of large ones at the edge, and more and more sizes in the shade.
-const sizes = ({ rim, small, sizes: list }, eye) => ({ coarse: 1 - eye.see(rim, 7, 10), fine: eye.see(small, 3.3, 5.5), more: eye.see(rim, 2.2, 4.8), dark: list.map(([, size], i) => (i ? eye.see(size, 2.4, 4.6) : 1)) });
+// of large ones at the edge, and more and more sizes in the shade. Very close a leaf
+// is as `whole` as paper, and hides what is behind it.
+const sizes = ({ rim, small, sizes: list }, eye) => ({ coarse: 1 - eye.see(rim, 7, 10), fine: eye.see(small, 3.3, 5.5), more: eye.see(rim, 2.2, 4.8), dark: list.map(([, size], i) => (i ? eye.see(size, 2.4, 4.6) : 1)), whole: eye.see(0.62, 14, 21) });
 
 // The body of a clump, and the leaves at its edge. They get lost in the light,
 // but not against the sky or before a gap.
-function edge({ body, large, tiny }, { x, y, a, b, sky, gap }, front, { marks, way, rim, small }, { coarse, fine, more }, roll, from) {
+function edge({ body, large, tiny, sides }, { x, y, a, b, sky, gap }, front, { marks, way, rim, small }, { coarse, fine, more }, roll, from) {
   const n = Math.round((Math.PI * (a + b)) / rim);
   const spots = [];
   for (let i = 0; i < n; i++) {
@@ -169,21 +171,21 @@ function edge({ body, large, tiny }, { x, y, a, b, sky, gap }, front, { marks, w
     const dark = c * 0.6 + s * 0.8;
     const seen = (sky && c * sky[0] + s * sky[1] > 0.5) || (gap && c * Math.cos(gap.way) + s * Math.sin(gap.way) > 0.6);
     const lost = g > (seen ? 0.96 : mix(0.15 + dark * 0.8, 0.8 + dark * 0.4, more));
-    if (coarse && !lost) stamp(large[dark > 0.1 ? 1 : 0], marks[(e * 8) | 0], mx, my, way(c, s, f), Math.hypot(x1 - x0, y1 - y0) * (0.95 + 0.4 * h));
+    if (coarse && !lost) onto(large, dark > 0.1 ? 1 : 0, marks[(e * 8) | 0], mx, my, way(c, s, f), Math.hypot(x1 - x0, y1 - y0) * (0.95 + 0.4 * h));
     if (!fine) continue;
     for (let q = 0; q < 3; q++) {
       const p = (from + i * 3 + q) % MANY;
       if (lost && PICK[p] < 0.75) continue;
       const t = (q + 0.5 + (PICK[p] - 0.5) * 0.8) / 3;
       const bulge = 1.7 * t * (1 - t) * out + (TURN[p] - 0.6) * 0.16;
-      stamp(tiny[dark > 0.1 && PICK[p] > 0.4 ? 1 : 0], marks[(TURN[p] * 8) | 0], mix(x0, x1, t) + c * bulge, mix(y0, y1, t) + s * bulge, way(c, s, TURN[p]), small * (0.75 + 0.6 * TURN[p]));
+      onto(tiny, 2 * (q % sides) + (dark > 0.1 && PICK[p] > 0.4 ? 1 : 0), marks[(TURN[p] * 8) | 0], mix(x0, x1, t) + c * bulge, mix(y0, y1, t) + s * bulge, way(c, s, TURN[p]), small * (0.75 + 0.6 * TURN[p]));
     }
   }
 }
 
 // Shade, by scribbled leaves: many of them below and to the right, and where
 // the clump goes behind another one.
-function shade({ dark }, m, front, leaves, seen, from) {
+function shade({ dark, rows }, m, front, leaves, seen, from) {
   let i = from;
   for (const [j, [per, size]] of leaves.sizes.entries()) {
     if (!seen.dark[j]) break;
@@ -191,15 +193,20 @@ function shade({ dark }, m, front, leaves, seen, from) {
       i = (i + 1) % MANY;
       const [u, v] = [LEFT[i], DOWN[i]];
       if (u * u + v * v > 0.96) continue;
-      let tone = 0.05 + m.dark + 0.95 * ease((u * 0.5 + v * 0.75) / 0.95) - PICK[i];
-      if (tone < -m.deep) continue;
+      let tone = 0.05 + m.dark + 0.95 * ease((u * 0.5 + v * 0.75) / 0.95);
+      if (tone < PICK[i] - m.deep) continue;
       const [x, y] = [m.x + u * m.a, m.y + v * m.b];
       for (const o of front) {
         const d = ((x - o.x) / o.a) ** 2 + ((y - o.y) / o.b) ** 2;
         if (d < 1.2) tone = -9;
         else if (d < 1.96) tone += m.deep * (1 - (Math.sqrt(d) - 1) / 0.4);
       }
-      if (tone > 0) stamp(dark[j], leaves.marks[(LONG[i] * 8) | 0], x, y, leaves.way(u, v, TURN[i]), size * (0.8 + 0.5 * PICK[i]));
+      if (tone <= PICK[i]) continue;
+      // The stalk of each is behind the tip of another, so those that reach out the
+      // farthest go first.
+      const way = leaves.way(u, v, TURN[i]);
+      const row = Math.floor(clamp(0.5 - 0.5 * (u * Math.cos(way) + v * Math.sin(way)), 0, 0.999) * rows);
+      onto(dark[j], row * TONES + Math.min(TONES - 1, Math.floor((1.1 * tone - 0.7 * PICK[i]) * TONES)), leaves.marks[(LONG[i] * 8) | 0], x, y, way, size * (0.8 + 0.5 * PICK[i]));
     }
   }
 }
@@ -217,20 +224,25 @@ function twigs(path, leaves, m, front, roll, from) {
 }
 
 // Puts a layer down.
-function lay(ctx, { body, large, tiny, dark }, near, seen, eye) {
+function lay(ctx, { body, large, tiny, dark, rows }, near, seen, pal, eye) {
+  const put = (path, how, tone, bold = false) => {
+    if (!path) return;
+    if (seen.whole) {
+      ctx.globalAlpha = near * how * seen.whole;
+      ctx.fillStyle = tone ? tinted(pal.shade, pal.land, tone) : pal.land;
+      ctx.fill(path);
+    }
+    ctx.globalAlpha = near * how;
+    if (bold) twice(ctx, path, 0.35 * eye.px);
+    else ctx.stroke(path);
+  };
   ctx.globalAlpha = near;
   ctx.fill(body);
-  for (const [[thin, bold], how] of [[large, seen.coarse], [tiny, seen.fine]]) {
-    if (!how) continue;
-    ctx.globalAlpha = near * how;
-    ctx.stroke(thin);
-    twice(ctx, bold, 0.35 * eye.px);
+  for (const [list, how] of [[large, seen.coarse], [tiny, seen.fine]]) {
+    if (how) for (const [i, path] of list.entries()) put(path, how, 0, i % 2);
   }
-  for (const [j, how] of seen.dark.entries()) {
-    if (!how) break;
-    ctx.globalAlpha = near * how;
-    ctx.stroke(dark[j]);
-  }
+  for (let i = 0; i < rows * TONES; i++) for (const [j, how] of seen.dark.entries()) if (how) put(dark[j][i], how, i % TONES);
+  ctx.fillStyle = pal.land;
 }
 
 // A bough that gets thinner, dark on its lower side.
@@ -310,14 +322,16 @@ function fringe(ctx, { near, kind }, { x, y, a, b, gap }, from, eye) {
   const seen = near * eye.see(small, 2, 4);
   if (!seen || kind !== OAK) return;
   ctx.globalAlpha = seen;
-  ctx.beginPath();
-  for (let i = 0; i < 12; i++) {
-    const k = (from + i) % MANY;
-    const t = gap.way + ((i - 5.5) * 0.2 * gap.long) / a + (PICK[k] - 0.5) * 0.1;
-    stamp(ctx, whole, x + Math.cos(t) * a, y + Math.sin(t) * b, t + (TURN[k] - 0.5) * 2.4, small * (0.8 + 0.5 * LONG[k]));
+  for (const first of [0, 1]) {
+    ctx.beginPath();
+    for (let i = first; i < 12; i += 2) {
+      const k = (from + i) % MANY;
+      const t = gap.way + ((i - 5.5) * 0.2 * gap.long) / a + (PICK[k] - 0.5) * 0.1;
+      stamp(ctx, whole, x + Math.cos(t) * a, y + Math.sin(t) * b, t + (TURN[k] - 0.5) * 2.4, small * (0.8 + 0.5 * LONG[k]));
+    }
+    ctx.fill();
+    ctx.stroke();
   }
-  ctx.fill();
-  ctx.stroke();
 }
 
 // A crown is clumps of leaves, one in front of the other. A gap goes between
@@ -328,12 +342,12 @@ function crown(ctx, t, clumps, pal, eye) {
   ctx.strokeStyle = pal.ink;
   ctx.fillStyle = pal.land;
   ctx.lineWidth = HAIR * eye.px;
-  let now = layer();
+  let now = layer(seen);
   const over = new Path2D();
   for (const [j, m] of clumps.entries()) {
     if (m.gap) {
-      lay(ctx, now, near, seen, eye);
-      now = layer();
+      lay(ctx, now, near, seen, pal, eye);
+      now = layer(seen);
     }
     if (!eye.near(m.x, m.y, Math.max(m.a, m.b) + 1.6 + (m.gap ? m.gap.long : 0))) continue;
     const roll = dice(seed + 307 + j * 17);
@@ -343,13 +357,13 @@ function crown(ctx, t, clumps, pal, eye) {
     const from = Math.floor(roll() * MANY);
     shade(now, m, front, leaves, seen, from);
     twigs(over, leaves, m, front, roll, from);
-    if (m.gap) {
-      lay(ctx, now, near, seen, eye);
-      fringe(ctx, t, m, seed + j * 97, eye);
-      now = layer();
+    if (m.gap || seen.whole) {
+      lay(ctx, now, near, seen, pal, eye);
+      if (m.gap) fringe(ctx, t, m, seed + j * 97, eye);
+      now = layer(seen);
     }
   }
-  lay(ctx, now, near, seen, eye);
+  lay(ctx, now, near, seen, pal, eye);
   ctx.globalAlpha = near * eye.see(leaves.twig, 4.2, 6);
   ctx.fill(over);
   ctx.stroke(over);
@@ -384,16 +398,24 @@ function threads(ctx, { seed, near, kind: { leaves } }, clumps, down, eye) {
   const seen = near * eye.see(leaves.twig, 1.4, 3.4);
   if (!seen) return;
   const own = dice(seed + 131);
+  const { whole } = sizes(leaves, eye);
+  const put = () => {
+    ctx.globalAlpha = seen * whole;
+    if (whole) ctx.fill();
+    ctx.globalAlpha = seen;
+    ctx.stroke();
+    ctx.beginPath();
+  };
   ctx.beginPath();
   for (const m of clumps) {
     for (const i of [-1, 1]) {
       const [e, f, g] = [own(), own(), own()];
       const u = i * 0.4 + (e - 0.5) * 0.6;
       spray(ctx, leaves, m.x + u * m.a, m.y + Math.sqrt(1 - u * u) * m.b * (0.5 + 0.35 * f), down * (Math.PI / 2 - u * 0.5), 0.7 + 0.7 * g, u * 0.35, Math.floor(e * MANY));
+      if (whole) put();
     }
   }
-  ctx.globalAlpha = seen;
-  ctx.stroke();
+  put();
 }
 
 // A poplar is a tall flame: narrow clumps in rows, with all leaves turned up.
@@ -834,7 +856,8 @@ function owl(ctx, { at }, pal, eye) {
     ctx.beginPath();
     ctx.ellipse(0.2, 0.2, 2.75, 4, 0.1, 0, TAU);
     ctx.fill();
-    ink(ctx, 'M-2-2.4C-1.4-1.8 1.4-1.8 2-2.4C2.5-1 2.4 1.5 2.1 3.6C1 4.3-.9 4.3-1.9 3.6C-2.3 1.5-2.5-1-2-2.4Z', pal.land);
+    ink(ctx, 'M-2-2.4C-1.4-1.8 1.4-1.8 2-2.4C2.5-1 2.4 1.5 2.1 3.6C1 4.3-.9 4.3-1.9 3.6C-2.3 1.5-2.5-1-2-2.4Z', pal.dye('hound'));
+    for (const x of [-0.95, 0.95]) dot(ctx, x, -0.7, 0.82, pal.dye('corn'));
     for (const x of [-0.95, 0.95]) {
       ring(ctx, x, -0.7, 0.82);
       dot(ctx, x, -0.7, 0.46, pal.ink);
@@ -844,15 +867,30 @@ function owl(ctx, { at }, pal, eye) {
   });
 }
 
+// A child on a swing, who holds on with both hands.
+const SWUNG = { hip: [-0.15, -0.55], tilt: -0.12, feet: [[2.0, 1.35], [2.25, 1.1]], hands: [[1.25, -2.7], [-1.3, -2.5]] };
+const RIDES = among(
+  clad({ hat: 'bare', hair: 'copper', young: true, sleeves: 'card' }, 'madder', SWUNG),
+  clad({ hat: 'bare', hair: 'straw', young: true, hose: 'card' }, 'woad', SWUNG),
+  clad({ hat: 'cap', cloth: 'russet', skin: 2, young: true, sleeves: 'card' }, 'moss', SWUNG),
+);
+
 // A swing, and often a child on it.
-function swing(ctx, { x, y, r }, pal, eye, roll) {
+function swing(ctx, { x, y, r, seed }, pal, eye, roll) {
   const long = (0.95 * r - 0.55) / 0.075;
-  find(ctx, x - r * 0.62, y - 0.95 * r, 0.75, eye, () => {
-    ctx.rotate(0.05 + 0.14 * roll());
+  const lean = 0.05 + 0.14 * roll();
+  const [u, v] = [x - r * 0.62, y - 0.95 * r];
+  const rides = roll() >= 0.35;
+  find(ctx, u, v, 0.75, eye, () => {
+    ctx.rotate(lean);
     ctx.translate(0, long);
     ways(ctx, [[-1.9, -long, -1.9, 0], [1.9, -long, 1.9, 0]]);
-    ink(ctx, 'M-2.8-.3L2.8-.3L2.8.4L-2.8.4Z', pal.land);
-    if (roll() < 0.35) return;
+    ink(ctx, 'M-2.8-.3L2.8-.3L2.8.4L-2.8.4Z', pal.dye('pale'));
+  });
+  if (!rides || stand(ctx, RIDES, u - Math.sin(lean) * long * 0.075, v + Math.cos(lean) * long * 0.075, pal, eye, { size: 0.75, seed, wide: 0 })) return;
+  find(ctx, u, v, 0.75, eye, () => {
+    ctx.rotate(lean);
+    ctx.translate(0, long);
     ink(ctx, 'M-.9-.4L1-.4C2.2-.2 2.9 1.4 3.3 3L4.3 3.2L4.2 3.8L2.4 3.8C2 2.2 1.6 1.2.8 1C-.2.9-1.1.5-.9-.4Z', pal.land);
     ink(ctx, 'M-1.3-.2C-1.4-2.4-1-4.3-.2-4.8C.8-4.7 1.3-2.5 1.4-.3Z', pal.land);
     ways(ctx, [[0.2, -4, 1.9, -3.5], [-0.5, -4, -1.8, -3.6], [0.5, -3.6, 0.9, -0.6], [0.7, -2.8, 1, -0.6], [0.9, -2, 1.2, -0.6]]);
@@ -866,7 +904,7 @@ function swing(ctx, { x, y, r }, pal, eye, roll) {
 function hive(ctx, { x, y, r }, pal, eye, roll) {
   find(ctx, x - r * 0.48, y - 0.52 * r, 0.8, eye, () => {
     ways(ctx, [[-0.7, -9, -0.5, 0.4], [0.7, -9, 0.5, 0.4]]);
-    ink(ctx, 'M0 0C2.4 0 3.8 2 3.7 4.4C3.6 6.8 2 8.6 0 8.8C-2 8.6-3.6 6.8-3.7 4.4C-3.8 2-2.4 0 0 0Z', pal.land);
+    ink(ctx, 'M0 0C2.4 0 3.8 2 3.7 4.4C3.6 6.8 2 8.6 0 8.8C-2 8.6-3.6 6.8-3.7 4.4C-3.8 2-2.4 0 0 0Z', pal.dye('straw'));
     ctx.beginPath();
     for (const [v, w] of [[1.4, 2.7], [2.9, 3.5], [4.4, 3.7], [5.9, 3.3], [7.3, 2.3]]) {
       ctx.moveTo(-w, v);
@@ -893,12 +931,12 @@ function nest(ctx, { x, y, r, kind }, pal, eye, roll) {
   find(ctx, nx, ny, 1, eye, () => {
     for (const [u, s] of [[-1.9, 0.9], [1.7, 0.85], [0, 1]]) {
       const v = -3.1 * s - 0.6;
-      dot(ctx, u, v, 1.15 * s, pal.land);
+      dot(ctx, u, v, 1.15 * s, pal.dye('hound'));
       ring(ctx, u, v, 1.15 * s);
-      ink(ctx, `M${u - 0.5} ${v - 0.8}L${u - 0.75} ${v - 2.7}L${u} ${v - 1.4}L${u + 0.75} ${v - 2.6}L${u + 0.5} ${v - 0.8}`, pal.land);
+      ink(ctx, `M${u - 0.5} ${v - 0.8}L${u - 0.75} ${v - 2.7}L${u} ${v - 1.4}L${u + 0.75} ${v - 2.6}L${u + 0.5} ${v - 0.8}`, pal.dye('corn'));
       dot(ctx, u - 0.45, v - 0.2, 0.2, pal.ink);
     }
-    ink(ctx, 'M-4.6-2.9C-4 .4-2 1.3 0 1.3C2.2 1.3 4.1 .3 4.6-2.9C2-2-2-2-4.6-2.9Z', pal.land);
+    ink(ctx, 'M-4.6-2.9C-4 .4-2 1.3 0 1.3C2.2 1.3 4.1 .3 4.6-2.9C2-2-2-2-4.6-2.9Z', pal.dye('pale'));
     ctx.beginPath();
     for (let i = 0; i < 26; i++) {
       const v = -2.7 + 3.9 * roll();
@@ -915,8 +953,8 @@ function nest(ctx, { x, y, r, kind }, pal, eye, roll) {
 // A squirrel with an acorn.
 function squirrel(ctx, { x, y, r }, pal, eye) {
   find(ctx, x - r * 0.55, y + 0.12 * r, 0.75, eye, () => {
-    ink(ctx, 'M1.5-.2C4.1-.4 5-2.6 4.3-4.7C3.7-6.6 3.6-8 4.7-8.8C5.9-9.6 7.4-8.6 7.2-7C7.1-6.2 6.6-5.8 6.2-5.9C7.5-3.8 6.9.1 2.7.2Z', pal.land);
-    ink(ctx, 'M-3-6.5C-2.7-7.6-1.7-8.3-.9-8.1L-.7-9.3L0-7.9C.9-7.2.9-6.1.6-5.4C2.1-4.4 2.6-2 1.9-.1L-2.5 0C-2.8-.6-1.9-.9-1.2-.9C-1.5-1.7-1.5-2.5-1.3-3.1L-2.7-3.6C-3-4.1-2.5-4.6-1.5-4.6C-1.2-5.2-1.5-5.5-2-5.7C-2.6-5.7-3.1-6-3-6.5Z', pal.land);
+    ink(ctx, 'M1.5-.2C4.1-.4 5-2.6 4.3-4.7C3.7-6.6 3.6-8 4.7-8.8C5.9-9.6 7.4-8.6 7.2-7C7.1-6.2 6.6-5.8 6.2-5.9C7.5-3.8 6.9.1 2.7.2Z', pal.dye('copper'));
+    ink(ctx, 'M-3-6.5C-2.7-7.6-1.7-8.3-.9-8.1L-.7-9.3L0-7.9C.9-7.2.9-6.1.6-5.4C2.1-4.4 2.6-2 1.9-.1L-2.5 0C-2.8-.6-1.9-.9-1.2-.9C-1.5-1.7-1.5-2.5-1.3-3.1L-2.7-3.6C-3-4.1-2.5-4.6-1.5-4.6C-1.2-5.2-1.5-5.5-2-5.7C-2.6-5.7-3.1-6-3-6.5Z', pal.dye('copper'));
     ctx.beginPath();
     for (let i = 0; i < 9; i++) {
       const k = Math.sin((i / 8) * 3);
@@ -928,19 +966,19 @@ function squirrel(ctx, { x, y, r }, pal, eye) {
     }
     ctx.stroke();
     dot(ctx, -1.5, -7, 0.32, pal.ink);
-    ink(ctx, 'M-3.6-4.9C-3.9-3.9-3.4-3.1-3-3C-2.6-3.1-2.3-3.9-2.6-4.9Z', pal.land);
-    ink(ctx, 'M-3.8-4.9C-3.6-5.7-2.6-5.7-2.4-4.9Z', pal.ink);
+    ink(ctx, 'M-3.6-4.9C-3.9-3.9-3.4-3.1-3-3C-2.6-3.1-2.3-3.9-2.6-4.9Z', pal.dye('corn'));
+    ink(ctx, 'M-3.8-4.9C-3.6-5.7-2.6-5.7-2.4-4.9Z', pal.dye('walnut', pal.ink));
   });
 }
 
 // Somebody small lives between the roots.
 function door(ctx, { at }, pal, eye) {
   find(ctx, ...at(0, -0.1), 0.8, eye, () => {
-    ink(ctx, 'M-2.9.3L-2.9-3.6C-2.8-7.6 2.8-7.6 2.9-3.6L2.9.3Z', pal.land);
+    ink(ctx, 'M-2.9.3L-2.9-3.6C-2.8-7.6 2.8-7.6 2.9-3.6L2.9.3Z', pal.dye('pale'));
     ink(ctx, 'M-2.1.2L-2.1-3.5C-2-6.4 2-6.4 2.1-3.5L2.1.2Z', pal.red);
     ways(ctx, [[-0.7, 0.2, -0.7, -5.5], [0.7, 0.2, 0.7, -5.5], [-2.9, -3.4, -2.1, -3.4], [2.1, -3.4, 2.9, -3.4], [-1.7, -6.3, -1.3, -5.3], [1.7, -6.3, 1.3, -5.3], [-2.1, -1.2, -0.9, -1.2], [-2.1, -4, -0.9, -4]]);
-    dot(ctx, 1.4, -2.4, 0.32, pal.land);
-    ink(ctx, 'M-3.6.2L3.6.2L4 1.3L-4 1.3Z', pal.land);
+    dot(ctx, 1.4, -2.4, 0.32, pal.dye('corn'));
+    ink(ctx, 'M-3.6.2L3.6.2L4 1.3L-4 1.3Z', pal.dye('stone'));
   });
 }
 
@@ -948,14 +986,14 @@ function door(ctx, { at }, pal, eye) {
 function logs(ctx, { x, y, r }, pal, eye) {
   find(ctx, x - r * 0.75, y + 0.16 * r, 0.95, eye, () => {
     for (const [u, v] of [[-3.6, -1.5], [-0.5, -1.5], [2.6, -1.5], [-2, -4.1], [1.1, -4.1]]) {
-      ink(ctx, `M${u - 0.3} ${v - 1.5}L${u + 3.7} ${v - 2.5}Q${u + 5.4} ${v - 1.2} ${u + 4} ${v + 0.5}L${u + 0.3} ${v + 1.5}Z`, pal.land);
+      ink(ctx, `M${u - 0.3} ${v - 1.5}L${u + 3.7} ${v - 2.5}Q${u + 5.4} ${v - 1.2} ${u + 4} ${v + 0.5}L${u + 0.3} ${v + 1.5}Z`, pal.dye('pale'));
       ways(ctx, [[u + 1.7, v + 0.2, u + 4.1, v - 0.5], [u + 1.8, v + 0.7, u + 4.2, v], [u + 1.5, v - 0.5, u + 3.9, v - 1.2]]);
-      dot(ctx, u, v, 1.42, pal.land);
+      dot(ctx, u, v, 1.42, pal.dye('cut'));
       for (const k of [1.42, 0.9, 0.42]) ring(ctx, u, v, k);
       ways(ctx, [[u, v, u + 0.9, v - 1]]);
     }
-    ink(ctx, 'M-1.7-9.6L-1.1-9.8L1.3-5.2L.7-4.9Z', pal.land);
-    ink(ctx, 'M.2-5.9L2-6.5C2.6-5.4 2.5-4.4 1.9-3.7L.4-4.6Z', pal.ink);
+    ink(ctx, 'M-1.7-9.6L-1.1-9.8L1.3-5.2L.7-4.9Z', pal.dye('cut'));
+    ink(ctx, 'M.2-5.9L2-6.5C2.6-5.4 2.5-4.4 1.9-3.7L.4-4.6Z', pal.dye('steel', pal.ink));
   });
 }
 
@@ -963,7 +1001,7 @@ function logs(ctx, { x, y, r }, pal, eye) {
 function mistletoe(ctx, { x, y, r }, pal, eye, roll) {
   for (const [u, up] of [[-0.24, 1.9], [0.22, 1.35], [-0.12, 1]]) {
     find(ctx, x + (u + 0.1 * roll()) * r, y - (up + 0.2 * roll()) * r, 0.75 + 0.35 * roll(), eye, () => {
-      dot(ctx, 0, 0, 4.4, pal.land);
+      dot(ctx, 0, 0, 4.4, pal.dye('moss'));
       ctx.beginPath();
       for (let i = 0; i < 70; i++) {
         const [a, d] = [i * 2.4, 4.7 * Math.sqrt((i + 0.5) / 70)];
@@ -976,7 +1014,7 @@ function mistletoe(ctx, { x, y, r }, pal, eye, roll) {
       }
       ctx.stroke();
       for (const [a, b] of [[-1.7, -1.2], [0.2, -2.3], [0.3, 0.6], [-2.4, 1.1]]) {
-        dot(ctx, a, b, 0.55, pal.card);
+        dot(ctx, a, b, 0.55, pal.dye('linen', pal.card));
         ring(ctx, a, b, 0.55);
       }
     });
@@ -986,7 +1024,7 @@ function mistletoe(ctx, { x, y, r }, pal, eye, roll) {
 // A woodpecker at work.
 function woodpecker(ctx, { at }, pal, eye) {
   find(ctx, ...at(0.34, -1), 0.85, eye, () => {
-    ink(ctx, 'M.6-7.3L-1-7.9C-1.6-9.1-3.4-8.8-3.6-7.3C-3.7-6.1-4.4-5.3-4.5-3.8C-4.6-2-3.3-.7-2-.1L.2 2.6L-.4-.6C-.8-1.8-.7-2.8-.9-4C-1-5.2-1.2-5.9-.9-6.6Z', pal.land);
+    ink(ctx, 'M.6-7.3L-1-7.9C-1.6-9.1-3.4-8.8-3.6-7.3C-3.7-6.1-4.4-5.3-4.5-3.8C-4.6-2-3.3-.7-2-.1L.2 2.6L-.4-.6C-.8-1.8-.7-2.8-.9-4C-1-5.2-1.2-5.9-.9-6.6Z', pal.dye('linen'));
     ink(ctx, 'M-3.5-6.7C-4.6-5.4-4.9-3.4-3.9-1.8L-2-.1L.1 2.4C-1.5-.4-2.3-2.4-2.5-4.6Z', pal.ink);
     ink(ctx, 'M-1.2-8.1C-1.7-9.2-3.3-8.9-3.6-7.4C-2.9-8-2-8.3-1.2-8.1Z', pal.red);
     dot(ctx, -1.9, -7.4, 0.3, pal.ink);
@@ -1017,9 +1055,9 @@ function toadstools(ctx, { x, y, r }, pal, eye, roll) {
       const v = 0.5 * roll();
       const at = (list) => list.map((k, i) => (i % 2 ? v : u) + k * s);
       const [a, b, c, d, e, f, g, h] = at([-0.45, -2.1, -0.35, -0.8, -0.75, 0, 0.75, 0]);
-      ink(ctx, `M${a} ${b}Q${c} ${d} ${e} ${f}L${g} ${h}Q${u + 0.4 * s} ${d} ${u + 0.45 * s} ${b}Z`, pal.land);
+      ink(ctx, `M${a} ${b}Q${c} ${d} ${e} ${f}L${g} ${h}Q${u + 0.4 * s} ${d} ${u + 0.45 * s} ${b}Z`, pal.dye('linen'));
       ink(ctx, `M${u - 2.1 * s} ${v - 2.3 * s}C${u - 2 * s} ${v - 4.7 * s} ${u + 2 * s} ${v - 4.7 * s} ${u + 2.1 * s} ${v - 2.3 * s}Q${u} ${v - 1.7 * s} ${u - 2.1 * s} ${v - 2.3 * s}Z`, pal.red);
-      for (const [p, q, k] of [[-0.9, -3.1, 0.3], [0.2, -3.6, 0.34], [1, -2.9, 0.26], [0, -2.6, 0.22]]) dot(ctx, u + p * s, v + q * s, k * s, pal.land);
+      for (const [p, q, k] of [[-0.9, -3.1, 0.3], [0.2, -3.6, 0.34], [1, -2.9, 0.26], [0, -2.6, 0.22]]) dot(ctx, u + p * s, v + q * s, k * s, pal.dye('linen'));
     }
   });
 }
@@ -1047,7 +1085,9 @@ function look(ctx, t, where, pal, eye) {
   if (!it) return;
   ctx.globalAlpha = seen;
   ctx.strokeStyle = pal.ink;
-  it(ctx, t, pal, eye, roll);
+  // Each has the color of the tree at first, and its own up close.
+  const warm = warmth(eye);
+  it(ctx, t, { ...pal, dye: (name, flat = pal.land) => dyed(flat, name, warm, pal) }, eye, roll);
 }
 
 // The outline, as one sees it from afar. `lift` raises the foot of a pine, and `way` is
@@ -1086,19 +1126,21 @@ function outline(ctx, { x, y, r, turn, kind }, slim = 1, lift = 0, way = 1) {
 
 // A rim of light keeps a tree apart from what is behind. Around a pine or a fir
 // it is as thin as a needle and follows every bough, so that one sees through
-// below and between them.
+// below and between them. Up close there is none: what is behind has another color there,
+// and the leaves hide it.
 function rim(ctx, t, eye) {
   const { x, y, r, kind, boughs: list } = t;
+  const close = eye.see(0.62, 9, 16);
   ctx.globalAlpha = list ? eye.see(0.1, 0.5, 1) : t.near;
   if (!ctx.globalAlpha) return;
   ctx.beginPath();
   if (list) {
     const top = y - r * kind.boughs.tall;
-    trace(ctx, [x, top - 0.25, x + 0.4, top + 1, x - 0.4, top + 1]);
+    trace(ctx, [x, top - 0.25 + 0.2 * close, x + 0.4 - 0.15 * close, top + 1, x - 0.4 + 0.15 * close, top + 1]);
     ctx.closePath();
     // All but these have other boughs behind them.
-    list.forEach((row, j) => (j < list.length - 1 ? row.slice(0, 2) : row).forEach((b) => beside(b, eye) && sleeve(ctx, b, 0.1)));
-  } else outline(ctx, t, 1 + 0.1 / r);
+    list.forEach((row, j) => (j < list.length - 1 ? row.slice(0, 2) : row).forEach((b) => beside(b, eye) && sleeve(ctx, b, 0.1 * (1 - close))));
+  } else outline(ctx, t, 1 + 0.1 / r - 0.2 * close);
   ctx.fill();
 }
 

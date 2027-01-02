@@ -27,7 +27,7 @@ The land is the file tree of the trunk. It changes slowly: provinces and mountai
 
 Come closer and more is named: first the towns, then the peaks, then every file there is room for.
 
-You can come 40 times as close, and there is always as much to see. The map is not a picture that gets larger: everything on it is drawn anew for exactly as close as you look. From afar an oak is five strokes. Up close it has bark, leaves and sometimes an owl. What you find like that is only there for you to find.
+You can come 90 times as close, until you look people in the eye, and there is always as much to see. The map is not a picture that gets larger: everything on it is drawn anew for exactly as close as you look. From afar an oak is five strokes. Up close it has bark, leaves and sometimes an owl. What you find like that is only there for you to find.
 
 Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a map.
 
@@ -44,7 +44,7 @@ Rivers, ships at anchor and the sea serpent mean nothing. They just belong on a 
 - **People at work, close up:** a file that was changed in the last day, by whoever wears the color of their house. Woodcutters are at tests, miners and shepherds at code and settings, farmers at documents, diggers at generated files, and masons at a folder.
 - **Galloping rider:** brings word to the castle of something that landed in the last 12 hours, the latest five.
 - **Feast around a pennant, close up:** it landed in the last four hours.
-- **The people:** they are only doing their work. It is best not to look at one of them for too long.
+- **The people:** they are only doing their work. It is best not to stay close to one of them for too long.
 - **Color on the land:** where work was done lately, in the color of the house that did most of it. It fades back to bare ink.
 - **Crossed swords in a burst:** branches in conflict, with the number of them. Each would conflict with at least one of the others if they met. Nobody has to merge anything for this to show. Arrows come from the armies that take part.
 - **Dragon:** it circles the largest battle once five branches or more are in it.
@@ -142,7 +142,7 @@ Where everything is on the map is kept in `.atlas/`, next to the mirrors. Delete
 - `public/sheets.js` puts the land together on the page from pieces, which a few `limner.js` workers draw for exactly as close as you look
 - `public/draw-land.js` draws one piece, and `standing.js` knows what stands on it. The drawings are in `woods.js`, `heights.js`, `hills.js`, `stone.js`, `wilds.js`, `desert.js`, `country.js`, `towns.js`, `castle.js`, `ground.js`, `ways.js`, `shores.js`, `seas.js`, `swimmers.js`, `ornaments.js` and `inlay.js`, all with the pen in `pen.js`
 - `public/letters.js` writes the names, and `paper.js` makes the parchment, the water and the color
-- `public/muster.js` is what moves on the land, drawn by `camps.js`, `works.js`, `travellers.js` and `wyrm.js` with the people in `figures.js`. `seek.js` finds places by name
+- `public/muster.js` is what moves on the land, drawn by `camps.js`, `works.js`, `travellers.js` and `wyrm.js` with the people in `people.js` and their animals in `beasts.js`. `folk.js` dresses those who never move. `seek.js` finds places by name
 - `public/past.js` works out the land of any day, `scribe.js` draws it in a worker and `replay.js` plays it
 - `public/watcher.js` is the little one in the corner, who takes you down. Nothing of the realm is loaded before that
 - `public/realm/realm.js` is the realm you walk in, and `hero.js` is you. `relief.js` makes the map's land into hills, `keep.js` is the plan of the castle, and `body.js` makes it all solid

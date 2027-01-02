@@ -1,5 +1,8 @@
 // What runs across the land: rivers, borders and roads.
 
+import { AFIELD, YARD } from './beasts.js';
+import { parts, tone } from './figures.js';
+import { WITH, among, clad, dyed, stand, warmth } from './folk.js';
 import { TAU, clamp, ease, mix } from './numbers.js';
 import { channels, flick, lash, smooth, speck, spread, swell, trace } from './pen.js';
 import { bridge } from './towns.js';
@@ -318,7 +321,8 @@ function dark(b, side, s) {
   return banked(b, side, s) * ease(clamp(0.5 + 0.7 * side * (dx * 0.8 - dy * 0.6), 0, 1));
 }
 
-export function rivers(ctx, world, pal, eye) {
+// Who is at the water is added to `later`, if there is one, and is drawn with that.
+export function rivers(ctx, world, pal, eye, later) {
   const gap = eye.gap(3);
   const open = opened(eye);
   const all = (open ? course(world) : world.rivers.map(bed)).map((b) => ({ ...b, parts: b.strip.shown(eye, 3) })).filter((b) => b.parts.length);
@@ -334,7 +338,7 @@ export function rivers(ctx, world, pal, eye) {
     });
   }
   if (!open) return;
-  for (const b of all) water(ctx, { ...b, from: POOL[0], to: b.mouth?.top ?? b.end }, pal, eye);
+  for (const b of all) water(ctx, { ...b, from: POOL[0], to: b.mouth?.top ?? b.end }, pal, eye, later);
   for (const b of all) if (!b.hidden && !b.parts[0][0]) spring(ctx, b, pal, eye);
 }
 
@@ -432,7 +436,7 @@ function ink(ctx, color, draw, alpha = 1) {
 }
 
 // All that can be seen of the water between `from` and `to`.
-function water(ctx, b, pal, eye) {
+function water(ctx, b, pal, eye, later) {
   const near = eye.see(1.6, 6, 12);
   shade(ctx, b, pal, eye, near);
   current(ctx, b, pal, eye);
@@ -440,7 +444,8 @@ function water(ctx, b, pal, eye) {
   bars(ctx, b, pal, eye);
   brows(ctx, b, pal, eye);
   rocks(ctx, b, pal, eye);
-  guests(ctx, b, pal, eye);
+  if (later) later.push(() => guests(ctx, b, pal, eye));
+  else guests(ctx, b, pal, eye);
   grass(ctx, b, pal, eye);
   reeds(ctx, b, pal, eye);
 }
@@ -772,7 +777,7 @@ function ducks(ctx, { strip, half, s, id }, pal, eye) {
 
 function duck(ctx, x, y, w, way, old, pal, eye) {
   const seen = eye.see(w, 5, 9);
-  if (!seen) return;
+  if (!seen || stand(ctx, old ? YARD.duck : AFIELD.duckling, x, y, pal, eye, { size: old ? 1 : 0.9, turn: way, wide: 0 })) return;
   ink(ctx, pal.water, () => {
     for (const k of [0, 1]) lash(ctx, x + way * w * 0.35, y + w * 0.03, x - way * w * (0.8 + 0.4 * k), y + w * (0.1 + 0.16 * k), eye.px * 0.7, 0.05 * way);
   }, seen);
@@ -795,6 +800,7 @@ function heron(ctx, b, pal, eye) {
   if (!seen) return;
   const [x, y] = strip.at(s, side * half(s) * 0.62);
   const way = speck(id, 1) < 0.5 ? 1 : -1;
+  if (stand(ctx, AFIELD.heron, x, y, pal, eye, { size: 1.15, turn: way, wide: 0 })) return;
   const at = (...points) => put(x, y, 1.25, way, points);
   ink(ctx, pal.water, () => {
     for (const k of [0, 1]) lash(ctx, ...at(-0.16 - 0.1 * k, -0.02 - 0.05 * k, 0.2 + 0.1 * k, -0.02 - 0.05 * k), eye.px * 0.7, -0.08);
@@ -826,7 +832,7 @@ function skiff(ctx, b, pal, eye) {
   ink(ctx, pal.water, () => {
     for (const k of [0, 1]) lash(ctx, ...at(-0.8 - 0.1 * k, -0.02 - 0.08 * k, 0.8 + 0.1 * k, -0.02 - 0.08 * k), eye.px * 0.8, -0.06 * way);
   }, seen);
-  ink(ctx, pal.land, () => {
+  ink(ctx, dyed(pal.land, 'pale', warmth(eye, 1.9), pal), () => {
     trace(ctx, hull);
     trace(ctx, rim);
   }, seen);
@@ -858,21 +864,38 @@ function lilies(ctx, b, pal, eye) {
     const leaf = [];
     for (let i = 0; i <= 12; i++) leaf.push(x + Math.cos(0.3 + k * 5 + (i / 12) * 5.7) * r, y + Math.sin(0.3 + k * 5 + (i / 12) * 5.7) * r * 0.5);
     leaf.push(x, y);
-    ink(ctx, pal.land, () => trace(ctx, leaf), 0.5 * seen);
+    const green = warmth(eye);
+    ink(ctx, dyed(pal.land, 'moss', green, pal), () => trace(ctx, leaf), (0.5 + 0.5 * green) * seen);
     ink(ctx, pal.ink, () => {
       swell(ctx, [...leaf, leaf[0], leaf[1]], 0.35 * eye.pen, { taper: 0.3 });
-      if (k < 0.35) for (let i = 0; i < 5; i++) lash(ctx, x, y - r * 0.1, x + (i - 2) * r * 0.32, y - r * (0.95 - 0.12 * (i - 2) ** 2), r * 0.1, 0.1 * (i - 2));
+      if (k < 0.35) for (let i = 0; i < 5; i++) lash(ctx, x, y - r * 0.1, x + (i - 2) * r * 0.32, y - r * (0.95 - 0.12 * (i - 2) ** 2), r * (0.1 + 0.16 * green), 0.1 * (i - 2));
     }, seen);
+    if (k < 0.35 && green) ink(ctx, tone('linen', pal), () => {
+      for (let i = 0; i < 5; i++) lash(ctx, x, y - r * 0.16, x + (i - 2) * r * 0.3, y - r * (0.9 - 0.12 * (i - 2) ** 2), r * 0.15, 0.1 * (i - 2));
+    }, green);
   }
 }
 
 // Somebody who washes her linen, with a basket beside her.
+const KNEELS = { hip: [-0.6, -1.5], tilt: 0.95, nod: -0.36, feet: [[-2.3, 0], [-1.7, 0]], hands: [[1.75, -1.68], [2.4, -0.8]] };
+const WRUNG = [
+  ['linen', [-6.5, -1.2, -6.2, -2.1, -5.5, -2.0, -5.1, -2.4, -4.4, -2.0, -4.2, -1.2], [[-6.0, -1.9, -5.6, -1.4], [-5.0, -2.2, -4.9, -1.5]]],
+  ['pale', [-6.8, -1.5, -6.8, -1.5, -3.9, -1.5, -3.9, -1.5, -4.2, 0, -4.4, 0.2, -6.3, 0.2, -6.5, 0], [[-6.7, -1.1, -5.3, -1.0, -4.0, -1.1], [-6.6, -0.6, -5.3, -0.5, -4.1, -0.6], [-6.1, -1.46, -5.9, 0.16], [-5.35, -1.46, -5.35, 0.16], [-4.6, -1.46, -4.8, 0.16]]],
+];
+const WASHES = among(...[[{ over: 'scarf' }, 'madder'], [{ skin: 1 }, 'woad'], [{ over: 'scarf', skin: 4 }, 'moss']].map(([who, cloth]) => clad({ hat: 'bare', gown: true, sleeves: 'card', ...who }, cloth, KNEELS)));
+const atWater = (ctx, seed, pal, eye) => {
+  parts(ctx, WRUNG, '', pal, eye, { size: 4, width: 0.42 });
+  WASHES(ctx, seed, pal, eye);
+  parts(ctx, [['linen', [1.56, -1.96, 2.1, -1.7, 2.5, -0.9, 3.2, -0.4, 4.0, -0.2, 4.6, 0.3, 5.5, 0.5, 5.9, 1.0, 5.1, 1.16, 4.4, 0.9, 3.7, 1.1, 3.0, 0.6, 2.5, 0.1, 2.0, -0.8], [[1.9, -1.6, 2.5, -0.3, 3.4, 0.4], [2.5, -0.7, 3.3, 0.1, 4.2, 0.4], [3.9, 0, 4.7, 0.7, 5.5, 0.9]]]], '', pal, eye, { size: 4, width: 0.42 });
+  parts(ctx, [['', [[2.7, 1.3, 4.2, 1.64, 6.3, 1.3], [3.5, 1.9, 4.9, 2.1, 6.8, 1.7], [6.2, 0.6, 6.8, 0.8, 7.2, 1.1]]]], '', pal, eye, { size: 4 });
+};
 function washing(ctx, b, pal, eye) {
   const { strip, s, side } = b;
   const seen = eye.see(0.9, 8, 14);
   if (!seen) return;
   const [x, y] = strip.at(s, bank(b, side, s, eye) + side * 0.12);
   const way = side * strip.way(s)[1] < 0 ? 1 : -1; // toward the water
+  if (stand(ctx, atWater, x, y, pal, eye, { size: 1.05, turn: way, wide: 0 })) return;
   const at = (...points) => put(x, y, 1, way, points);
   const skirt = smooth(at(-0.52, -0.06, -0.46, 0.14, -0.26, 0.3, -0.12, 0.26, 0.04, 0.12, 0.08, -0.06));
   const back = smooth(at(-0.28, 0.26, -0.24, 0.5, -0.06, 0.64, 0.06, 0.6, 0.02, 0.46, -0.1, 0.24));
@@ -1551,12 +1574,25 @@ function wheel(ctx, x, y, seed, pal, eye) {
 }
 
 // A peddler who rests on a stone beside the pack that he carries.
+const PACK = [
+  ['flax', [-6.0, 0.06, -6.5, -1.5, -6.3, -3.3, -5.4, -4.1, -4.1, -4.0, -3.3, -3.0, -3.1, -1.2, -3.4, 0.06, -4.6, 0.1], [[-6.2, -2.8, -5.7, -1.6], [-3.7, -3.2, -3.9, -2.2], [-5.9, -0.5, -4.8, -0.3, -3.6, -0.6]]],
+  ...[-5.5, -4.3].map((x) => ['strap', [x - 0.13, -4.1, x - 0.13, -4.1, x + 0.13, -4.1, x + 0.13, -4.1, x + 0.2, -2, x + 0.16, 0.08, x + 0.16, 0.08, x - 0.1, 0.08, x - 0.1, 0.08, x - 0.08, -2]]),
+  ['madder', [-6.3, -4.2, -6.4, -4.8, -5.9, -5.1, -4.0, -5.0, -3.4, -4.7, -3.5, -4.1, -4.2, -3.9, -5.8, -3.96], [[-5.8, -5.0, -5.5, -4.5, -5.8, -4.0], [-3.9, -4.9, -3.7, -4.5, -4.0, -4.1]]],
+  ['copper', [-3.3, -2.2, -3.3, -2.2, -2.3, -2.2, -2.3, -2.2, -2.3, -1.5, -2.5, -1.16, -3.1, -1.16, -3.3, -1.5], [[-3.3, -2.2, -2.9, -2.9, -2.4, -2.2]]],
+];
+const RESTS = { hip: [-0.2, -2.2], tilt: 0.1, feet: [[1.3, 0.04], [1.84, -0.08]], hands: [[0.9, -2.7], WITH.staff.hands[1]], hold: WITH.staff.hold };
+const SELLS = among(...[[{ beard: 'soft', felt: 'walnut' }, 'madder'], [{ beard: 'grey', felt: 'moss', skin: 1 }, 'woad'], [{ felt: 'madder', skin: 4 }, 'walnut']].map(([who, cloth]) => clad({ hat: 'bare', over: 'broad', sleeves: 'linen', hose: 'card', ...who }, cloth, RESTS)));
+const resting = (ctx, seed, pal, eye) => {
+  parts(ctx, PACK, '', pal, eye, { size: 4, width: 0.45 });
+  SELLS(ctx, seed, pal, eye);
+};
 function peddler(ctx, x, y, seed, pal, eye) {
   const seen = eye.see(1.1, 8, 14);
   if (!seen) return;
   const way = speck(seed, 1) < 0.5 ? 1 : -1;
   const at = (...points) => put(x, y, 1, way, points);
   rock(ctx, { x: x - 0.1 * way, y, w: 0.72, seed }, pal, eye, false);
+  if (stand(ctx, resting, x, y, pal, eye, { size: 1.05, turn: way, seed, wide: 0 })) return;
   const pack = smooth(at(-0.98, 0, -1.04, 0.4, -0.94, 0.72, -0.68, 0.78, -0.5, 0.66, -0.46, 0.3, -0.5, 0, -0.98, 0));
   const coat = smooth(at(-0.26, 0.26, -0.24, 0.62, -0.1, 0.84, 0.08, 0.82, 0.14, 0.56, 0.36, 0.44, 0.34, 0.3, 0.1, 0.26, -0.26, 0.26));
   const head = smooth(at(-0.06, 0.86, -0.08, 1, 0.02, 1.08, 0.12, 1.02, 0.12, 0.88, 0.04, 0.82, -0.06, 0.86));

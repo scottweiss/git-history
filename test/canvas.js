@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // There is no canvas here. This one only adds up what it is told and how far its ink
 // goes, and does not let anything pass that a real one would silently leave out.
-const VERBS = ['arc', 'arcTo', 'beginPath', 'bezierCurveTo', 'clearRect', 'clip', 'closePath', 'createLinearGradient', 'createRadialGradient', 'drawImage', 'ellipse', 'fill', 'fillRect', 'fillText', 'lineTo', 'moveTo', 'putImageData', 'quadraticCurveTo', 'rect', 'resetTransform', 'rotate', 'roundRect', 'scale', 'setTransform', 'stroke', 'strokeRect', 'strokeText', 'transform', 'translate'];
+const VERBS = ['arc', 'arcTo', 'beginPath', 'bezierCurveTo', 'clearRect', 'clip', 'closePath', 'createLinearGradient', 'createPattern', 'createRadialGradient', 'drawImage', 'ellipse', 'fill', 'fillRect', 'fillText', 'lineTo', 'moveTo', 'putImageData', 'quadraticCurveTo', 'rect', 'resetTransform', 'rotate', 'roundRect', 'scale', 'setTransform', 'stroke', 'strokeRect', 'strokeText', 'transform', 'translate'];
 const STATE = { globalAlpha: 1, globalCompositeOperation: 'source-over', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, font: '10px serif', textAlign: 'start', textBaseline: 'alphabetic', letterSpacing: '0px', lineDashOffset: 0, imageSmoothingEnabled: true, imageSmoothingQuality: 'low', shadowBlur: 0, shadowColor: '#000', filter: 'none' };
 class Pen {
   constructor(canvas) {
@@ -82,6 +82,7 @@ VERBS.forEach((verb, i) => {
     if (verb === 'clip') this.clips++;
     if (verb.endsWith('tTransform')) this.matrix = [1, 0, 0, 1, 0, 0];
     if (MOVES[verb]) this.move(...MOVES[verb](...about));
+    if (verb === 'createPattern') return { setTransform() {} };
     if (verb.startsWith('create')) return { addColorStop: (at, color) => this.note(201, [at, color]) };
   };
 });
@@ -120,8 +121,18 @@ for (const side of ['width', 'height']) Object.defineProperty(Canvas.prototype, 
 class Picture {
   close() {}
 }
+// A path knows how it was made, for a pen that wants to follow it.
 class Line extends Pen {
-  addPath() {}
+  said = [];
+  addPath(...about) {
+    this.said.push(['addPath', about]);
+  }
+}
+for (const verb of ['arc', 'bezierCurveTo', 'closePath', 'ellipse', 'lineTo', 'moveTo', 'quadraticCurveTo', 'rect']) {
+  Line.prototype[verb] = function (...about) {
+    this.said.push([verb, about]);
+    Pen.prototype[verb].apply(this, about);
+  };
 }
 Object.assign(globalThis, { OffscreenCanvas: Canvas, Path2D: Line });
 
@@ -135,16 +146,10 @@ export class Trail extends Pen {
   on(x, y, fresh = false) {
     const [a, b, c, d, e, f] = this.matrix;
     if (fresh || !this.path.length) this.path.push([]);
-    this.path.at(-1).push([a * x + c * y + e, b * x + d * y + f]);
+    const at = [a * x + c * y + e, b * x + d * y + f];
+    if (!Number.isFinite(at[0] + at[1])) throw new Error(`a line goes to ${at}`);
+    this.path.at(-1).push(at);
     this.spot = [x, y];
-  }
-  curve(...points) {
-    const from = this.spot ?? points[0];
-    for (let i = 1; i <= 6; i++) {
-      let list = [from, ...points];
-      while (list.length > 1) list = list.slice(1).map(([x, y], n) => [list[n][0] + ((x - list[n][0]) * i) / 6, list[n][1] + ((y - list[n][1]) * i) / 6]);
-      this.on(...list[0]);
-    }
   }
   beginPath() {
     this.path = [];
@@ -155,11 +160,22 @@ export class Trail extends Pen {
   lineTo(x, y) {
     this.on(x, y);
   }
+  // Curves are followed in six steps.
   quadraticCurveTo(a, b, x, y) {
-    this.curve([a, b], [x, y]);
+    const [u, v] = this.spot ?? [a, b];
+    for (let i = 1; i <= 6; i++) {
+      const [t, s] = [i / 6, 1 - i / 6];
+      const [p, q, r] = [s * s, 2 * s * t, t * t];
+      this.on(p * u + q * a + r * x, p * v + q * b + r * y);
+    }
   }
   bezierCurveTo(a, b, c, d, x, y) {
-    this.curve([a, b], [c, d], [x, y]);
+    const [u, v] = this.spot ?? [a, b];
+    for (let i = 1; i <= 6; i++) {
+      const [t, s] = [i / 6, 1 - i / 6];
+      const [p, q, r, e] = [s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t];
+      this.on(p * u + q * a + r * c + e * x, p * v + q * b + r * d + e * y);
+    }
   }
   ellipse(x, y, a, b, turn, from, to) {
     const [c, s] = [Math.cos(turn), Math.sin(turn)];
@@ -173,6 +189,7 @@ export class Trail extends Pen {
   }
   rect(x, y, w, h) {
     [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]].forEach(([a, b], i) => this.on(a, b, !i));
+    this.path.at(-1).frame = true;
   }
   // What follows begins where this line did.
   closePath() {
@@ -181,11 +198,26 @@ export class Trail extends Pen {
     own.push(own[0]);
     this.path.push([own[0]]);
   }
-  keep(path, color, closed) {
-    for (const own of path instanceof Line ? [] : this.path) if (own.length > 1) this.lines.push({ color: `${color} ${this.globalAlpha.toFixed(3)}`, own: closed ? [...own, own[0]] : own });
+  // Follows a path that was made before, from where this pen is now.
+  addPath(path, about) {
+    const { matrix } = this;
+    if (about) this.move(...[...'abcdef'].map((key, i) => about[key] ?? Number(i % 3 === 0 && i < 4)));
+    for (const [verb, points] of path.said) this[verb](...points);
+    this.matrix = matrix;
   }
-  fill(path) {
-    this.keep(path, this.fillStyle, true);
+  traced(path) {
+    const own = new Trail();
+    own.matrix = this.matrix;
+    own.addPath(path);
+    return own.path;
+  }
+  keep(path, color, closed, rule = path) {
+    // What is painted around something has a frame, which does not show if only the inside does.
+    const inside = rule === 'evenodd' && this.clips;
+    for (const own of path instanceof Line ? this.traced(path) : this.path) if (own.length > 1 && !(inside && own.frame)) this.lines.push({ color: `${color} ${this.globalAlpha.toFixed(3)}`, own: closed ? [...own, own[0]] : own });
+  }
+  fill(path, rule) {
+    this.keep(path, this.fillStyle, true, rule);
   }
   stroke(path) {
     this.keep(path, this.strokeStyle, false);
@@ -204,6 +236,28 @@ export class Trail extends Pen {
       }
     }
     return out.sort((a, b) => a.at - b.at || (a.color < b.color ? -1 : 1));
+  }
+}
+
+// A pen that notices whoever is drawn in full: where they stand on the land, how large they
+// are, and whether the color of recent work was there before them.
+export class Witness extends Pen {
+  met = [];
+  colored = false;
+  constructor(unit, at = [0, 0, 1]) {
+    super({ width: 300, height: 150 });
+    Object.assign(this, { unit, at });
+  }
+  scale(a, b) {
+    super.scale(a, b);
+    const size = a * this.unit;
+    if (a !== b || size < 0.5 || size > 1.7) return;
+    const [left, top, k] = this.at;
+    this.met.push({ x: (this.matrix[4] - left) / k, y: (this.matrix[5] - top) / k, size, colored: this.colored });
+  }
+  drawImage(...about) {
+    if (this.globalCompositeOperation === 'multiply') this.colored = true;
+    super.drawImage(...about);
   }
 }
 

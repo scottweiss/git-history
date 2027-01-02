@@ -1,6 +1,9 @@
 // What there is on a mountain and under it, for those who come close: goats, huts and
 // waterfalls, and the gates of its mines.
 
+import { AFIELD, YARD } from './beasts.js';
+import { wield } from './figures.js';
+import { WITH, clad, stand } from './folk.js';
 import { encloses } from './grid.js';
 import { clamp, mix, TAU } from './numbers.js';
 import { back, black, down, flick, lash, moonlit, smooth, speck, swell, tinted, white } from './pen.js';
@@ -9,7 +12,7 @@ import { block, boulder, comb, crag, drift, edge, evenly, figure, hatch, level, 
 // Small things are a bit larger than life at first, and mere dark shapes. They open up
 // as soon as there is room for lines in them.
 const grown = (eye) => mix(1.5, 1, eye.see(1, 5, 13));
-const filled = (pal, eye) => tinted(pal.ink, pal.land, 1 - Math.round(20 * eye.see(1, 5.5, 9)) / 20);
+const filled = (pal, eye) => tinted(pal.ink, pal.turf, 1 - Math.round(20 * eye.see(1, 5.5, 9)) / 20);
 
 // Keeps the lines of the rock away from what stands before it.
 function halo(ctx, line, pal, eye) {
@@ -29,6 +32,7 @@ export function arrive(ctx, size, from, eye, draw) {
 }
 
 function goat(ctx, x, y, way, pal, eye) {
+  if (stand(ctx, AFIELD.goat, x, y, pal, eye, { size: 1.05, turn: way, wide: 2.6 })) return;
   const at = place(x, y, way, grown(eye));
   const body = at([-0.36, 0.56, -0.1, 0.57, 0.16, 0.64, 0.28, 0.8, 0.36, 0.88, 0.47, 0.81, 0.58, 0.69, 0.51, 0.64, 0.38, 0.64, 0.34, 0.42, 0.18, 0.31, -0.1, 0.33, -0.28, 0.32, -0.4, 0.44]);
   halo(ctx, body, pal, eye);
@@ -91,7 +95,9 @@ function pine(ctx, x, y, seed, pal, eye) {
 }
 
 // An old man in a cloak, on his way over the mountains.
+const PILGRIM = clad({ hat: 'bare', over: 'point', felt: 'slate', beard: 'grey', gown: 'plain', sleeves: 'slate' }, 'slate', WITH.staff);
 function wanderer(ctx, x, y, way, pal, eye) {
+  if (stand(ctx, PILGRIM, x, y, pal, eye, { size: 1.1, turn: way })) return;
   const at = place(x, y, way, grown(eye));
   halo(ctx, at([-0.24, 0, -0.2, 0.9, -0.1, 1.22, 0.2, 0.9, 0.18, 0]), pal, eye);
   figure(ctx, at([-0.24, 0, -0.2, 0.4, -0.12, 0.74, 0, 0.84, 0.1, 0.74, 0.12, 0.5, 0.16, 0.2, 0.18, 0]), 0.28 * eye.pen, pal, filled(pal, eye));
@@ -305,7 +311,8 @@ function lantern(ctx, x, y, arm, pal, eye) {
 }
 
 // A cat sits there and watches who comes.
-export function cat(ctx, x, y, way, pal) {
+export function cat(ctx, x, y, way, pal, eye) {
+  if (stand(ctx, YARD.cat, x, y, pal, eye, { size: 1.1, turn: way, wide: 0 })) return;
   const at = place(x, y, way, 0.48);
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
@@ -335,7 +342,12 @@ function signboard(ctx, x, y, way, seed, pal, eye) {
 }
 
 // Somebody has left a pick and a shovel here.
-function tools(ctx, x, y, pal) {
+const LEFT = (ctx, seed, pal, eye) => {
+  wield(ctx, { hands: [[4.5, -3.3]], turn: 1.88 }, 'spade', pal, eye);
+  wield(ctx, { hands: [[0.3, -0.7]], turn: -1.32 }, 'pick', pal, eye);
+};
+function tools(ctx, x, y, pal, eye) {
+  if (stand(ctx, LEFT, x, y, pal, eye, { size: 1.1, wide: 2.4 })) return;
   const at = place(x, y, 1, 1);
   ctx.fillStyle = pal.ink;
   ctx.beginPath();
@@ -445,9 +457,9 @@ export function gate(ctx, m, { x, half, worn }, pal, eye) {
   const [sx, sy] = at([way * (wide + 1.35), low - 0.6]);
   show(ctx, 0.9, eye, () => menhir(ctx, sx, sy, 0.5, 0.95, seed + 5, pal, eye));
   if (luck(201) < 0.6) show(ctx, 1.2, eye, () => signboard(ctx, ...at([-way * (wide + 1.2), low - 0.75]), -way, seed + 6, pal, eye));
-  else show(ctx, 0.9, eye, () => tools(ctx, ...at([-way * (wide + 1.5), low - 0.2]), pal));
+  else show(ctx, 0.9, eye, () => tools(ctx, ...at([-way * (wide + 1.5), low - 0.2]), pal, eye));
   const perch = [[sx + 0.02, sy - 0.93], stony ? on(wall, 0.34) : at([-way * wide * 0.5, tall + 0.44])];
-  if (luck(202) < 0.75) show(ctx, 0.6, eye, () => cat(ctx, ...perch[luck(203) < 0.5 ? 0 : 1], -way, pal));
+  if (luck(202) < 0.75) show(ctx, 0.6, eye, () => cat(ctx, ...perch[luck(203) < 0.5 ? 0 : 1], -way, pal, eye));
 }
 
 function eagle(ctx, x, y, size, turn, pal) {
@@ -511,7 +523,7 @@ function waterfall(ctx, { rock, gap, bed }, x, y, long, seed, pal, eye) {
   }
 
   // White water by day. By night it only shimmers.
-  const [pale, lines] = moonlit(pal) ? [tinted(pal.water, pal.land, 0.32), pal.ink] : [tinted(pal.river, pal.card, 0.16), pal.water];
+  const [pale, lines] = moonlit(pal) ? [tinted(pal.water, pal.turf, 0.32), pal.ink] : [tinted(pal.river, pal.card, 0.16), pal.water];
   fill(pal.ink, () => swell(ctx, smooth(at(RIVULET.flatMap(([v, c]) => [c, v])), 2), 0.34 * size + 1.5 * eye.px, { taper: 0.96, from: 0 }), 0.85);
   fill(pale, () => swell(ctx, smooth(at(RIVULET.flatMap(([v, c]) => [c, v])), 2), 0.34 * size, { taper: 0.96, from: 0 }));
 

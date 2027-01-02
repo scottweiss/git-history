@@ -1,6 +1,7 @@
 // The open sea, and what is out there: ships, a serpent, and a few things that one
 // has to look for. Its pen strokes are used along the shores as well.
 
+import { dyed, sailor as hand, stand, warmth } from './folk.js';
 import { CELL, COLS, HIGH, ROWS, WIDE } from './grid.js';
 import { noise } from './noise.js';
 import { TAU, clamp, mix } from './numbers.js';
@@ -802,8 +803,9 @@ function skiff(ctx, x, y, turn, pal, eye) {
 // A small open boat. `s` is half its length.
 export function boat(ctx, x, y, s, turn, near, pal, eye, afloat = true) {
   const side = soft(eye, [-1, -0.3, -0.55, -0.19, 0, -0.15, 0.55, -0.2, 1.06, -0.4, 0.9, -0.06, 0.6, 0.1, 0.1, 0.16, -0.5, 0.13, -0.84, 0.02, -1, -0.3], x, y, s, turn);
-  solid(ctx, pal.card, side, near);
-  solid(ctx, pal.soft, side, 0.24 * near);
+  const warm = warmth(eye, s);
+  solid(ctx, dyed(pal.card, 'pale', warm, pal), side, near);
+  solid(ctx, pal.soft, side, (0.24 - 0.1 * warm) * near);
   ink(ctx, pal.ink, near, () => {
     contour(ctx, side, Math.min(0.9 * eye.pen, 0.09 * s));
     const fine = eye.see(0.3 * s, 6, 12);
@@ -1420,9 +1422,9 @@ function pennant(ctx, { r, flag: [x, y] }, pal, eye) {
 }
 
 // A tiny man. `arm` is where his hand is, seen from his shoulder.
-export function sailor(ctx, x, y, h, { arm = [0.2, 0.4], cap = false, glass = false, turn = 1 }, pal, eye) {
+export function sailor(ctx, x, y, h, { arm = [0.2, 0.4], cap = false, glass = false, turn = 1, seed }, pal, eye) {
   const near = eye.see(h, 5, 9);
-  if (!near) return;
+  if (!near || stand(ctx, hand(arm, { cap, glass, tall: h }), x, y, pal, eye, { size: h, turn, seed, wide: 0 })) return;
   const coat = soft(eye, [-0.1, -0.76, 0, -0.8, 0.1, -0.76, 0.13, -0.5, 0.18, -0.3, 0, -0.27, -0.17, -0.3, -0.12, -0.5, -0.1, -0.76], x, y, h, turn);
   const head = along(10, (t) => [x + turn * h * (0.02 + Math.cos(t * TAU) * 0.085), y - h * (0.89 + Math.sin(t * TAU) * -0.1)]);
   ink(ctx, pal.ink, near, () => {

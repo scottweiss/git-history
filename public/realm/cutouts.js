@@ -3,10 +3,11 @@
 
 import * as THREE from 'three';
 import { sword, targe } from '../camps.js';
-import { BLADES, bend, fire, man, pace, sight, soft, stick } from '../figures.js';
+import { BLADES, bend, fire, pace, sight, soft, stick } from '../figures.js';
 import { dice } from '../noise.js';
 import { TAU } from '../numbers.js';
 import { Eye, lash, moonlit, tinted } from '../pen.js';
+import { man } from '../people.js';
 import { shape } from '../standing.js';
 import { tree } from '../woods.js';
 import { shared } from './ink.js';

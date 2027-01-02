@@ -1,5 +1,6 @@
 // Whoever swims in the open sea, and whatever floats there. One has to look for them.
 
+import { dyed, warmth } from './folk.js';
 import { HIGH, WIDE } from './grid.js';
 import { TAU, clamp, mix } from './numbers.js';
 import { back, black, down, flick, lash, speck, swell, trace, white } from './pen.js';
@@ -459,7 +460,7 @@ function raft(ctx, x, y, seed, turn, pal, eye) {
   collar(ctx, x, y + 0.2, 1.4, seed, pal, eye, { deep: 0.12 });
   for (let k = 0; k < 5; k++) {
     const log = at([-1.3 + 0.13 * k, -0.34 + 0.12 * k, 1.12 + 0.13 * k + 0.1 * speck(k, seed), -0.36 + 0.12 * k, 1.14 + 0.13 * k, -0.22 + 0.12 * k, -1.32 + 0.13 * k, -0.2 + 0.12 * k, -1.3 + 0.13 * k, -0.34 + 0.12 * k]);
-    solid(ctx, pal.card, log, near);
+    solid(ctx, dyed(pal.card, k % 2 ? 'cut' : 'pale', warmth(eye), pal), log, near);
     ink(ctx, pal.ink, near, () => contour(ctx, log, 0.7 * eye.pen));
   }
   const shirt = soft(eye, [-0.72, -2.5, -0.3, -2.62, 0.12, -2.44, 0.42, -2.52, 0.36, -1.98, 0.02, -1.92, -0.36, -2.06, -0.72, -1.96, -0.72, -2.5], x, y, 1, turn);
@@ -495,7 +496,7 @@ function barrel(ctx, x, y, seed, turn, pal, eye) {
   const lean = 0.35 * (speck(seed, 4) - 0.3);
   const at = (list) => soft(eye, turned(list, lean), x, y - 0.1, 1, turn);
   const body = at([-0.55, 0.12, -0.6, -0.14, -0.5, -0.4, -0.2, -0.5, 0.16, -0.5, 0.42, -0.4]).concat(at([0.42, -0.4, 0.54, -0.16, 0.44, 0.14]));
-  solid(ctx, pal.card, body, near);
+  solid(ctx, dyed(pal.card, 'pale', warmth(eye), pal), body, near);
   solid(ctx, pal.soft, body, 0.22 * near);
   ink(ctx, pal.ink, near, () => {
     contour(ctx, body, 0.85 * eye.pen);

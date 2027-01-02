@@ -1,34 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { survey } from '../src/survey.js';
 import { Canvas, Trail, tidy } from './canvas.js';
-import { everything } from './helpers.js';
+import { DRAW, FIT, HEIGHT, WHOLE, WIDTH, finds, kinds, labels, paper, roads, swimmers, worked, world } from './land.js';
 
 const { drawLand, rising, upright } = await import('../public/draw-land.js');
-const { letter } = await import('../public/names.js');
-const { paper: sheet, soak } = await import('../public/paper.js');
-const { Eye, PALETTES } = await import('../public/pen.js');
-const { pave } = await import('../public/roads.js');
 const { level } = await import('../public/grid.js');
-const { covers, crowded, found, shape, within } = await import('../public/standing.js');
-const { TRADES, build } = await import('../public/world.js');
-const DRAW = {};
-for (const file of ['castle', 'country', 'desert', 'ground', 'heights', 'hills', 'ornaments', 'seas', 'shores', 'swimmers', 'towns', 'ways', 'wilds', 'woods']) Object.assign(DRAW, await import(`../public/${file}.js`));
-
-const world = build({ name: 'Test', provinces: survey(everything(), null, 'Test').provinces });
-const labels = letter(new Canvas().getContext(), world);
-const provinces = world.provinces.filter((p) => p.path).map((p) => p.path);
-const roads = pave(world, provinces.slice(1).map((p, i) => [provinces[0], p, 1 - i * 0.12]));
-const paper = sheet('day');
-// Work was done around the castle only, as mixing its color takes long.
-const worked = [[-6, 2, 1], [4, -5, 2], [9, 6, 0.6]].map(([x, y, much], i) => [world.capital.x + x, world.capital.y + y, much, i]);
-const [WIDTH, HEIGHT, FIT] = [360, 240, 0.6];
-const WHOLE = { left: 0, top: 0, right: 2000, low: 1250 };
-
-const kinds = Object.groupBy([
-  { ...world.capital, type: 'capital' }, ...world.features, ...world.hamlets.map((h) => ({ ...h, type: 'hamlet' })), ...world.towns.map((t) => ({ ...t, type: 'town' })),
-  ...labels.list.filter((l) => ['compass', 'serpent', 'ship'].includes(l.type)),
-], (f) => f.type);
+const { CLOSEST } = await import('../public/letters.js');
+const { soak } = await import('../public/paper.js');
+const { Eye, PALETTES } = await import('../public/pen.js');
+const { covers, crowded, shape } = await import('../public/standing.js');
+const { TRADES } = await import('../public/world.js');
 
 // Lets `paint` draw around a spot. The answer changes when anything else is drawn.
 function drawn(look, zoom, [x, y], paint) {
@@ -59,7 +40,7 @@ test('the land to try things on has one of everything', () => {
 for (const [kind, all] of Object.entries(kinds)) {
   test(`each ${kind} can be drawn from near and far, and always the same way`, () => {
     const some = all.filter((_, i) => i % Math.ceil(all.length / 12) === 0);
-    for (const f of some) for (const zoom of [1, 3, 7, 15, 40]) {
+    for (const f of some) for (const zoom of [1, 3, 7, 15, 40, CLOSEST]) {
       check(f.path ?? kind, zoom, [f.x, f.y - 4], (pen, pal, view) => {
         const box = { left: -view.x / view.k, top: -view.y / view.k, right: (WIDTH - view.x) / view.k, low: (HEIGHT - view.y) / view.k };
         DRAW[kind](pen, { ...f, lit: true, fire: true }, pal, new Eye(view.k, FIT, { box }));
@@ -76,7 +57,7 @@ test('no two trades look alike, nor do a hamlet and its mirror image', () => {
   };
   const seen = new Set();
   for (const trade of Object.keys(TRADES)) for (const side of [1, -1]) {
-    for (const zoom of [3, 8, 18, 40]) check(`a hamlet (${trade}, ${side})`, zoom, [h.x, h.y - 2], at({ trade, side }));
+    for (const zoom of [3, 8, 18, 40, CLOSEST]) check(`a hamlet (${trade}, ${side})`, zoom, [h.x, h.y - 2], at({ trade, side }));
     seen.add(drawn('day', 18, [h.x, h.y - 2], at({ trade, side })));
   }
   assert.equal(seen.size, 2 * Object.keys(TRADES).length);
@@ -91,21 +72,10 @@ test('a road that runs into a mountain has a gate there', () => {
       const box = { left: -view.x / view.k, top: -view.y / view.k, right: (WIDTH - view.x) / view.k, low: (HEIGHT - view.y) / view.k };
       DRAW.peak(pen, { ...f, gates }, pal, new Eye(view.k, FIT, { box }));
     };
-    for (const zoom of [3, 7, 15, 40]) check(`a gate in ${f.path}`, zoom, [x, gate.y], at([gate]));
+    for (const zoom of [3, 7, 15, 40, CLOSEST]) check(`a gate in ${f.path}`, zoom, [x, gate.y], at([gate]));
     assert.notEqual(drawn('day', 20, [x, gate.y], at([gate])), drawn('day', 20, [x, gate.y], at([])), `there is no gate in ${f.path}`);
   }
 });
-
-// One dune and one mountain for each thing there is to find on them.
-const first = (kind, what) => {
-  const met = new Map();
-  for (let seed = 1; seed < 6000; seed++) if (what(seed) && !met.has(what(seed))) met.set(what(seed), { ...kinds[kind][0], path: what(seed), seed });
-  return [...met.values()];
-};
-const finds = { dune: first('dune', (seed) => found({ seed })?.[2]), peak: first('peak', DRAW.find) };
-// A sea without any land in it, so that there is room for all that swims.
-const sea = { ...world, offshore: new Float32Array(world.offshore.length).fill(200) };
-const swimmers = (pen, pal, eye) => DRAW.swimmers(pen, sea, { list: [] }, pal, eye);
 
 test('whatever there is to find can be drawn from near and far, and always the same way', () => {
   assert.deepEqual([finds.dune.length, finds.peak.length], [13, 10]);
@@ -121,82 +91,8 @@ test('whatever there is to find can be drawn from near and far, and always the s
       assert.ok(draw('moon')[1] > 2, `there is no ${name} at ${zoom}x`);
     }
   };
-  for (const [kind, all] of Object.entries(finds)) for (const f of all) everywhere(f.path, [3, 9, 20, 40], WHOLE, (pen, pal, eye) => DRAW[kind](pen, f, pal, eye));
-  everywhere('whale', [4, 12, 40], { left: 0, top: 0, right: 900, low: 600 }, swimmers);
-});
-
-test('nothing is cut off where two pieces of the map meet', () => {
-  for (const [kind, all] of Object.entries(kinds)) {
-    if (!['dune', 'field', 'hamlet', 'hill', 'mill', 'peak', 'pyramid', 'ruin', 'town', 'tree', 'tuft'].includes(kind)) continue;
-    const some = [...all.filter((_, i) => i % Math.ceil(all.length / 20) === 0), ...(finds[kind] ?? [])];
-    // Large files cast long shadows, and the largest dunes have as much on them as small ones.
-    for (const f of [...some, ...some.slice(0, 3).map((f) => ({ ...f, kb: 5000, ...(kind === 'peak' && { w: 130, h: 130 }) })), ...(kind === 'dune' ? finds.dune.map((f) => ({ ...f, w: 14 })) : [])]) for (const zoom of [3, 20, 40]) {
-      const pen = new Canvas().getContext();
-      DRAW[kind](pen, { ...f, lit: true, fire: true }, PALETTES.day, new Eye(FIT * zoom, FIT, { box: WHOLE }));
-      const [left, top, right, low] = pen.ink;
-      const alone = { features: [f], hamlets: [], towns: [] };
-      const beside = { left: { left: left - 9, right: left + 0.01 }, right: { left: right - 0.01, right: right + 9 }, top: { top: top - 9, low: top + 0.01 }, bottom: { top: low - 0.01, low: low + 9 } };
-      for (const [side, edge] of Object.entries(beside)) {
-        assert.ok(within(alone, { left, top, right, low, ...edge }).length, `${kind} ${f.path} is cut off on the ${side} at ${zoom}x`);
-      }
-    }
-  }
-});
-
-// Draws what is on both sides of an edge, piece by piece, and compares the lines that go
-// over it: each one that leaves a piece has to go on in the next.
-const TILE = 400; // dots
-function together(name, zoom, way, edge, middle, paint) {
-  const [k, size] = [FIT * zoom, TILE / (FIT * zoom)];
-  const [before, after] = [edge - size, edge].map((from) => {
-    const [a, b] = [from, middle - size / 2];
-    const box = way ? { left: b, right: b + size, top: a, low: a + size } : { left: a, right: a + size, top: b, low: b + size };
-    const pen = new Trail();
-    paint(pen, new Eye(k, FIT, { box }));
-    return pen.over(way, edge, middle - size * 0.46, middle + size * 0.46, 1.5 / k);
-  });
-  const told = (list, other) => list.filter((o) => !other.some((p) => p.color === o.color && Math.abs(p.at - o.at) < 0.05 / k)).map((o) => `${o.color} at ${o.at.toFixed(2)}`);
-  const lost = [...told(before, after), ...told(after, before)];
-  assert.ok(!lost.length, `${name} at ${zoom}x: ${lost.length} of ${before.length} lines end at the edge at ${way ? 'y' : 'x'} ${edge.toFixed(2)}: ${lost.slice(0, 3).join(', ')}`);
-  return before.length;
-}
-
-test('every line goes on in the next piece of the map', () => {
-  const trail = (paint, zoom) => {
-    const pen = new Trail();
-    paint(pen, new Eye(FIT * zoom, FIT, { box: WHOLE }));
-    return pen.lines;
-  };
-  const painted = (kind, f) => (pen, eye) => DRAW[kind](pen, { ...f, lit: true }, PALETTES.day, eye);
-  const mountains = kinds.peak.map((f, i) => ({ ...f, fire: i % 2 > 0, gates: i % 3 ? [] : [{ peak: f.path, x: f.x, y: DRAW.sole(f, f.x), half: 1.3, worn: 0.8 }] }));
-  let many = 0;
-  for (const [kind, all] of Object.entries({ ...kinds, peak: mountains })) {
-    const some = all.filter((_, i) => i % Math.ceil(all.length / 7) === 0);
-    // What there is to find is small, and only there from close by.
-    for (const [f, zooms] of [...some.map((f) => [f, [6, 18, 40]]), ...(finds[kind] ?? []).map((f) => [f, [30]])]) for (const zoom of zooms) {
-      const paint = painted(kind, f);
-      const spots = trail(paint, zoom).flatMap(({ own }) => own);
-      if (!spots.length) continue;
-      const [[left, right], [top, low]] = [0, 1].map((i) => spots.reduce((a, p) => [Math.min(a[0], p[i]), Math.max(a[1], p[i])], [Infinity, -Infinity]));
-      for (const t of [0.12, 0.5, 0.86]) many += together(`${kind} ${f.path ?? ''}`, zoom, 0, left + (right - left) * t, (top + low) / 2, paint) + together(`${kind} ${f.path ?? ''}`, zoom, 1, top + (low - top) * t, (left + right) / 2, paint);
-    }
-  }
-  assert.ok(many > 20000, `only ${many} lines go over an edge`);
-  // Edges that run right through what swims.
-  const wet = trail((pen, eye) => swimmers(pen, PALETTES.day, new Eye(eye.k, FIT, { box: { left: 0, top: 0, right: 900, low: 600 } })), 14);
-  let cut = 0;
-  for (let i = 0; i < wet.length; i += Math.ceil(wet.length / 40)) for (const zoom of [8, 24]) for (const way of [0, 1]) {
-    const at = wet[i].own[0];
-    cut += together('what swims', zoom, way, at[way] + 0.3, at[1 - way], (pen, eye) => swimmers(pen, PALETTES.day, eye));
-  }
-  assert.ok(cut > 1000, `only ${cut} lines of what swims go over an edge`);
-  // Nor is there half a signpost.
-  const beside = (pen, eye) => DRAW.wayside(world, roads, eye).forEach((o) => o.draw(pen, PALETTES.day));
-  const small = DRAW.wayside(world, roads, new Eye(FIT * 40, FIT, { box: WHOLE }));
-  for (const { x, y } of small.filter((_, i) => i % Math.ceil(small.length / 30) === 0)) for (const zoom of [18, 40]) for (const off of [-0.4, 0.4]) {
-    together(`what stands at ${x}, ${y}`, zoom, 0, x + off, y, beside);
-    together(`what stands at ${x}, ${y}`, zoom, 1, y - 0.8 + off, x, beside);
-  }
+  for (const [kind, all] of Object.entries(finds)) for (const f of all) everywhere(f.path, [3, 9, 20, 40, CLOSEST], WHOLE, (pen, pal, eye) => DRAW[kind](pen, f, pal, eye));
+  everywhere('whale', [4, 12, 40, CLOSEST], { left: 0, top: 0, right: 900, low: 600 }, swimmers);
 });
 
 const ends = (parts) => parts.line.slice(0, 2);
@@ -214,7 +110,7 @@ const layers = {
 for (const [name, [spot, paint]] of Object.entries(layers)) {
   test(`the ${name} can be drawn from near and far, and always the same way`, () => {
     // What covers the ground can only be seen from close by.
-    for (const zoom of name === 'cover' ? [4, 12, 38] : [1, 4, 12, 38]) check(name, zoom, spot, (pen, pal, view) => {
+    for (const zoom of name === 'cover' ? [4, 12, 38, CLOSEST] : [1, 4, 12, 38, CLOSEST]) check(name, zoom, spot, (pen, pal, view) => {
       const box = { left: -view.x / view.k, top: -view.y / view.k, right: (WIDTH - view.x) / view.k, low: (HEIGHT - view.y) / view.k };
       paint(pen, pal, new Eye(view.k, FIT, { box }));
     });
@@ -296,7 +192,7 @@ test('so can the land around it', () => {
     'the whole map': [1000, 625], 'the castle': [world.capital.x, world.capital.y - 6], 'the title': [200, 90], 'a road': ends(roads.flatMap((r) => r.parts).find((p) => !p.sea)),
     'a sea lane': ends(roads.flatMap((r) => r.parts).find((p) => p.sea)), 'the mouth of a river': world.rivers[0].line.slice(-2), 'a coast': world.coast[0].slice(0, 2), 'the open sea': [20, 1100],
   };
-  for (const [name, spot] of Object.entries(sights)) for (const zoom of name === 'the whole map' ? [1] : [4, 12, 38]) {
+  for (const [name, spot] of Object.entries(sights)) for (const zoom of name === 'the whole map' ? [1] : [4, 12, 38, CLOSEST]) {
     check(name, zoom, spot, (pen, pal, view) => drawLand(pen, world, view, {
       width: WIDTH, height: HEIGHT, pal, paper, stains: soak(worked.map(([a, b, much, i]) => [a, b, much, pal.houses[i]])), labels, roads, bare: false, fit: FIT, made: ['once', 'here'], fires: new Set(), lit: new Set(),
     }));

@@ -1,10 +1,11 @@
 // Camps, banners and battles, and the smoke of a mountain that never gets a rest.
 
-import { BLADES, CLOSE, HOT, SHIELD, asDrawn, asSign, bend, between, blend, face, fine, fire, form, gear, horse, inSight, light, man, pace, parts, path, put, round, shadow, shine, sight, soft, stick, unit, wheel, within } from './figures.js';
+import { BLADES, CLOSE, HOT, SHIELD, asDrawn, asSign, bend, between, blend, fine, fire, form, gear, horse, inSight, light, pace, parts, path, put, round, shadow, shine, sight, soft, stick, tone, unit, wheel, within } from './figures.js';
 import { along } from './grid.js';
 import { dice, hash } from './noise.js';
 import { TAU, clamp, mix } from './numbers.js';
 import { lash, speck, spread, stroke, trace } from './pen.js';
+import { face, man } from './people.js';
 
 const HOUR = 36e5;
 
@@ -59,7 +60,7 @@ function tent(ctx, r, seed, color, pal, eye) {
     p.quadraticCurveTo(-r * 0.55, r * 0.17, -r, 0);
     p.closePath();
   });
-  form(ctx, cloth, pal.card, pal, eye, 1);
+  form(ctx, cloth, pal.card, pal, eye, 1, r * 0.07);
   // The way in, in the color of the house.
   const [a, b] = [-0.24, 0.34];
   ctx.fillStyle = color;
@@ -181,7 +182,7 @@ function hearth(ctx, front, cold, pal, eye) {
   for (const a of stones) {
     const [x, y] = [Math.cos(a) * 3.4, 0.3 + Math.sin(a) * 1.05];
     const w = 0.62 + 0.22 * speck(a, 4);
-    form(ctx, path(soft, [x - w, y + 0.3, x - w * 0.8, y - 0.4, x, y - 0.62, x + w * 0.9, y - 0.3, x + w, y + 0.3, x, y + 0.46]), pal.card, pal, eye, 0.42);
+    form(ctx, path(soft, [x - w, y + 0.3, x - w * 0.8, y - 0.4, x, y - 0.62, x + w * 0.9, y - 0.3, x + w, y + 0.3, x, y + 0.46]), tone('stone', pal), pal, eye, 0.42);
     fine(ctx, eye.see(1.2, 4, 7), pal, eye, () => {
       for (let i = 0; i < 3; i++) {
         ctx.moveTo(x + w * (0.8 - i * 0.24), y + 0.26);
@@ -603,15 +604,15 @@ function cords(ctx, top, beat, near, pal, eye) {
 
 const LOOKS = [
   { hat: 'kettle', blade: 'spear', shield: true },
-  { hat: 'hood', blade: 'bow' },
-  { hat: 'nasal', beard: 'soft', blade: 'halberd' },
-  { hat: 'mail', blade: 'spear', shield: true },
+  { skin: 1, hat: 'hood', blade: 'bow' },
+  { skin: 2, hat: 'nasal', beard: 'soft', blade: 'halberd' },
+  { skin: 3, hat: 'mail', blade: 'spear', shield: true },
   { hat: 'cap', beard: 'grey', blade: 'bill', sleeves: 'soft' },
-  { hat: 'bare', blade: 'fork', sleeves: 'card', hose: 'card' },
+  { skin: 1, hat: 'bare', blade: 'fork', sleeves: 'card', hose: 'card' },
   { hat: 'helm', blade: 'hammer', shield: true, hose: 'card' },
-  { hat: 'kettle', beard: 'soft', blade: 'bill' },
+  { skin: 4, hat: 'kettle', beard: 'soft', blade: 'bill' },
   { hat: 'hood', blade: 'spear', cloth: 'soft', shield: true },
-  { hat: 'nasal', blade: 'hammer', hose: 'card' },
+  { skin: 3, hat: 'nasal', blade: 'hammer', hose: 'card' },
 ];
 
 // A shield in the hand, with the sign of the house on it.
@@ -642,7 +643,7 @@ function weapon(ctx, name, x, lean, pal, eye) {
   const [line, marks] = BLADES[name];
   ctx.save();
   ctx.translate(...top);
-  form(ctx, path(soft, line), pal.card, pal, eye, 0.45);
+  form(ctx, path(soft, line), tone('steel', pal), pal, eye, 0.45, 0.14);
   fine(ctx, eye.see(1.6, 4, 7), pal, eye, () => {
     for (const m of marks) bend(ctx, m);
   });
@@ -874,10 +875,17 @@ export function camp(ctx, a, { color, mark, pal, scale, clock, now, zoom, mood =
     ctx.moveTo(x, y);
     ctx.lineTo(a.hx, a.hy);
     ctx.stroke();
+    // A dot where they belong. Up close it is small and has a ring around it.
     ctx.beginPath();
-    ctx.arc(a.hx, a.hy, 2 * scale, 0, TAU);
+    ctx.arc(a.hx, a.hy, mix(2, 0.5, near) * scale, 0, TAU);
     ctx.fillStyle = pal.ink;
     ctx.fill();
+    if (near) {
+      ctx.globalAlpha = 0.5 * near;
+      ctx.beginPath();
+      ctx.arc(a.hx, a.hy, 1.3 * scale, 0, TAU);
+      ctx.stroke();
+    }
     ctx.globalAlpha = 1;
   }
   ctx.save();
@@ -1015,8 +1023,8 @@ export function pennant(ctx, f, color, pal, scale, clock) {
   ctx.stroke(cloth);
   // It is tied on with two bands, and a ribbon flies from the top.
   ctx.globalAlpha = near;
-  for (const v of [-14.6, -9]) form(ctx, path(round(0, v, 0.62, 0.34)), pal.card, pal, eye, 0.4);
-  form(ctx, path(soft, [0, -17.4, 0, -17.4, 0.6, -16.2, 0, -15.2, 0, -15.2, -0.6, -16.2]), pal.card, pal, eye, 0.45);
+  for (const v of [-14.6, -9]) form(ctx, path(round(0, v, 0.62, 0.34)), tone('straw', pal), pal, eye, 0.4);
+  form(ctx, path(soft, [0, -17.4, 0, -17.4, 0.6, -16.2, 0, -15.2, 0, -15.2, -0.6, -16.2]), tone('steel', pal), pal, eye, 0.45);
   ctx.globalAlpha = 1;
   ctx.restore();
 }
@@ -1198,7 +1206,7 @@ export function sword(ctx, [x, y], turn, pal, eye) {
 }
 
 // Two of every side: those that look to the right come first.
-const KNIGHTS = [{ hat: 'helm' }, { hat: 'nasal', beard: 'soft' }, { hat: 'mail' }, { hat: 'kettle', beard: 'grey' }];
+const KNIGHTS = [{ hat: 'helm' }, { skin: 2, hat: 'nasal', beard: 'soft' }, { skin: 1, hat: 'mail' }, { hat: 'kettle', beard: 'grey' }];
 
 // A shield on the arm, striped or barred in the color of its house.
 export function targe(ctx, [x, y], bars, color, pal, eye) {
@@ -1242,7 +1250,7 @@ function captain(ctx, x, y, way, clock, color, pal, eye) {
   const bow = Math.round(clamp(0.2 + 0.9 * Math.sin(clock * 0.5), 0, 0.5) * 10) / 10;
   put(ctx, eye, `captain ${bow} ${color} ${pal.ink}`, x, y, [-5, -18.2, 7, 1.6], (pen) => {
     shadow(pen, 0, 0, 7, pal, eye);
-    horse(pen, { coat: way > 0 ? 'card' : 'pale', bow, cloth: true }, color, pal, eye);
+    horse(pen, { coat: way > 0 ? 'card' : 'bay', bow, cloth: true }, color, pal, eye);
     pen.translate(-0.1, -3);
     man(pen, {
       hat: way > 0 ? 'nasal' : 'kettle', plume: true, hose: 'card', elbow: [-1, -1],
@@ -1395,11 +1403,11 @@ function crow(ctx, x, y, clock, pal, eye) {
 const PAIRS = [[-19, 27], [20.5, 28.5], [-29.5, 12], [30.5, 13.5], [-11.5, 33], [12, 34]];
 // Where they go if that is in the water.
 const INLAND = [[-31, -2], [32, -3], [-28, -17], [29, -18], [-41, 5], [42, 4]];
-// Where a pair is in its fight. If they are watched, one pair forgets what it was doing.
-function bout(i, seed, clock, { lost, look }) {
-  const own = !i;
-  const t = clock - (own ? lost : 0);
-  return { go: t * (0.42 + 0.03 * i) + speck(seed, i + 20), drift: Math.sin(t * 0.5 + i * 2) * 0.8, look: own ? look : undefined };
+// Where a pair is in its fight. If they are watched, they forget what they were doing.
+function bout(i, seed, clock, mood) {
+  const { lost, look } = mood(i);
+  const t = clock - lost;
+  return { go: t * (0.42 + 0.03 * i) + speck(seed, i + 20), drift: Math.sin(t * 0.5 + i * 2) * 0.8, look };
 }
 // Who fights where, and how much of them there is. Nobody fights in the water.
 function paired(n, room) {
@@ -1428,6 +1436,9 @@ function dust(ctx, list, tint, pal, eye) {
     ctx.stroke();
   }
 }
+
+// Where each pair fights on the screen, for whoever wants to look at them.
+export const pairs = (b, scale, dry) => paired(b.sides.size, (x, y) => dry(x * scale * fierce(b), y * scale * fierce(b))).map(([i, x, y]) => ({ i, x: b.x + x * scale * fierce(b), y: b.y + y * scale * fierce(b) }));
 
 // The fight itself. The people in it are as large as those in the camps.
 function melee(ctx, n, seed, colors, clock, pal, eye, scale, room, mood) {
@@ -1600,7 +1611,7 @@ export const numbered = (b) => (b.aside ? [31, 5] : [0, 25]);
 // Swords over a burst, with fires around it that never go out. Up close one sees
 // who fights. They wear the colors of their `houses`, if those are known, and
 // when a house fights itself its other side wears plain cloth.
-export function fight(ctx, b, pal, scale, clock, houses = [], zoom = 1, dry = () => 1, mood = { lost: 0 }) {
+export function fight(ctx, b, pal, scale, clock, houses = [], zoom = 1, dry = () => 1, mood = () => ({ lost: 0 })) {
   const n = b.sides.size;
   const [field, sign] = [scale * fierce(b), starry(b, scale)];
   const [wide, eye] = [field, sign].map((s) => sight(s, scale, 0, unit(ctx)));

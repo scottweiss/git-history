@@ -2,9 +2,11 @@
 // Every scene is put together only once, and drawn either as a sign or in full, so that
 // everybody stands in the same pose at the same spot as one comes closer.
 
-import { HOT, bend, between, fine, form, gear, man, pace, parts, path, put, round, shadow, sight, soft, stick, unit, within } from './figures.js';
+import { shin } from './beasts.js';
+import { BARROW, HOT, TOOLS, bend, between, fine, gear, pace, parts, path, put, round, shadow, sight, soft, stick, tone, unit, wield, within } from './figures.js';
 import { TAU, clamp, ease, mix } from './numbers.js';
-import { black, speck, trace, white } from './pen.js';
+import { black, moonlit, speck, trace, white } from './pen.js';
+import { SKINS, man } from './people.js';
 
 // ---- Time
 
@@ -42,42 +44,20 @@ const FOLK = {
   envoy: [{ hat: 'cap', plume: true, beard: 'soft', hose: 'card' }, { hat: 'hood', beard: 'grey' }],
   dancer: [{ hat: 'cap', hose: 'card' }, { gown: true, over: 'scarf' }, { hat: 'bare', beard: 'soft' }, { gown: true }],
 };
-for (const [name, all] of Object.entries(FOLK)) all.forEach((who, i) => Object.assign(who, { id: name + i, hat: who.hat ?? 'bare', sleeves: 'card' }));
+// Each of them is there in all colors that people have.
+const cast = new Map();
+function one(name, seed) {
+  const all = FOLK[name];
+  const i = Math.abs(seed) % all.length;
+  const [skin, worn] = [Math.floor(Math.abs(seed) / all.length) % SKINS.length, Math.floor(speck(seed, 9) * WASHED.length)];
+  const id = `${name}${i} ${skin} ${worn}`;
+  if (!cast.has(id)) cast.set(id, { hat: 'bare', sleeves: 'card', ...all[i], id, skin, worn });
+  return cast.get(id);
+}
 
 // Now and then somebody feels watched. Then one or two of the `many` in a scene look over
 // the shoulder or straight out of the page, and the others keep their heads down.
 const feels = ({ look, seed }, nr, many) => (look && (nr === seed % many || (many > 4 && nr === (seed + 4) % many)) ? look : undefined);
-const one = (name, seed) => FOLK[name][Math.abs(seed) % FOLK[name].length];
-
-// What goes over the hair, around the middle of the head.
-const OVER = {
-  straw: [
-    ['straw', [-0.66, -0.4, -0.6, -1.2, 0.02, -1.42, 0.56, -1.16, 0.62, -0.4], [[-0.58, -0.66, 0, -0.78, 0.58, -0.64], [-0.56, -0.8, 0, -0.92, 0.56, -0.78]]],
-    ['straw', [-1.66, -0.12, -1.66, -0.12, -0.7, -0.6, 0.04, -0.66, 0.76, -0.58, 1.7, -0.06, 1.7, -0.06, 0.7, -0.26, -0.66, -0.26], [[-1.4, -0.2, -0.6, -0.46, 0.04, -0.5, 0.7, -0.44, 1.4, -0.16]]],
-  ],
-  scarf: [
-    ['straw', [0.44, -0.66, 0.1, -1.04, -0.5, -0.96, -0.86, -0.4, -0.9, 0.5, -1.2, 1.0, -0.5, 0.86, -0.1, 0.84, -0.3, 0.2, -0.06, -0.36], [[0.1, -0.9, -0.5, -0.4, -0.6, 0.6], [-0.2, -0.9, -0.7, -0.3, -0.8, 0.6]]],
-  ],
-  wrap: [
-    ['straw', [-0.72, -0.3, -0.9, -0.9, -0.4, -1.36, 0.3, -1.3, 0.76, -0.8, 0.66, -0.36, 0, -0.56], [[-0.7, -0.5, 0, -0.9, 0.5, -1.16], [-0.6, -0.9, 0, -1.1, 0.3, -1.26], [-0.4, -0.5, 0.3, -0.74, 0.7, -0.86]]],
-    ['straw', [-0.5, -0.5, -0.96, -0.2, -1.16, 0.7, -1.5, 1.3, -0.7, 1.1, -0.44, 0.2], [[-0.7, 0, -0.9, 0.9]]],
-  ],
-};
-
-// The same scarf around a face that one sees from the front.
-const FRONT = [['straw', [-0.9, 0.96, -1.06, -0.3, -0.56, -1.1, 0.56, -1.1, 1.06, -0.3, 0.9, 0.96, 0.6, 0.6, 0.66, -0.3, 0, -0.66, -0.66, -0.3, -0.6, 0.6], [[-0.5, -0.8, -0.86, -0.2, -0.8, 0.6], [0.5, -0.8, 0.86, -0.2, 0.8, 0.6]], true]];
-
-// What they hold, along the shaft from the nearer hand. What cuts is turned to the
-// right of it.
-const TOOLS = {
-  axe: { shaft: [-0.7, 4.2], head: [3.4, -0.36, 3.4, -0.36, 4.3, -0.36, 4.3, -0.36, 4.4, 0.4, 5.0, 1.5, 5.0, 1.5, 4, 1.86, 2.9, 1.5, 2.9, 1.5, 3.4, 0.4], marks: [[3.1, 1.36, 4, 1.6, 4.8, 1.36], [3.5, 0, 4.3, 0]] },
-  pick: { shaft: [-0.7, 4.3], head: [3.7, -2.7, 3.7, -2.7, 4.5, -1.4, 4.7, 0, 4.5, 1.4, 3.7, 2.7, 3.7, 2.7, 3.9, 1.2, 4.0, 0, 3.9, -1.2], marks: [[4.2, -1.6, 4.4, 0, 4.2, 1.6], [4.0, -0.3, 4.66, -0.3], [4.0, 0.3, 4.66, 0.3]] },
-  maul: { shaft: [-0.5, 3.4], head: [2.7, -1.1, 2.7, -1.1, 4.1, -1.1, 4.1, -1.1, 4.1, 1.1, 4.1, 1.1, 2.7, 1.1, 2.7, 1.1], marks: [[2.7, -0.7, 4.1, -0.7], [2.7, 0.7, 4.1, 0.7]] },
-  scythe: { shaft: [-1.5, 4.9], head: [4.5, 0.3, 4.5, 0.3, 5.3, 0.3, 6.3, -1.1, 6.4, -4, 6.4, -4, 5.7, -1.7, 4.7, -0.4, 4.7, -0.4], marks: [[4.9, 0, 5.9, -1.3, 6.3, -3], [0.9, 0, 0.9, -0.7], [2.6, 0, 2.6, -0.7]] },
-  rake: { shaft: [-1.3, 5.2], head: [5, -1.5, 5, -1.5, 5.4, -1.5, 5.4, -1.5, 5.4, 1.1, 5.4, 1.1, 5, 1.1, 5, 1.1], marks: [-1.3, -0.8, -0.3, 0.2, 0.7, 1].map((v) => [5.4, v, 6, v]) },
-  spade: { shaft: [-0.6, 3.6], head: [3.2, -0.76, 3.2, -0.76, 4.6, -0.7, 5.5, 0, 5.5, 0, 4.6, 0.7, 3.2, 0.76, 3.2, 0.76], marks: [[3.5, 0, 5, 0], [-0.6, -0.5, -0.6, 0.5]] },
-  crook: { shaft: [-4.2, 4.2], curl: [4.1, 0, 5.3, 0, 5.9, 0.9, 5.2, 1.8, 4.5, 1.3] },
-};
 
 // Hands and feet from the numbers of a movement: the hips, how the body and the head
 // lean, and the nearer hand. Then follow the turn of what is in it, or the other hand,
@@ -148,11 +128,11 @@ function figure(ctx, who, pose, tool, color, pal, look, eyes) {
   if (hat === 'straw') {
     ctx.ellipse(cx, cy - 0.5, 1.9, 0.42, pose.tilt * 0.5, 0, TAU);
     ctx.ellipse(cx, cy - 0.7, 0.9, 0.8, 0, Math.PI, TAU);
-    ctx.fillStyle = hue('straw', color, pal);
+    ctx.fillStyle = hue('corn', color, pal);
     ctx.stroke();
   } else {
     ctx.arc(cx, cy, r + 0.1, ...({ back: [Math.PI - 5.9, Math.PI - 2.6], us: [3.4, 6.02] }[look] ?? [2.6, 5.9]));
-    ctx.fillStyle = { bare: pal.soft, kettle: pal.soft, scarf: hue('straw', color, pal), wrap: hue('straw', color, pal) }[hat] ?? color;
+    ctx.fillStyle = { bare: pal.soft, kettle: pal.soft, scarf: hue('corn', color, pal), wrap: hue('corn', color, pal) }[hat] ?? color;
     if (hat !== 'bare') ctx.stroke();
   }
   ctx.fill();
@@ -188,52 +168,13 @@ function tooled(ctx, { hands: [[x, y]], turn }, tool, pal) {
   ctx.restore();
 }
 
-// The same tool in full.
-function wield(ctx, { hands: [[x, y]], turn }, tool, pal, eye) {
-  const { shaft: [from, to], head, marks, curl } = TOOLS[tool];
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(turn);
-  stick(ctx, curl ? [from, 0, to, 0, 5.1, 0.1, 5.7, 0.5, 5.8, 1.1, 5.3, 1.7, 4.7, 1.5] : [from, 0, to, 0], 0.3, pal, eye, pal.card);
-  if (head) parts(ctx, [['card', head, marks]], '', pal, eye, { size: 3, width: 0.42 });
-  ctx.restore();
-}
-
-// A long skirt with an apron.
-function gown(ctx, { hip: [hx, hy], feet: [[a], [b]] }, color, pal, eye) {
-  const [low, high] = [Math.min(a, b, hx - 0.8) - 0.5, Math.max(a, b, hx + 0.8) + 0.5];
-  const skirt = path(soft, [hx - 0.7, hy - 0.34, hx - 0.7, hy - 0.34, hx - 1, hy + 0.8, low, -0.3, low, -0.3, mix(low, high, 0.3), 0, mix(low, high, 0.7), -0.16, high, -0.3, high, -0.3, hx + 1, hy + 0.8, hx + 0.72, hy - 0.36, hx + 0.72, hy - 0.36]);
-  form(ctx, skirt, color, pal, eye, 0.5);
-  within(ctx, skirt, () => {
-    form(ctx, path(soft, [hx - 0.1, hy - 0.4, hx - 0.1, hy - 0.4, hx - 0.2, hy + 1, mix(low, high, 0.45), -0.9, mix(low, high, 0.45), -0.9, mix(low, high, 0.85), -0.9, mix(low, high, 0.85), -0.9, hx + 0.9, hy + 0.9, hx + 0.72, hy - 0.4, hx + 0.72, hy - 0.4]), pal.card, pal, eye, 0.36);
-    fine(ctx, eye.see(6.75, 13, 21), pal, eye, () => {
-      for (const t of [0.06, 0.16, 0.28, 0.4, 0.9]) bend(ctx, [hx + (t - 0.5) * 1.1, hy - 0.2, hx + (t - 0.5) * 1.9, hy + 1, mix(low, high, t), -0.2]);
-    });
-    fine(ctx, eye.see(6.75, 20, 32), pal, eye, () => {
-      for (let i = 0; i < 9; i++) {
-        ctx.moveTo(high, -0.3 - i * 0.2);
-        ctx.lineTo(high - 0.6 + i * 0.03, -0.1 - i * 0.2);
-      }
-    });
-  });
-}
-
-// Somebody in full. `hold` draws what is behind the nearer arm and the body.
-function body(ctx, who, pose, tool, color, pal, eye, hold, look) {
-  man(ctx, {
-    ...who, look, cloth: who.cloth ?? color, hold,
-    front: (c) => {
-      if (who.gown) gown(c, pose, color, pal, eye);
-      if (tool) wield(c, pose, tool, pal, eye);
-    },
-  }, pose, color, pal, eye);
-  if (!who.over) return;
-  ctx.save();
-  ctx.translate(...upward(pose)(0.02, -2.76));
-  ctx.rotate(pose.tilt * 0.5 + pose.nod);
-  if (look === 'back') ctx.scale(-1, 1);
-  inked(ctx, look === 'us' && who.over === 'scarf' ? FRONT : OVER[who.over], color, pal, eye, 2);
-  ctx.restore();
+// Somebody in full. `hold` draws what is behind the nearer arm and the body. Not all cloth of
+// one color has been washed as often.
+const WASHED = [0, 0.3, 0.14, -0.2];
+function body(ctx, who, pose, tool, dyed, pal, eye, hold, look) {
+  const faded = WASHED[who.worn ?? 0];
+  const color = faded ? between(dyed, faded > 0 ? tone('linen', pal) : pal.ink, Math.abs(faded)) : dyed;
+  man(ctx, { ...who, look, cloth: who.cloth ?? color, hold, front: (c) => tool && wield(c, pose, tool, pal, eye) }, pose, color, pal, eye);
 }
 
 // Puts somebody on the stage. `hold` has a name, and is a list of parts or nothing.
@@ -258,13 +199,19 @@ function person(s, x, y, who, pose, { way = 1, tool, color = s.color, hold, held
 
 // ---- Things
 
-// The paints, some of which are mixed from others.
+// The paints, some of which are mixed from others. Things that are drawn in full have the
+// colors of what they are made of.
 const mixed = new Map();
-function hue(name, color, pal) {
+const BY_MOON = { card: 'linen', soft: 'walnut' }; // what is pale stays pale at night, as wool does
+function hue(name, color, pal, full) {
   if (name === 'cloth') return color;
-  if (pal[name] || name[0] === '#') return pal[name] ?? name;
+  if (full && BY_MOON[name] && moonlit(pal)) return tone(BY_MOON[name], pal);
+  if (full && tone(name, pal) !== name) return tone(name, pal);
   const key = name + pal.ink;
-  if (!mixed.has(key)) mixed.set(key, { pale: between(pal.soft, pal.card, 0.5), straw: between(pal.card, pal.road, 0.34), stone: between(pal.card, pal.soft, 0.2), sand: between(pal.land, pal.road, 0.2), dark: black(pal), white: white(pal) }[name]);
+  if (!mixed.has(key)) {
+    const [cut, pale] = [between(pal.card, pal.soft, 0.2), between(pal.soft, pal.card, 0.5)];
+    mixed.set(key, { pale, cut, stone: cut, marble: pal.card, steel: pal.card, ox: pale, hound: pale, corn: between(pal.card, pal.road, 0.34), sand: between(pal.land, pal.road, 0.2), dark: black(pal), white: white(pal) }[name] ?? pal[name] ?? name);
+  }
   return mixed.get(key);
 }
 
@@ -292,7 +239,7 @@ function plain(ctx, list, color, pal) {
 // Up close they have their fine lines, and shade on the right.
 function inked(ctx, list, color, pal, eye, size) {
   for (const [tint, line, marks, flat] of list) {
-    parts(ctx, [[tint && hue(tint, color, pal), line, marks]], color, pal, eye, { size });
+    parts(ctx, [[tint && hue(tint, color, pal, true), line, marks]], color, pal, eye, { size });
     if (!tint || flat || typeof line === 'function' || tint === 'dark') continue;
     const [xs, ys] = [line.filter((_, i) => !(i % 2)), line.filter((_, i) => i % 2)];
     const [left, right, top, low] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -326,14 +273,14 @@ function thing(s, name, x, y, { state = 0, way = 1, color = s.color } = {}) {
     ctx.scale(way, 1);
     plain(ctx, all(), color, pal);
     ctx.restore();
-  } else place(s, `${name} ${state} ${color}`, x, y, box, (pen) => {
+  } else place(s, `${name} ${state} ${color}`, x, y, foot ? [Math.min(box[0], foot[0] - foot[2] * 0.3), box[1], Math.max(box[2], foot[0] + foot[2] * 1.3), Math.max(box[3], foot[1] + foot[2] * 0.2)] : box, (pen) => {
     if (foot) shadow(pen, foot[0], foot[1], foot[2], pal, eye);
     inked(pen, all(), color, pal, eye, size);
   }, way);
 }
 
 const rings = (x, y, r) => [0.34, 0.62].map((k) => [x - r * k, y, x - r * k * 0.7, y - r * k, x + r * k * 0.7, y - r * k * 0.9, x + r * k, y + r * k * 0.2, x, y + r * k, x - r * k * 0.9, y + r * k * 0.5]);
-const disc = (x, y, r) => ['stone', round(x, y, r), [...rings(x, y, r), [x, y, x + r * 0.7, y - r * 0.5], [x - r * 0.1, y, x - r * 0.5, y + r * 0.7]]];
+const disc = (x, y, r) => ['cut', round(x, y, r), [...rings(x, y, r), [x, y, x + r * 0.7, y - r * 0.5], [x - r * 0.1, y, x - r * 0.5, y + r * 0.7]]];
 
 // Wool is a ring of round curls.
 const wool = (x, y, a, b, n = 9) => (p) => {
@@ -343,9 +290,6 @@ const wool = (x, y, a, b, n = 9) => (p) => {
 };
 const curl = (x, y) => [x - 0.24, y, x, y + 0.3, x + 0.26, y];
 
-// A leg of an animal, from the body to the foot.
-const shin = ([x, y], [a, b], w, knee = 0) => [x - w, y, x - w, y, mix(x, a, 0.5) - w * 0.7 + knee, mix(y, b, 0.5), a - w * 0.5, b, a - w * 0.5, b, a + w * 0.9, b, a + w * 0.9, b, mix(x, a, 0.5) + w * 0.6 + knee, mix(y, b, 0.5), x + w, y, x + w, y];
-
 // Up close every ear of corn has its stalk, its grains and its beard.
 function field(lean) {
   const ears = [...Array(20).keys()].map((i) => {
@@ -354,12 +298,12 @@ function field(lean) {
   });
   const edge = (x) => [x, 0.5 + 0.3 * Math.sin(x * 7)];
   const stalks = ears.flatMap(({ x, a, b }, i) => [[...edge(x), x + 0.1, -2, a, b + 0.3], [...edge(x + 0.24), x + 0.3, -1.6, x + 0.3 + lean * 0.1, -3 + speck(i, 5)]]);
-  const out = [['straw', [-4.3, 0.4, -4.3, 0.4, -4.2, -2, -3.9 + lean * 0.14, -4.2, -3.9 + lean * 0.14, -4.2, 0, -4.4, 4.3 + lean * 0.14, -4.1, 4.3 + lean * 0.14, -4.1, 4.5, -2, 4.4, 0.5, 4.4, 0.5, 3, 0.8, 1.6, 0.5, 0, 0.9, -1.6, 0.5, -3, 0.8], stalks, true]];
+  const out = [['corn', [-4.3, 0.4, -4.3, 0.4, -4.2, -2, -3.9 + lean * 0.14, -4.2, -3.9 + lean * 0.14, -4.2, 0, -4.4, 4.3 + lean * 0.14, -4.1, 4.3 + lean * 0.14, -4.1, 4.5, -2, 4.4, 0.5, 4.4, 0.5, 3, 0.8, 1.6, 0.5, 0, 0.9, -1.6, 0.5, -3, 0.8], stalks, true]];
   for (const row of [0, 1]) for (const { a, b } of ears.filter((_, i) => i % 2 === row)) {
     const [tx, ty] = [a + 0.46 + lean * 0.06, b - 1.7];
     const grains = [0.3, 0.6, 0.9, 1.2].map((v) => [a - 0.14 + v * 0.16, b - v, a + 0.16 + v * 0.2, b - v + 0.16, a + 0.38 + v * 0.16, b - v - 0.06]);
     const beard = [-0.5, -0.1, 0.3, 0.7].map((v) => [tx - 0.1, ty + 0.3, tx + v * 0.5 + 0.1, ty - 0.5, tx + v + 0.2, ty - 1.1]);
-    out.push(['straw', [a, b + 0.1, a, b + 0.1, a - 0.26, b - 0.6, a + 0.04, b - 1.3, tx, ty, tx, ty, tx + 0.16, b - 0.8, a + 0.36, b - 0.1], [...grains, ...beard], true]);
+    out.push(['corn', [a, b + 0.1, a, b + 0.1, a - 0.26, b - 0.6, a + 0.04, b - 1.3, tx, ty, tx, ty, tx + 0.16, b - 0.8, a + 0.36, b - 0.1], [...grains, ...beard], true]);
   }
   return out;
 }
@@ -373,16 +317,16 @@ const stone = (x, y, w, h = 1.6) => [x, y, x, y, x, y - h, x, y - h, x + w, y - 
 const THINGS = {
   block: { box: [-2, -2, 4, 1], foot: [0.4, 0.2, 3], list: () => [
     ['pale', [-1.6, 0.2, -1.6, 0.2, -1.3, -1.2, -1.3, -1.2, 1.3, -1.2, 1.3, -1.2, 1.6, 0.2, 1.6, 0.2, 0, 0.5], [[-0.8, -1, -0.9, 0.3], [0, -0.9, 0, 0.4], [0.7, -1, 0.9, 0.2]]],
-    ['card', round(0, -1.25, 1.3, 0.42), [[-0.7, -1.25, 0, -1.0, 0.7, -1.3]]],
+    ['cut', round(0, -1.25, 1.3, 0.42), [[-0.7, -1.25, 0, -1.0, 0.7, -1.3]]],
   ] },
   // What is split on it stands there, or lies around in halves.
   billet: { box: [-2, -4, 2, 1], list: () => [
     ['pale', [-0.85, 0, -0.85, 0, -0.85, -2.3, -0.85, -2.3, 0.85, -2.3, 0.85, -2.3, 0.85, 0, 0.85, 0, 0, 0.2], [[-0.4, -2, -0.4, 0], [0.1, -2, 0.1, 0.1], [0.5, -2, 0.5, 0]]],
-    ['card', round(0, -2.3, 0.85, 0.3), [[-0.4, -2.3, 0.4, -2.26]]],
+    ['cut', round(0, -2.3, 0.85, 0.3), [[-0.4, -2.3, 0.4, -2.26]]],
   ] },
   half: { box: [-3, -3, 3, 3], list: () => [
     ['pale', [-1.5, 0.3, -1.5, 0.3, -1.3, -0.3, 1.3, -0.3, 1.3, -0.3, 1.5, 0.3, 1.3, 0.8, 1.3, 0.8, -1.3, 0.8, -1.3, 0.8], [[-1, 0.5, 0.2, 0.55], [0.4, 0.65, 1.1, 0.6], [-0.7, 0.7, -0.1, 0.72]], true],
-    ['card', [-1.5, 0.3, -1.5, 0.3, -1.2, -0.7, -1.2, -0.7, 1.2, -0.7, 1.2, -0.7, 1.5, 0.3, 1.5, 0.3], [[-1.1, -0.3, 1, -0.35], [-1.2, 0, 0.3, 0], [0.5, 0.06, 1.2, 0]], true],
+    ['cut', [-1.5, 0.3, -1.5, 0.3, -1.2, -0.7, -1.2, -0.7, 1.2, -0.7, 1.2, -0.7, 1.5, 0.3, 1.5, 0.3], [[-1.1, -0.3, 1, -0.35], [-1.2, 0, 0.3, 0], [0.5, 0.06, 1.2, 0]], true],
   ] },
   logs: { box: [-4.6, -6, 6, 1], foot: [0.8, 0, 6], size: 5, list: () => [
     ['pale', [-3.4, -0.2, -4.2, -1.6, -2.2, -4.6, -1.4, -5.6, 0, -5.4, 1, -4.4, 2, -1, 2, 0], [[-3.9, -1.2, -2.6, -3.4], [-2.8, -3.2, -1.6, -5.2]]],
@@ -397,12 +341,12 @@ const THINGS = {
     disc(0, -3.6, 1.9),
   ] },
   sheaf: { box: [-3, -7.6, 4, 1], foot: [0.4, 0.1, 3], list: () => [
-    ['straw', [-1.7, 0.1, -1.7, 0.1, -1, -1.4, -0.6, -2.5, -1.2, -3.9, -2.3, -5.3, -2.3, -5.3, -1.3, -5.2, -1, -6.1, -1, -6.1, -0.3, -5.5, 0.2, -6.4, 0.2, -6.4, 0.6, -5.5, 1.4, -6, 1.4, -6, 1.4, -5.2, 2.4, -5.2, 2.4, -5.2, 1.2, -3.8, 0.6, -2.5, 1, -1.4, 1.7, 0.1, 1.7, 0.1, 0, 0.4], [[-1.3, -0.2, -0.5, -2.2], [-0.8, 0.1, -0.3, -2.2], [0, 0.2, 0, -2.2], [0.8, 0.1, 0.3, -2.2], [1.3, -0.2, 0.5, -2.2], [-0.5, -2.9, -1.9, -5.1], [-0.3, -2.9, -0.9, -5.5], [0, -2.9, 0.1, -5.9], [0.3, -2.9, 1.1, -5.4], [0.5, -2.9, 2, -5]]],
+    ['corn', [-1.7, 0.1, -1.7, 0.1, -1, -1.4, -0.6, -2.5, -1.2, -3.9, -2.3, -5.3, -2.3, -5.3, -1.3, -5.2, -1, -6.1, -1, -6.1, -0.3, -5.5, 0.2, -6.4, 0.2, -6.4, 0.6, -5.5, 1.4, -6, 1.4, -6, 1.4, -5.2, 2.4, -5.2, 2.4, -5.2, 1.2, -3.8, 0.6, -2.5, 1, -1.4, 1.7, 0.1, 1.7, 0.1, 0, 0.4], [[-1.3, -0.2, -0.5, -2.2], [-0.8, 0.1, -0.3, -2.2], [0, 0.2, 0, -2.2], [0.8, 0.1, 0.3, -2.2], [1.3, -0.2, 0.5, -2.2], [-0.5, -2.9, -1.9, -5.1], [-0.3, -2.9, -0.9, -5.5], [0, -2.9, 0.1, -5.9], [0.3, -2.9, 1.1, -5.4], [0.5, -2.9, 2, -5]]],
     ['', [[-0.9, -2.6, 0, -2.4, 0.9, -2.6]]],
   ] },
   // Corn that still stands. It bends in the wind.
   corn: { box: [-5.6, -8.4, 7.4, 1.8], size: 5, list: (lean, full) => (full ? field(lean) : [
-    ['straw', (p) => {
+    ['corn', (p) => {
       p.moveTo(-4.1, 0.5);
       for (let i = 0; i < 8; i++) {
         const [x, y] = [-3.7 + i * 1.02, -5.1 + 0.8 * Math.sin(i * 5)];
@@ -425,9 +369,9 @@ const THINGS = {
       ...hoofed('soft', [2.3, -2.9], foot(1, 2.5), 0.42, 0),
       ...hoofed('soft', [-2.6, -2.9], foot(3, -2.5), 0.5, -0.2),
       ['', [[-3.8, -5.3, -4.8, -4.6, -4.6, -2 - 0.3 * Math.sin(gait * TAU), -4.9, -1.4 - 0.3 * Math.sin(gait * TAU)]]],
-      ['pale', [2.2, -6.3, 3.6, -6.1, 4.5, -5.9, 5.3, -5.4, 6.2, -3.9, 6.4, -3.1, 5.7, -2.8, 4.8, -3.6, 4.1, -3.4, 3.5, -2.3, 2.7, -2.1, 1, -2.4, -1.2, -2.2, -2.6, -2.6, -3.7, -3.1, -4, -4.6, -3.5, -5.7, -1.6, -5.5, 0.6, -5.3], [[1.3, -4.6, 1.5, -3.6, 1.1, -2.7], [-2.3, -5.2, -1.9, -4.2, -2.2, -3.2], [3.4, -4.4, 3.5, -3.4, 3.1, -2.6], [3.9, -4.6, 4, -3.8], [5.9, -3.3, 6.1, -3.4], [5.4, -3, 5.8, -3.2], [-3.4, -4.6, -3.2, -4], [-3.1, -4.9, -2.9, -4.3], [-0.6, -2.6, 0.2, -2.9, 1, -2.7]]],
-      ...hoofed('pale', [1.7, -2.9], foot(0, 1.7), 0.5, 0),
-      ...hoofed('pale', [-3, -3.1], foot(2, -3.1), 0.68, -0.2),
+      ['ox', [2.2, -6.3, 3.6, -6.1, 4.5, -5.9, 5.3, -5.4, 6.2, -3.9, 6.4, -3.1, 5.7, -2.8, 4.8, -3.6, 4.1, -3.4, 3.5, -2.3, 2.7, -2.1, 1, -2.4, -1.2, -2.2, -2.6, -2.6, -3.7, -3.1, -4, -4.6, -3.5, -5.7, -1.6, -5.5, 0.6, -5.3], [[1.3, -4.6, 1.5, -3.6, 1.1, -2.7], [-2.3, -5.2, -1.9, -4.2, -2.2, -3.2], [3.4, -4.4, 3.5, -3.4, 3.1, -2.6], [3.9, -4.6, 4, -3.8], [5.9, -3.3, 6.1, -3.4], [5.4, -3, 5.8, -3.2], [-3.4, -4.6, -3.2, -4], [-3.1, -4.9, -2.9, -4.3], [-0.6, -2.6, 0.2, -2.9, 1, -2.7]]],
+      ...hoofed('ox', [1.7, -2.9], foot(0, 1.7), 0.5, 0),
+      ...hoofed('ox', [-3, -3.1], foot(2, -3.1), 0.68, -0.2),
       ['soft', [4.9, -5.8, 5.3, -6.5, 6.1, -6.9, 6.7, -7.7, 6.7, -7.7, 6.5, -6.6, 5.5, -5.6], [], true],
       ['soft', [4.3, -5.7, 3.4, -5.5, 3.2, -4.9, 3.9, -4.9], [], true],
       ['card', [4.1, -5.8, 3.9, -6.8, 4.3, -7.7, 5.2, -8.3, 5.2, -8.3, 4.8, -7.4, 4.6, -6.7, 4.8, -5.8], [], true],
@@ -460,7 +404,7 @@ const THINGS = {
   supply: { box: [-4, -5, 5, 1], foot: [0.6, 0, 6], size: 5, list: () => [
     ['stone', stone(-3.3, 0.3, 3.2), [[-3, -0.3, -2.4, -0.3]]], ['stone', stone(0.1, 0.3, 3), [[1, -0.8, 1.6, -0.8]]], ['stone', stone(-1.9, -1.5, 3.3), [[-1.4, -2.4, -0.8, -2.4]]],
   ] },
-  load: { box: [-3, -3, 3, 1], list: () => [['card', stone(-1.5, 0, 3, 1.8), [[-1.1, -0.6, -0.5, -0.6], [0.3, -1.2, 0.8, -1.2]]]] },
+  load: { box: [-3, -3, 3, 1], list: () => [['marble', stone(-1.5, 0, 3, 1.8), [[-1.1, -0.6, -0.5, -0.6], [0.3, -1.2, 0.8, -1.2]]]] },
   wall: { box: [-6, -6.4, 7, 1], foot: [0.6, 0.1, 10], size: 5, list: () => STONES.map(([x, y, w], i) => ['stone', stone(x, y, w), [[x + 0.3, y - 0.5, x + 0.9, y - 0.5], [x + w * 0.5, y - 1.1, x + w * 0.5 + 0.5, y - 1.1]].slice(i % 2), true]) },
   // The frame of the crane, without its wheel and its arm.
   crane: { box: [-7, -17, 8, 1.4], foot: [0.6, 0, 10], size: 9, list: () => [
@@ -477,7 +421,7 @@ const THINGS = {
   colossus: { box: [-6.4, -12, 8, 2], foot: [1, 0.2, 9], size: 7, list: () => [
     ['stone', tip([-4.2, -1.2, -3.7, -2.8, -2.7, -6, -2, -8, -0.9, -9, 0.9, -9, 2, -8, 2.7, -6, 3.7, -2.8, 4.2, -1.2, 3.1, -0.7, 3, 1, 3, 1, -3, 1, -3, 1, -3.1, -0.7]), [[-2.6, -5.6, -1.9, -5.3], [2.6, -5.6, 1.9, -5.3], [-3.5, -2.9, -2.1, -2.8], [3.5, -2.9, 2.1, -2.8], [-0.6, -8.8, -1.2, -8, -1.7, -7.2], [0.6, -8.8, 1.2, -8, 1.7, -7.2]].map(tip)],
     ['', [[-3, -4.6, -1.8, -4.2], [3, -4.6, 1.8, -4.2], [-3.9, -1.7, -1.9, -1.6], [3.9, -1.7, 1.9, -1.6], [-2.3, -6.9, -1.6, -6.4], [2.3, -6.9, 1.6, -6.4]].map(tip)],
-    ['card', tip([-1.6, -6.9, 0, -7.1, 1.6, -6.9, 1.9, -5, 1.5, -2.9, 0.6, -1.9, -0.6, -1.9, -1.5, -2.9, -1.9, -5]), [[-1.3, -5.7, -0.8, -6, -0.3, -5.6], [0.3, -5.6, 0.8, -6, 1.3, -5.7], [-1.2, -4.7, -0.8, -4.5, -0.4, -4.7], [0.4, -4.7, 0.8, -4.5, 1.2, -4.7], [1, -2.7, 1.5, -4.2], [0.8, -2.6, 1.2, -3.6], [-0.5, -2.5, 0, -2.3, 0.5, -2.5], [1.6, -6.6, 1.1, -6, 1.3, -5.4]].map(tip)],
+    ['marble', tip([-1.6, -6.9, 0, -7.1, 1.6, -6.9, 1.9, -5, 1.5, -2.9, 0.6, -1.9, -0.6, -1.9, -1.5, -2.9, -1.9, -5]), [[-1.3, -5.7, -0.8, -6, -0.3, -5.6], [0.3, -5.6, 0.8, -6, 1.3, -5.7], [-1.2, -4.7, -0.8, -4.5, -0.4, -4.7], [0.4, -4.7, 0.8, -4.5, 1.2, -4.7], [1, -2.7, 1.5, -4.2], [0.8, -2.6, 1.2, -3.6], [-0.5, -2.5, 0, -2.3, 0.5, -2.5], [1.6, -6.6, 1.1, -6, 1.3, -5.4]].map(tip)],
     ['pale', tip([-2, -7.5, 0, -7.9, 2, -7.5, 2, -6.6, 0, -6.9, -2, -6.6]), [[-1.6, -7, 0, -7.4, 1.6, -7]].map(tip), true],
     ['ink', tip([-1.3, -5, -0.8, -5.25, -0.35, -4.95, -0.8, -4.85]), []],
     ['ink', tip([0.35, -4.95, 0.8, -5.25, 1.3, -5, 0.8, -4.85]), []],
@@ -491,11 +435,11 @@ const THINGS = {
     ['card', tip([-1.2, -6.4, -1.2, -7.1, 0, -7.3, 1.2, -7.1, 1.2, -6.4, 0, -6.3]), [[-0.9, -6.7, 0, -6.9, 0.9, -6.7]].map(tip)],
   ] },
   dune: { box: [-6.6, -3, 7, 2], size: 5, list: () => [['sand', [-6, 0.9, -6, 0.9, -4, -0.3, -2, -1.2, 0.4, -0.8, 2.6, -1.1, 4.4, 0, 6, 0.9, 6, 0.9, 0, 1.4], [[-4.4, 0.4, -2, -0.5, 0, 0], [0.6, 0.4, 2.6, -0.3, 4.2, 0.5], [-2, 0.7, 0, 0.3, 2, 0.8]]]] },
-  sheep: { box: [-3.6, -5, 4.6, 1], foot: [0.2, 0.1, 4], list: ([bow, gait, stares]) => {
+  sheep: { box: [-3.6, -5, 4.6, 1], foot: [0.2, 0.1, 4], list: ([bow, gait, stares], full) => {
     const foot = (i, x) => (gait < 0 ? [x, 0] : ((v) => [x + v[0], v[1]])(pace(gait + [0, 0.5, 0.25, 0.75][i], 0.55, 0.4)));
     const [hx, hy] = [2.1 + 0.3 * bow, -3.1 + 2.1 * bow];
     return [
-      ['', [[1, -1.2, ...foot(0, 1)], [-1, -1.2, ...foot(2, -1)], [1.5, -1.3, ...foot(1, 1.6)], [-1.5, -1.3, ...foot(3, -1.5)]]],
+      ...(full ? [[0, 1], [2, -1], [1, 1.5], [3, -1.5]].map(([i, x]) => ['soft', shin([x, -1.5], foot(i, x), 0.24), [], true]) : [['', [[1, -1.2, ...foot(0, 1)], [-1, -1.2, ...foot(2, -1)], [1.5, -1.3, ...foot(1, 1.6)], [-1.5, -1.3, ...foot(3, -1.5)]]]]),
       ['card', wool(0, -2.2, 1.9, 1.2), [curl(-1.2, -2.6), curl(-0.4, -3.1), curl(0.5, -3), curl(1.2, -2.5), curl(-0.8, -1.9), curl(0.1, -2.2), curl(0.9, -1.7), curl(-1.5, -1.9), curl(0, -1.4), curl(1.5, -2)]],
       ...(stares ? [
         ['soft', [hx - 1.2, hy - 0.5, hx - 0.2, hy - 0.3, hx + 0.8, hy - 0.5, hx + 0.7, hy, hx - 0.2, hy + 0.1, hx - 1.1, hy], [], true],
@@ -512,20 +456,20 @@ const THINGS = {
     const leap = -0.35 * Math.sin(gait * TAU);
     return [
       ['', [[1, -1.4 + leap, ...foot(0, 1.3)], [1.2, -1.4 + leap, ...foot(1, 1.5)], [-1.4, -1.4 + leap, ...foot(2, -1.4)], [-1.2, -1.4 + leap, ...foot(3, -1.2)], [-1.7, -2 + leap, -2.6, -2.6, -3.3, -2.5 - leap]]],
-      ['pale', [-1.9, -1.9, -1.6, -2.5, 0, -2.3, 1.2, -2.7, 1.8, -3.5, 2.5, -3.4, 3.4, -2.7, 3.2, -2.4, 2.3, -2.4, 1.7, -1.4, 0.8, -1.1, -0.6, -1.6, -1.6, -1.2].map((v, i) => (i % 2 ? v + leap : v)), [[-1, -1.6 + leap, -0.9, -2.2 + leap], [1, -2.2 + leap, 1.3, -1.6 + leap]]],
+      ['hound', [-1.9, -1.9, -1.6, -2.5, 0, -2.3, 1.2, -2.7, 1.8, -3.5, 2.5, -3.4, 3.4, -2.7, 3.2, -2.4, 2.3, -2.4, 1.7, -1.4, 0.8, -1.1, -0.6, -1.6, -1.6, -1.2].map((v, i) => (i % 2 ? v + leap : v)), [[-1, -1.6 + leap, -0.9, -2.2 + leap], [1, -2.2 + leap, 1.3, -1.6 + leap]]],
       ['ink', [1.9, -3.4 + leap, 1.2, -3.1 + leap, 1.4, -2.5 + leap, 2, -2.9 + leap], [], true],
     ];
   } },
   // The dog sits there and has seen something.
   watchdog: { box: [-2.6, -5, 3, 1], foot: [0.3, 0.1, 2.6], list: (_, full) => [
-    ['pale', [-1.5, 0, -1.5, 0, -1.5, -0.9, -0.7, -2, 0, -2.6, 0.6, -2.6, 0.9, -1.8, 0.8, -0.8, 1, 0, 1, 0, 0.5, 0.06, 0.3, -0.6, 0, -0.1, 0, 0.06, -0.6, 0.08], [[-0.9, -0.1, -1.1, -0.9, -0.6, -1.3, -0.2, -0.7], [-0.6, -1.9, -0.9, -1.4]]],
+    ['hound', [-1.5, 0, -1.5, 0, -1.5, -0.9, -0.7, -2, 0, -2.6, 0.6, -2.6, 0.9, -1.8, 0.8, -0.8, 1, 0, 1, 0, 0.5, 0.06, 0.3, -0.6, 0, -0.1, 0, 0.06, -0.6, 0.08], [[-0.9, -0.1, -1.1, -0.9, -0.6, -1.3, -0.2, -0.7], [-0.6, -1.9, -0.9, -1.4]]],
     ...(full ? [
-      ['pale', [0.4, -4, 1.1, -3.6, 1, -2.7, 0.4, -2.1, -0.2, -2.7, -0.3, -3.6], [], true],
+      ['hound', [0.4, -4, 1.1, -3.6, 1, -2.7, 0.4, -2.1, -0.2, -2.7, -0.3, -3.6], [], true],
       ['soft', [-0.1, -3.9, -0.6, -3.7, -0.7, -2.8, -0.2, -3.1], [], true],
       ['soft', [0.9, -3.9, 1.4, -3.7, 1.5, -2.8, 1, -3.1], [], true],
       ['ink', (p) => [[0.12, -3.2, 0.12], [0.68, -3.2, 0.12], [0.4, -2.5, 0.16]].forEach(([x, y, r]) => round(x, y, r)(p)), []],
     ] : [
-      ['pale', [-0.7, -4.3, -0.7, -4.3, 0.4, -4, 1.5, -4.3, 1.5, -4.3, 1.4, -2.9, 0.4, -2.1, -0.6, -2.9]],
+      ['hound', [-0.7, -4.3, -0.7, -4.3, 0.4, -4, 1.5, -4.3, 1.5, -4.3, 1.4, -2.9, 0.4, -2.1, -0.6, -2.9]],
       ['', [[0, -3.5, 0, -3.1], [0.8, -3.5, 0.8, -3.1]]],
     ]),
   ] },
@@ -553,7 +497,7 @@ function tip(line) {
 
 // Chips, splinters or sand that a blow has thrown up `age` seconds ago. They leave for
 // `turn`, and fall back to the ground.
-function spray({ ctx, pal, much }, x, y, age, { many = 6, turn = -1.2, wide = 1.6, fast = 9, size = 0.5, ground = 0.3, tint = 'card' }) {
+function spray({ ctx, pal, eye, full, much }, x, y, age, { many = 6, turn = -1.2, wide = 1.6, fast = 9, size = 0.5, ground = 0.3, tint = 'card' }) {
   if (age < 0 || age > 1.1) return;
   ctx.beginPath();
   for (let i = 0; i < many; i++) {
@@ -571,9 +515,9 @@ function spray({ ctx, pal, much }, x, y, age, { many = 6, turn = -1.2, wide = 1.
   }
   ctx.globalAlpha = much * clamp((1.1 - age) * 3);
   ctx.strokeStyle = pal.ink;
-  ctx.lineWidth = 0.5 * size;
+  ctx.lineWidth = full ? 0.5 * eye.pen : 0.5 * size;
   ctx.stroke();
-  ctx.fillStyle = hue(tint, '', pal);
+  ctx.fillStyle = hue(tint, '', pal, full);
   ctx.fill();
   ctx.globalAlpha = much;
 }
@@ -635,7 +579,8 @@ function splitting(s, seed) {
     ctx.save();
     ctx.translate(mix(bx, to, k), mix(-2.4, low, k) - 9 * k * (1 - k));
     ctx.rotate(way * (k - 1) * 4.4);
-    plain(ctx, THINGS.half.list(), s.color, s.pal);
+    if (s.full) inked(ctx, THINGS.half.list(), s.color, s.pal, s.eye, 4);
+    else plain(ctx, THINGS.half.list(), s.color, s.pal);
     ctx.restore();
   }
   spray(s, bx, -3.2, age, { many: split ? 9 : 6 });
@@ -703,14 +648,14 @@ function mowing(s, seed) {
   thing(s, 'corn', 10.6, -0.6, { state: lean });
   person(s, -6.8, 1, one('raker', seed), stance(moment(RAKE, round12(s, 2.5, speck(seed, 2)))), { tool: 'rake', look: feels(s, 1, 2), box: [-4, -8, 8, 2.4] });
   person(s, 1.9, 0.2, one('farmer', seed), stance(moment(MOW, t)), { tool: 'scythe', look: feels(s, 0, 2), box: [-5, -8.6, 10, 4.4] });
-  spray(s, 7.9, -1.2, (t - 0.4) * long, { many: 7, turn: -1.1, fast: 7, size: 0.6, tint: 'straw' });
+  spray(s, 7.9, -1.2, (t - 0.4) * long, { many: 7, turn: -1.1, fast: 7, size: 0.6, tint: 'corn' });
 }
 
 // A plow with its handles, which is in the hands of whoever walks behind it.
-const PLOW = [
+export const PLOW = [
   ['', [[1.5, -3.4, 3, -2.4, 4.6, -0.6], [1.9, -3.5, 3.6, -2.6, 5.4, -0.9]]],
   ['pale', [3.2, -1.9, 3.2, -1.9, 8.2, -2.3, 8.2, -2.3, 8.2, -1.7, 8.2, -1.7, 3.6, -1.2, 3.6, -1.2], [[3.6, -1.6, 8, -2]], true],
-  ['card', [4.2, -1.3, 4.2, -1.3, 5.6, -1.4, 5.6, -1.4, 6.9, 0.7, 6.9, 0.7, 5.3, 0.5, 4.4, 0], [[4.6, -1, 5.4, 0.2], [5, -1.1, 6, 0.3]]],
+  ['steel', [4.2, -1.3, 4.2, -1.3, 5.6, -1.4, 5.6, -1.4, 6.9, 0.7, 6.9, 0.7, 5.3, 0.5, 4.4, 0], [[4.6, -1, 5.4, 0.2], [5, -1.1, 6, 0.3]]],
 ];
 // They go around and around: along one furrow and back along the other.
 function plowing(s, seed) {
@@ -742,19 +687,6 @@ function plowing(s, seed) {
   if (ox.way === he.way) lines(s, 0.4, (c) => bend(c, [ox.x + ox.way * 2.4, ox.y - 3.2, (ox.x + he.x) / 2 + he.way * 2, (ox.y + he.y) / 2 - 2, he.x + he.way * 4.6, he.y - 2]));
 }
 
-const BARROW = (full, lift) => {
-  // It tips over its wheel as the handles go up.
-  const turn = (v, i, l) => {
-    const [x, y] = i % 2 ? [l[i - 1] - 6.2, v + 0.8] : [v - 6.2, l[i + 1] + 0.8];
-    return i % 2 ? -0.8 + x * Math.sin(lift) + y * Math.cos(lift) : 6.2 + x * Math.cos(lift) - y * Math.sin(lift);
-  };
-  return [
-    ['', [[1, -2.7, 3, -2.4, 6.2, -0.9], [3.2, -2, 2.9, 0]].map((l) => l.map(turn))],
-    ...(full ? [['stone', [2.6, -2.8, 3.1, -3.9, 4.2, -4.3, 5.2, -4.2, 6, -3.2, 6.2, -2.8].map(turn), [[3.4, -3.6, 4, -3.2], [4.6, -3.9, 5, -3.2]].map((l) => l.map(turn)), true]] : []),
-    ['pale', [2.3, -3, 2.3, -3, 6.6, -3, 6.6, -3, 5.7, -1.4, 5.7, -1.4, 3.1, -1.5, 3.1, -1.5].map(turn), [[2.7, -2.4, 6.1, -2.4]].map((l) => l.map(turn)), true],
-    ['card', round(6.2, -0.8, 0.86), [[5.5, -0.8, 6.9, -0.8], [6.2, -1.5, 6.2, -0.1]]],
-  ];
-};
 // Out of the mine with a full barrow, and back with an empty one.
 function hauling(s, seed, from, to) {
   const t = round12(s, 12, speck(seed, 2));
@@ -767,7 +699,7 @@ function hauling(s, seed, from, to) {
   const feet = still ? [[-0.9, 0.05], [0.9, -0.05]] : [pace(step, 1.35, 0.8), pace(step + 0.5, 1.35, 0.8)];
   const up = s.eye.near ? Math.round(lift * 8) / 8 : lift;
   const full = t < 0.48;
-  person(s, x, 1.1, one('miner', seed + 1), stance([0.2 * up, -2.85, 0.16 + 0.1 * up, 0, 1 + 0.6 * up, -2.9 - 2.4 * up, 1.4 + 0.6 * up, -3 - 2.4 * up], feet), { look: feels(s, 0, 2), hold: BARROW(full, up), held: `barrow ${full} ${up}`, box: [-3, -8.4, 9, 2] });
+  person(s, x, 1.1, one('miner', seed + 1), stance([0.2 * up, -2.85, 0.16 + 0.1 * up, 0, 1 + 0.6 * up, -2.9 - 2.4 * up, 1.4 + 0.6 * up, -3 - 2.4 * up], feet), { look: feels(s, 0, 2), hold: BARROW(full && 'stone', up), held: `barrow ${full} ${up}`, box: [-3, -8.4, 9, 2] });
   spray(s, x + 7.4, -0.8, (t - 0.47) * 12, { many: 7, turn: -0.5, fast: 4, size: 0.7, tint: 'stone', ground: 1.4 });
 }
 
@@ -835,7 +767,7 @@ function building(s, seed) {
   thing(s, 'crane', -8.4, 0);
   const walk = -hang / 4.5;
   const step = s.eye.near ? Math.floor((walk - Math.floor(walk)) * 12) / 12 : walk - Math.floor(walk);
-  person(s, -9.1, -0.7, one('mason', seed + 1), stance([0, -2.75, 0.16, 0, 0.9, -4.1, 1.6, -4.6], [pace(step, 0.9, 0.6), pace(step + 0.5, 0.9, 0.6)]), { box: [-3, -8, 4, 1.4] });
+  person(s, -9.1, -0.7, one('mason', seed + 1), stance([0, -2.75, 0.16, 0, 0.9, -4.1, 1.6, -4.6], [pace(step, 0.9, 0.6), pace(step + 0.5, 0.9, 0.6)]), { box: [-3, -8, 4.6, 1.4] });
   thing(s, 'tread', -8.6, -4.6, { state: spin });
   const { ctx, pal, eye } = s;
   ctx.beginPath();
@@ -844,12 +776,12 @@ function building(s, seed) {
   ctx.lineWidth = s.full ? 0.9 * Math.max(eye.pen, 0.6) : 0.9;
   ctx.stroke();
   if (s.full && eye.px < 0.3) {
-    ctx.strokeStyle = hue('pale', '', pal);
+    ctx.strokeStyle = hue('pale', '', pal, true);
     ctx.lineWidth = 0.9 * Math.max(eye.pen, 0.6) - 1.6 * eye.px;
     ctx.stroke();
   }
   // The arm, with the rope over its end.
-  stick(ctx, [-3.4, -11, tx, ty], 0.8, pal, eye, hue('pale', '', pal));
+  stick(ctx, [-3.4, -11, tx, ty], 0.8, pal, eye, hue('pale', '', pal, s.full));
   lines(s, 0.42, (c) => trace(c, [-8.6, -4.6, -3.4, -15.6, tx, ty, tx + sway, hang - 1.8]));
   if (loaded) {
     thing(s, 'load', tx + sway, hang);
@@ -977,8 +909,9 @@ function truce(s, x, y, t) {
   const { ctx, pal, eye, full } = s;
   const at = (u, v) => [x + u, y + v + Math.sin(t * 3.2 - u * 1.1) * 0.13 * u];
   ctx.beginPath();
-  for (let i = 0; i <= 5; i++) ctx[i ? 'lineTo' : 'moveTo'](...at(i, 0));
-  for (let i = 5; i >= 0; i--) ctx.lineTo(...at(i * 0.94, 3));
+  const step = full ? 0.25 : 1;
+  for (let i = 0; i <= 5; i += step) ctx[i ? 'lineTo' : 'moveTo'](...at(i, 0));
+  for (let i = 5; i >= 0; i -= step) ctx.lineTo(...at(i * 0.94, 3));
   ctx.closePath();
   ctx.fillStyle = hue('white', '', pal);
   ctx.fill();
@@ -988,7 +921,7 @@ function truce(s, x, y, t) {
   if (!full) return;
   ctx.lineWidth = eye.hair;
   ctx.beginPath();
-  for (const v of [0.35, 2.7]) for (let i = 0; i < 5; i++) ctx[i ? 'lineTo' : 'moveTo'](...at(0.3 + i, v));
+  for (const v of [0.35, 2.7]) for (let i = 0; i < 4.3; i += step) ctx[i ? 'lineTo' : 'moveTo'](...at(0.3 + i, v));
   for (let i = 0; i < 5; i++) trace(ctx, [...at(1.7 + i * 0.26, 0.1), ...at(1.4 + i * 0.26, 2.2 - i * 0.24)]);
   ctx.stroke();
 }
@@ -1040,7 +973,7 @@ function dancing(s, seed, front) {
 // The lute, or the pipe, and the hand on it.
 const LUTE = [
   ['', [[0.5, -3.1, 2.9, -4.7, 3.1, -5.3]]],
-  ['straw', [-0.9, -2.9, -0.7, -3.7, 0.2, -3.9, 1.1, -3.6, 0.9, -2.7, 0, -2.1], [[0, -3.1, 0.3, -2.9], [0, -2.9, 2.6, -4.5]], true],
+  ['corn', [-0.9, -2.9, -0.7, -3.7, 0.2, -3.9, 1.1, -3.6, 0.9, -2.7, 0, -2.1], [[0, -3.1, 0.3, -2.9], [0, -2.9, 2.6, -4.5]], true],
 ];
 const PIPE = [['card', [0.9, -5.5, 0.9, -5.5, 3.5, -4.4, 3.5, -4.4, 3.3, -3.8, 3.3, -3.8, 0.8, -5.2, 0.8, -5.2], [[1.6, -5.1, 1.7, -4.9], [2.1, -4.9, 2.2, -4.7], [2.6, -4.7, 2.7, -4.5]], true]];
 function playing(s, x, y, seed) {
@@ -1101,11 +1034,14 @@ function drinking(s, x, y, seed) {
   const n = moment(CHEER, round12(s, 5, speck(seed, 6)));
   const [a, b] = n.slice(-2);
   const drinks = clamp((-n[3] - 0.14) / 0.2);
-  const mug = ['card', [0.1, -0.9, 0.1, -0.9, 1.3, -0.9, 1.3, -0.9, 1.2, 0.5, 1.2, 0.5, 0.2, 0.5, 0.2, 0.5].map((v, i, l) => {
+  const tilted = (line) => line.map((v, i, l) => {
     const turn = -1.1 * drinks;
     return i % 2 ? b + l[i - 1] * Math.sin(turn) + v * Math.cos(turn) : a + v * Math.cos(turn) - l[i + 1] * Math.sin(turn);
-  }), [], true];
-  person(s, x, y, one('dancer', seed + 2), stance(n, [[-0.62, 0.04], [0.6, -0.08]]), { way: -1, look: feels(s, 10, 11), hold: [mug], held: 'mug', box: [-3, -10, 4.6, 1.4] });
+  });
+  // Staves with two hoops around them, and up close a handle and some foam.
+  const mug = ['card', tilted([0.1, -0.9, 0.1, -0.9, 1.3, -0.9, 1.3, -0.9, 1.2, 0.5, 1.2, 0.5, 0.2, 0.5, 0.2, 0.5]), [[0.12, -0.6, 0.7, -0.52, 1.28, -0.6], [0.13, -0.48, 0.7, -0.4, 1.27, -0.48], [0.18, 0.2, 0.7, 0.28, 1.22, 0.2], [0.19, 0.32, 0.7, 0.4, 1.21, 0.32], [0.42, -0.86, 0.46, 0.46], [0.72, -0.86, 0.72, 0.46], [1, -0.86, 0.96, 0.46]].map(tilted), true];
+  const foam = ['white', tilted([0.06, -0.86, 0.1, -1.14, 0.36, -1.1, 0.5, -1.3, 0.8, -1.2, 1.0, -1.28, 1.2, -1.1, 1.36, -0.98, 1.3, -0.82, 0.96, -0.86, 0.9, -0.66, 0.74, -0.86]), [], true];
+  person(s, x, y, one('dancer', seed + 2), stance(n, [[-0.62, 0.04], [0.6, -0.08]]), { way: -1, look: feels(s, 10, 11), hold: s.full ? [mug, foam] : [mug], held: 'mug', box: [-3, -10, 4.6, 1.4] });
 }
 
 // The feast around the banner of something that has just landed. The banner is there

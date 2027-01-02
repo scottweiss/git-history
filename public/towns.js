@@ -1,9 +1,13 @@
 // Towns and hamlets: folders. And the bridges on the way there.
 
+import { YARD } from './beasts.js';
+import { between, parts as pieces, round as disc, shade, stick, tone } from './figures.js';
+import { WITH, arrive, clad, loaded, scarecrow, stand, sunlit } from './folk.js';
 import { measured, spot } from './grid.js';
 import { dice, hash } from './noise.js';
-import { mix } from './numbers.js';
+import { TAU, mix } from './numbers.js';
 import { black, lash, moonlit, smooth, speck, spread, swell, tinted, white } from './pen.js';
+import { SKINS } from './people.js';
 import { tree } from './woods.js';
 
 // Houses: their fronts, sides and roofs, and the few strokes that all
@@ -44,13 +48,6 @@ const hair = (eye) => eye.px * 0.5;
 // Some marks are made for a small drawing. They fade away when there is room for the real
 // thing: something so large shows them from so many pixels on, and no more in the end.
 const sketch = (eye, size, from, to, less, gone) => eye.see(size, from, to) * (1 - eye.see(size, less, gone));
-
-// What stands in a yard does not come out of a mist: each thing has its own moment, and is
-// soon there in full.
-const arrive = (eye, size, from, x, y) => {
-  const own = from * (0.85 + 0.3 * speck(x, y));
-  return eye.see(size, own, own * 1.2);
-};
 
 // Lime is a little lighter than any paper, so that houses stand out where work has colored
 // the land.
@@ -1202,20 +1199,24 @@ const HATS = [
   [['soft', 'card', 5, [-0.12, -0.9, -0.1, -1, 0, -1.04, 0.1, -1, 0.13, -0.9, 0, -0.93]]],
 ];
 const HELD = {
-  basket: [['soft', 'soft', 7, [0.1, -0.46, 0.2, -0.47, 0.34, -0.46, 0.3, -0.32, 0.14, -0.32]], ['line', 'hair', 12, [[0.12, -0.42, 0.18, -0.53, 0.26, -0.53, 0.31, -0.42], [0.12, -0.39, 0.31, -0.39]]]],
+  basket: [['soft', 'soft', 7, [0.1, -0.46, 0.2, -0.47, 0.34, -0.46, 0.3, -0.32, 0.14, -0.32], 'pale'], ['line', 'hair', 12, [[0.12, -0.42, 0.18, -0.53, 0.26, -0.53, 0.31, -0.42], [0.12, -0.39, 0.31, -0.39]]]],
   staff: [['line', 'hair', 6, [[0.25, -0.95, 0.24, 0]]]],
   sack: [['soft', 'card', 5, [-0.08, -0.84, -0.02, -0.62, -0.12, -0.46, -0.32, -0.5, -0.36, -0.74, -0.2, -0.9]]],
-  spear: [['line', 'hair', 5, [[0.25, -1.35, 0.25, 0]]], ['flat', 'card', 8, [0.25, -1.4, 0.2, -1.2, 0.25, -1.16, 0.3, -1.2]]],
-  barrow: [['line', 'hair', 6, [[0.12, -0.5, 0.62, -0.38], [0.55, -0.4, 0.55, -0.05]]], ['soft', 'card', 6, [0.3, -0.42, 0.3, -0.62, 0.55, -0.66, 0.75, -0.5, 0.7, -0.34, 0.4, -0.3]], ['soft', 'card', 6, oval(0.72, -0.12, 0.12)]],
+  spear: [['line', 'hair', 5, [[0.25, -1.35, 0.25, 0]]], ['flat', 'card', 8, [0.25, -1.4, 0.2, -1.2, 0.25, -1.16, 0.3, -1.2], 'steel']],
+  barrow: [['line', 'hair', 6, [[0.12, -0.5, 0.62, -0.38], [0.55, -0.4, 0.55, -0.05]]], ['soft', 'card', 6, [0.3, -0.42, 0.3, -0.62, 0.55, -0.66, 0.75, -0.5, 0.7, -0.34, 0.4, -0.3], 'pale'], ['soft', 'card', 6, oval(0.72, -0.12, 0.12), 'cut']],
   fork: [['line', 'hair', 6, [[0.25, -1.15, 0.24, 0]]], ['line', 'hair', 9, [[0.18, -1.32, 0.19, -1.17, 0.31, -1.17, 0.33, -1.32], [0.25, -1.34, 0.25, -1.15]]]],
   hoop: [['line', 'hair', 7, [[0.2, -0.5, 0.42, -0.42]]], ['soft', '', 7, oval(0.5, -0.3, 0.3)]],
   hammer: [['line', 'hair', 6, [[0.2, -0.5, 0.36, -0.8]]], ['flat', 'ink', 6, [0.24, -0.84, 0.46, -0.74, 0.5, -0.84, 0.28, -0.94]]],
-  axe: [['line', 'hair', 6, [[0.2, -0.5, 0.4, -1.08]]], ['flat', 'soft', 6, [0.34, -1.12, 0.58, -1.14, 0.6, -0.92, 0.4, -0.96]]],
+  axe: [['line', 'hair', 6, [[0.2, -0.5, 0.4, -1.08]]], ['flat', 'soft', 6, [0.34, -1.12, 0.58, -1.14, 0.6, -0.92, 0.4, -0.96], 'steel']],
 };
 const DRESS = [-0.06, -0.8, 0.07, -0.8, 0.12, -0.66, 0.06, -0.52, 0.17, -0.25, 0.22, 0.01, 0, 0.03, -0.21, 0.01, -0.14, -0.25, -0.07, -0.52, -0.12, -0.66];
 const TUNIC = [-0.08, -0.8, 0.07, -0.8, 0.14, -0.66, 0.1, -0.5, 0.16, -0.3, 0, -0.28, -0.16, -0.3, -0.1, -0.5, -0.14, -0.66];
 
-const person = ({ skirt, hat, hold, dress }) => [
+// Somebody is a list as well. Up close they are drawn as all people are: in a color that
+// plants give to cloth, and with what they have with them, which may be told by another name.
+const WORN = [{}, { over: 'broad', felt: 'madder' }, { over: 'scarf' }, { hat: 'hood' }, { over: 'broad' }, { hat: 'kettle' }];
+const DYES = { card: ['linen', 'woad', 'weld'], soft: ['walnut', 'moss', 'woad'], red: ['madder'] };
+const person = ({ skirt, hat, hold, dress, skin = 0, dye = 0, beard, up = hold ?? '', ...rest }) => Object.assign([
   ...(skirt ? [] : [['line', 'leg', 5, [[-0.06, -0.34, -0.09, -0.03, -0.02, 0], [0.06, -0.34, 0.1, -0.03, 0.18, 0]]]]),
   ...(hold === 'sack' ? HELD.sack : []),
   ['soft', dress, 4.5, skirt ? DRESS : TUNIC],
@@ -1226,52 +1227,60 @@ const person = ({ skirt, hat, hold, dress }) => [
   ...(hold && hold !== 'sack' ? HELD[hold] : []),
   ['soft', 'card', 4.5, oval(0.01, -0.885, 0.085)],
   ...HATS[hat],
-];
-
+], { full: clad({ hat: 'bare', ...WORN[hat], skin, beard: skirt ? undefined : beard, gown: skirt, sleeves: hold === 'spear' ? undefined : dye ? 'card' : 'linen', hose: dye === 1 ? 'card' : undefined, ...rest }, DYES[dress][dye % DYES[dress].length], WITH[up]) });
 const pick = (list, t) => list[Math.floor(t * list.length)];
 
 // Somebody, by a number of their own.
 function someone(seed) {
   const roll = dice(seed);
   const skirt = roll() < 0.45;
+  const hat = pick(skirt ? [2, 3, 0, 2] : [1, 4, 0, 4], roll());
+  const hold = pick(skirt ? ['basket', 'basket', '', 'staff'] : ['', 'staff', 'sack', 'barrow', '', 'fork'], roll());
   return person({
-    skirt,
-    hat: pick(skirt ? [2, 3, 0, 2] : [1, 4, 0, 4], roll()),
-    hold: pick(skirt ? ['basket', 'basket', '', 'staff'] : ['', 'staff', 'sack', 'barrow', '', 'fork'], roll()),
+    skirt, hat, hold,
     dress: pick(['card', 'soft', 'red', 'soft', 'card'], roll()),
+    up: hold || pick(['', 'tells', 'waits'], roll()),
+    skin: Math.floor(roll() * SKINS.length), dye: Math.floor(roll() * 3), beard: pick(['', 'soft', '', 'grey'], roll()),
   });
 }
 const guard = person({ hat: 5, hold: 'spear', dress: 'red' });
-const child = person({ hat: 1, hold: 'hoop', dress: 'card' });
-const smith = person({ hat: 0, hold: 'hammer', dress: 'card' });
-const hewer = person({ hat: 4, hold: 'axe', dress: 'soft' });
-const shepherd = person({ hat: 4, hold: 'staff', dress: 'soft' });
-const carrier = person({ hat: 1, hold: 'sack', dress: 'card' });
-const gardener = person({ hat: 4, hold: 'barrow', dress: 'red' });
-const fellow = person({ hat: 1, hold: 'fork', dress: 'card' });
-const monk = [
+const child = person({ hat: 0, hold: 'hoop', dress: 'card', dye: 1, young: true });
+const smith = person({ hat: 0, hold: 'hammer', dress: 'card', skin: 1, dye: 2, beard: 'soft' });
+const hewer = person({ hat: 4, hold: 'axe', dress: 'soft', dye: 1, beard: 'soft' });
+const shepherd = person({ hat: 4, hold: 'staff', up: 'crook', dress: 'soft', beard: 'grey' });
+const carrier = person({ hat: 1, hold: 'sack', dress: 'card', skin: 3, dye: 1 });
+const gardener = person({ hat: 4, hold: 'barrow', dress: 'red', skin: 1 });
+const fellow = person({ hat: 1, hold: 'fork', dress: 'card', skin: 4, dye: 2 });
+const monk = Object.assign([
   ['soft', 'soft', 4.5, DRESS],
   ['line', 'hair', 7, [[0.06, -0.7, 0.17, -0.56, 0.06, -0.5]]],
   ['line', 'hair', 11, [[-0.1, -0.48, 0.1, -0.48], [0.08, -0.48, 0.1, -0.24], [-0.06, -0.36, -0.1, -0.04], [0.04, -0.34, 0.08, -0.04]]],
   ['soft', 'card', 4.5, oval(0.01, -0.885, 0.085)],
   ...HATS[3],
-];
+], { full: clad({ hat: 'hood', gown: 'plain', sleeves: 'walnut' }, 'walnut', WITH.waits) });
 // Three balls in the air, and one in each hand.
-const juggler = [
+const BALLS = [[0.24, -0.6], [-0.28, -0.8], [0.18, -1.12], [-0.02, -1.3], [-0.22, -1.1]];
+const juggler = Object.assign([
   ...person({ hat: 0, dress: 'red' }),
   ['line', 'hair', 7, [[-0.05, -0.72, -0.18, -0.56, -0.26, -0.72]]],
-  ...[[0.24, -0.6], [-0.28, -0.8], [0.18, -1.12], [-0.02, -1.3], [-0.22, -1.1]].map(([x, y]) => ['soft', 'card', 8, oval(x, y, 0.055)]),
-];
+  ...BALLS.map(([x, y]) => ['soft', 'card', 8, oval(x, y, 0.055)]),
+], { full: clad({ hat: 'cap', plume: true, sleeves: 'weld', hose: 'weld' }, 'madder', { nod: -0.3, ...loaded([[-1.7, -4.9], [1.5, -3.9]], BALLS.map(([x, y], i) => [['linen', 'woad', 'weld'][i % 3], disc(x * 6.96, y * 6.96, 0.38)])) }) });
 
 // Somebody who sits on a bridge and hopes for a fish.
-const angler = [
+const angler = Object.assign([
   ['line', 'leg', 5, [[-0.04, -0.3, 0.17, -0.28, 0.2, 0.02]]],
   ['soft', 'soft', 4.5, [-0.13, -0.26, -0.14, -0.55, -0.08, -0.78, 0.07, -0.78, 0.12, -0.55, 0.12, -0.26]],
   ['line', 'hair', 7, [[0, -0.66, 0.14, -0.52, 0.28, -0.56], [0.2, -0.5, 1.5, -1.15], [1.5, -1.15, 1.54, 0.6, 1.5, 2.3]]],
   ['line', 'hair', 12, [[1.36, 2.32, 1.5, 2.38, 1.66, 2.31], [1.28, 2.4, 1.5, 2.48, 1.74, 2.39]]],
   ['soft', 'card', 4.5, oval(0.02, -0.87, 0.085)],
   ...HATS[1],
-];
+], { full: clad({ hat: 'bare', ...WORN[1], beard: 'soft', sleeves: 'card' }, 'woad', {
+  hip: [-0.3, -2], tilt: 0.1, feet: [[1.1, 0.5], [1.5, 0.4]], hands: [[1.5, -3.5], [2.3, -3.9]],
+  hold(c, [x, y], pal, eye) {
+    stick(c, [x - 1.1, y + 0.5, 10.4, -8], 0.15, pal, eye, tone('pale', pal));
+    pieces(c, [['', [[10.4, -8, 10.7, 4.2, 10.4, 16], [9.5, 16.1, 10.4, 16.5, 11.5, 16.1], [8.9, 16.7, 10.4, 17.2, 12.1, 16.6]]]], '', pal, eye, { width: 0.3 });
+  },
+}) });
 
 // The ends of logs in a pile.
 const LOGS = [[-0.54, -0.11], [-0.32, -0.11], [-0.1, -0.12], [0.12, -0.11], [0.34, -0.12], [0.55, -0.11], [-0.43, -0.3], [-0.21, -0.31], [0.01, -0.3], [0.23, -0.31], [0.45, -0.3], [-0.32, -0.49], [-0.1, -0.5], [0.13, -0.49], [0.34, -0.5]];
@@ -1701,6 +1710,23 @@ const THINGS = {
   ],
 };
 
+// What they are made of, part by part. It shows up close.
+const MADE = {
+  well: { 0: 'stone', 8: 'pale' }, stall: { 1: 'pale', 2: 'linen', 8: 'russet', 9: 'stone', 10: 'tan', 12: 'linen' }, barrel: { 0: 'pale', 2: 'cut' }, bench: { 1: 'pale' }, trough: { 0: 'pale' }, block: { 0: 'pale', 1: 'cut', 3: 'steel' },
+  cart: { 1: 'corn', 3: 'pale', 5: 'pale', 6: 'cut' }, hay: { 0: 'corn' }, skep: { 1: 'pale', 2: 'corn' }, washing: { 2: 'linen', 4: 'linen', 7: 'linen' }, boat: { 2: 'cut', 3: 'cut', 5: 'cut', 6: 'pale' }, anvil: { 0: 'pale' }, cross: { 0: 'stone', 1: 'stone' }, grave: { 0: 'stone' },
+  table: { 1: 'pale', 2: 'pale', 3: 'copper', 4: 'steel', 5: 'steel', 8: 'pale' }, casks: { 0: 'pale', 2: 'cut', 5: 'pale', 7: 'cut', 10: 'pale', 12: 'cut' }, wheel: { 0: 'pale', 1: 'pale', 2: 'cut' }, frame: { 3: 'cut', 4: 'pale', 5: 'pale', 6: 'cut' }, sawbuck: { 1: 'pale', 2: 'cut' }, trunk: { 1: 'pale', 2: 'cut' }, stump: { 0: 'pale', 1: 'cut' },
+  grindstone: { 1: 'stone', 2: 'stone' }, millstone: { 0: 'stone', 1: 'stone' }, keel: { 1: 'pale' }, scarecrow: { 2: 'woad', 3: 'flax' }, oven: { 0: 'stone', 1: 'stone', 5: 'stone' }, shelter: { 1: 'corn', 4: 'corn', 7: 'corn', 10: 'pale' }, wagon: { 0: 'pale', 2: 'cut', 6: 'pale', 8: 'pale', 10: 'cut' },
+  bell: { 2: 'corn' }, plough: { 1: 'steel', 3: 'pale' }, sweep: { 2: 'stone', 4: 'stone', 8: 'pale' }, column: { 0: 'stone', 1: 'stone', 2: 'stone', 3: 'stone', 5: 'stone', 6: 'stone' }, shrine: { 0: 'stone', 1: 'stone' }, hearth: { 2: 'stone' }, rear: { 2: 'cut', 3: 'cut' }, plank: { 0: 'cut' }, nest: { 1: 'linen', 3: 'pale' },
+};
+for (const [name, list] of Object.entries(MADE)) for (const [i, of] of Object.entries(list)) THINGS[name][i][4] = of;
+for (const part of [...THINGS.logs, ...THINGS.stack, ...THINGS.pins]) if (part[1] === 'card') part[4] = 'cut';
+for (const part of THINGS.rack) if (part[1] === 'card') part[4] = 'grey';
+for (const part of [...THINGS.sacks, ...THINGS.baskets]) if (part[1] !== 'red' && part[0] !== 'line') part[4] = THINGS.sacks.includes(part) ? 'flax' : part[1] === 'card' ? 'cut' : 'pale';
+// The young ones look like the old ones from afar.
+const YOUNG = { foal: 'horse', calf: 'cow', lamb: 'sheep' };
+for (const [name, kind] of Object.entries(YOUNG)) THINGS[name] = Object.assign([...THINGS[kind]], { full: YARD[name] ?? YARD[kind] });
+for (const [name, draw] of Object.entries({ ...YARD, scarecrow })) THINGS[name].full = draw;
+
 // Some stalls sell bread and pots under plain cloth.
 THINGS.booth = THINGS.stall.map(([how, color, ...rest]) => [how, color === 'red' ? 'soft' : color, ...rest]);
 
@@ -1725,30 +1751,34 @@ const board = SIGNS.map((parts, i) => [
 const sign = (what) => board[what];
 
 // Draws one of the small things.
-function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high = 0 } = {}) {
+function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high = 0, seed = 1 } = {}) {
   if (!eye.near(x, y, Math.max(2.6, high + 0.2) * size)) return;
-  let way = turn;
+  let [way, u, v] = [turn, x, y];
   const run = (line, close) => {
-    ctx.moveTo(x + line[0] * size * way, y + line[1] * size);
-    for (let i = 2; i < line.length; i += 2) ctx.lineTo(x + line[i] * size * way, y + line[i + 1] * size);
+    ctx.moveTo(u + line[0] * size * way, v + line[1] * size);
+    for (let i = 2; i < line.length; i += 2) ctx.lineTo(u + line[i] * size * way, v + line[i + 1] * size);
     if (close) ctx.closePath();
   };
   // Runs halfway between the points, so the line is soft.
   const soft = (line) => {
     const n = line.length;
     for (let i = 0; i <= n; i += 2) {
-      const [a, b, c, d] = [x + line[i % n] * size * way, y + line[(i + 1) % n] * size, x + line[(i + 2) % n] * size * way, y + line[(i + 3) % n] * size];
+      const [a, b, c, d] = [u + line[i % n] * size * way, v + line[(i + 1) % n] * size, u + line[(i + 2) % n] * size * way, v + line[(i + 3) % n] * size];
       if (i) ctx.quadraticCurveTo(a, b, (a + c) / 2, (b + d) / 2);
       else ctx.moveTo((a + c) / 2, (b + d) / 2);
     }
     ctx.closePath();
   };
+  // Up close what is away from the light is darker, and the edge across from it is bright.
+  const warm = eye.see(size, 20, 34);
   // The body of a thing can be told long before what is on it.
   const clear = (from) => (from > 5 ? eye.see(size, from, from * 1.5) : arrive(eye, size, from * 0.5, x, y));
   if (shadow) shaded(ctx, x, y, shadow, pal, eye, clear(parts[0][2]));
+  // People and animals are another drawing up close.
+  if (stand(ctx, parts.full, x, y, pal, eye, { size, turn, seed, wide: 0 })) return;
   const wide = { hair: hair(eye), post: Math.max(hair(eye), 0.07 * size), leg: 0.085 * size };
   ctx.strokeStyle = pal.ink;
-  for (const [how, color, from, line] of parts) {
+  for (const [how, color, from, line, made] of parts) {
     const seen = clear(from);
     if (!seen) continue;
     ctx.globalAlpha = seen;
@@ -1758,13 +1788,27 @@ function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high 
       for (const l of line) run(l);
       ctx.lineWidth = wide[color];
       ctx.stroke();
+      // Posts are of wood.
+      if (color === 'post' && warm) {
+        ctx.strokeStyle = tone('pale', pal);
+        ctx.lineWidth = Math.max(0, wide.post - 2.2 * wide.hair);
+        ctx.globalAlpha = seen * warm;
+        ctx.stroke();
+        ctx.strokeStyle = pal.ink;
+      }
       continue;
     }
     if (how === 'soft') soft(line);
     else run(line, true);
     if (color) {
-      ctx.fillStyle = color === 'dark' ? black(pal) : ['shade', 'card', 'ink'].includes(color) ? pal[color] : tinted(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
+      const flat = color === 'dark' ? black(pal) : ['shade', 'card', 'ink'].includes(color) ? pal[color] : tinted(pal[color], pal.card, color === 'soft' ? 0.6 : 0.75);
+      ctx.fillStyle = made && warm ? between(flat, tone(made, pal), warm) : flat;
       ctx.fill();
+      if (warm && !['dark', 'ink', 'shade'].includes(color)) sunlit(ctx, x, y, size, line, warm, pal, (right, low) => {
+        [u, v] = [x + right, y + low];
+        if (how === 'soft') soft(line);
+        else run(line, true);
+      });
     }
     if (color === 'shade') continue;
     ctx.lineWidth = wide.hair;
@@ -1777,6 +1821,13 @@ function put(ctx, parts, x, y, pal, eye, { size = 1, turn = 1, shadow = 0, high 
 function shaded(ctx, x, y, wide, pal, eye, much) {
   const seen = much * eye.see(wide, 1.2, 1.5);
   if (!seen) return;
+  const soft = seen * eye.see(wide, 9, 16);
+  if (soft) {
+    ctx.fillStyle = shade(pal, 0.13 * soft);
+    ctx.beginPath();
+    ctx.ellipse(x + wide * 0.24, y + wide * 0.02, wide * 0.76, wide * 0.11, 0, 0, TAU);
+    ctx.fill();
+  }
   ctx.beginPath();
   for (let i = 0; i < 5; i++) {
     const v = (i - 2) * 0.09;
@@ -1815,7 +1866,7 @@ function leaves(ctx, heaps, m, seed, pal, eye, seen) {
   };
   ctx.beginPath();
   rim(0);
-  ctx.fillStyle = pal.land;
+  ctx.fillStyle = pal.turf;
   ctx.globalAlpha = seen;
   ctx.fill();
   // The side that is turned from the light.
@@ -1902,7 +1953,7 @@ function fruit(ctx, x, y, w, seed, pal, eye, form = 0) {
   shaded(ctx, x, y, w * 0.75, pal, eye, seen);
   // The trunk stands on its roots, and forks below the leaves.
   const trunk = [[-0.17, -0.01], [-0.08, 0.05], [-0.055, 0.2], [-0.06, 0.4], [-0.16, 0.62], [0, 0.52], [0.18, 0.64], [0.065, 0.4], [0.05, 0.2], [0.07, 0.06], [0.16, -0.02], [0.03, 0.02]].flatMap(([u, v]) => at(u, v));
-  fill(ctx, trunk, pal.land, seen);
+  fill(ctx, trunk, pal.turf, seen);
   hatching(ctx, 0.5, 2.2 / w, 0.9 * near, pal, eye, (v) => {
     go(ctx, at(0.055, 0.03 + v));
     bow(ctx, at(0.02, v), at(-0.03 * speck(v, seed), 0.015 + v));
@@ -1933,6 +1984,29 @@ function fruit(ctx, x, y, w, seed, pal, eye, form = 0) {
   ctx.fillStyle = pal.red;
   ctx.globalAlpha = 0.85 * near;
   ctx.fill();
+  ctx.globalAlpha = 1;
+  // Each has a stalk, and a spot where the light falls.
+  const ripe = eye.see(0.12, 5, 8);
+  if (!ripe) return;
+  const [edge, light] = [new Path2D(), new Path2D()];
+  for (let i = 0; i < 12; i++) {
+    const [[a, b, r], turn] = [heaps[i % 5], 6.283 * speck(i, seed + 3)];
+    const far = r * 0.85 * Math.sqrt(speck(seed + 7, i));
+    const [u, v] = [a + Math.cos(turn) * far, b + Math.sin(turn) * far];
+    edge.moveTo(u + 0.06, v);
+    edge.arc(u, v, 0.06, 0, 7);
+    edge.moveTo(u, v - 0.045);
+    edge.quadraticCurveTo(u + 0.005, v - 0.08, u + 0.03, v - 0.1);
+    light.ellipse(u - 0.024, v - 0.022, 0.013, 0.02, 0.7, 0, 7);
+    light.closePath();
+  }
+  ctx.globalAlpha = ripe;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = hair(eye);
+  ctx.stroke(edge);
+  ctx.fillStyle = pal.card;
+  ctx.globalAlpha = 0.7 * ripe;
+  ctx.fill(light);
   ctx.globalAlpha = 1;
 }
 
@@ -2140,7 +2214,7 @@ function poplar(ctx, x, y, w, seed, pal, eye) {
   const at = (s, t) => [x + lean * t + s * half * Math.sin(Math.PI * t ** 0.62) ** 0.8, y - 0.3 * w - t * tall];
   shaded(ctx, x, y, w * 0.6, pal, eye, seen);
   const trunk = [-0.15, 0.01, -0.07, -0.1, -0.05, -0.5, 0.05, -0.5, 0.06, -0.1, 0.16, 0.02, 0.02, 0.04].map((v, i) => (i % 2 ? y : x) + v * w);
-  fill(ctx, trunk, pal.land, seen);
+  fill(ctx, trunk, pal.turf, seen);
   outline(ctx, [trunk], pal, eye, { width: 0.4, alpha: seen });
   const m = 11;
   const ragged = (s, i) => at(s * (0.9 + 0.2 * speck(i, seed + s)), 1 - (i + (i && i < m ? 0.5 * (speck(seed, i + s) - 0.5) : 0)) / m);
@@ -2154,7 +2228,7 @@ function poplar(ctx, x, y, w, seed, pal, eye) {
   };
   ctx.beginPath();
   rim(0);
-  ctx.fillStyle = pal.land;
+  ctx.fillStyle = pal.turf;
   ctx.globalAlpha = seen;
   ctx.fill();
   const side = edge.slice(0, m + 1);
@@ -2185,7 +2259,7 @@ function willow(ctx, x, y, w, seed, pal, eye) {
   shaded(ctx, x, y, w * 0.8, pal, eye, seen);
   const at = (list) => list.map((v, i) => (i % 2 ? y : x) + v * w);
   const trunk = at([-0.19, 0.01, -0.09, -0.12, -0.08, -0.6, 0.1, -0.6, 0.08, -0.12, 0.2, 0.02, 0.04, 0.04]);
-  fill(ctx, trunk, pal.land, seen);
+  fill(ctx, trunk, pal.turf, seen);
   fill(ctx, at([-0.08, -0.6, -0.08, -0.34, 0.03, -0.26, 0.04, 0.02, 0.18, 0.02, 0.08, -0.12, 0.1, -0.6]), pal.shade, seen);
   outline(ctx, [trunk], pal, eye, { width: 0.4, alpha: seen });
   ctx.beginPath();
@@ -2209,7 +2283,7 @@ function willow(ctx, x, y, w, seed, pal, eye) {
       ctx.globalAlpha = seen;
       ctx.fill();
     };
-    mass(-1, pal.land);
+    mass(-1, pal.turf);
     mass(0.1, pal.shade);
     ctx.beginPath();
     for (const t of [-1, 1]) {
@@ -3003,13 +3077,17 @@ function plan({ x, y, size, wide, deep, walled, own, orchard }, houses, { square
   const roll = dice(own + 11);
   const out = [];
   const inside = (u, v, far) => Math.hypot((u - x) / wide, (v - y) / deep) < far;
-  // Everything on the sheet that must not be covered: [left, top, right, low].
+  // Everything on the sheet that must not be covered: [left, top, right, low]. Nobody stands
+  // right behind the gate either, where they could not be seen.
   const taken = houses.map(extent);
+  if (walled) taken.push([x - 2, y + deep - 3.9, x + 2, y + deep + 0.5]);
   // Whether something so wide and so tall can stand there and be seen.
   const free = (u, v, w, h) => !taken.some((b) => u + w > b[0] && u - w < b[2] && v > b[1] && v - h * 0.75 < b[3]);
   const claim = (u, v, w, h) => taken.push([u - w, v - h, u + w, v + 0.1]);
+  // How much room a tree takes up.
+  const crowned = (size) => [0.5 * size, 1.45 * size];
   const add = (what, u, v, more = {}) => {
-    const [w, h] = ROOM[what] ?? [0.22, 1];
+    const [w, h] = what === 'tree' ? crowned(more.size) : ROOM[what] ?? [0.22, 1];
     claim(u, v, w, h);
     out.push({ what, x: u, y: v, seed: Math.floor(roll() * 9999), turn: roll() < 0.5 ? -1 : 1, ...more });
   };
@@ -3055,10 +3133,16 @@ function plan({ x, y, size, wide, deep, walled, own, orchard }, houses, { square
     claim(u, v, 1.9, 1.7);
     out.push({ what: 'garden', x: u - 1.7, y: v, seed: Math.floor(roll() * 9999) });
   }, walled ? 0.74 : 1.02);
-  const trees = (many) => some(many, 0.8, 2.4, (u, v) => add('tree', u, v, { size: 1.9 + 0.9 * roll() }));
+  // A tree is as large as it can be without hiding anybody.
+  const trees = (many) => some(many, 0.8, 2.4, (u, v) => {
+    const most = 1.9 + 0.9 * roll();
+    add('tree', u, v, { size: [most, 0.85 * most].find((size) => free(u, v, ...crowned(size))) ?? 1.7 });
+  });
   plots(1);
   trees(2);
   plots(Math.round(size * 0.35));
+  // People first, so that the rest leaves room for them.
+  some(Math.round(size * 1.8), 0.5, 1, (u, v) => crowd(u, v, roll() < 0.5 ? 1 : 2));
   trees(Math.round(size * 1.2));
   some(1, 1.4, 1.2, (u, v) => add('washing', u, v));
   some(1, 0.9, 1.2, (u, v) => add('cart', u, v));
@@ -3069,7 +3153,6 @@ function plan({ x, y, size, wide, deep, walled, own, orchard }, houses, { square
     add('child', u - 1.2, v, { turn: 1 });
     for (let i = 0; i < 4; i++) add('goose', u - 0.4 + i * 0.58, v + 0.3 * (roll() - 0.5), { turn: 1 });
   });
-  some(Math.round(size * 1.8), 0.5, 1, (u, v) => crowd(u, v, roll() < 0.5 ? 1 : 2));
   some(2, 0.4, 0.3, (u, v) => add('dog', u, v));
   some(5, 0.2, 0.2, (u, v) => add('hen', u, v));
   // Fruit trees in two rows.
@@ -3081,7 +3164,6 @@ function plan({ x, y, size, wide, deep, walled, own, orchard }, houses, { square
 
 const GARDEN = 2.7; // how wide a garden is
 const PEOPLE = { child, guard, juggler, smith, hewer, shepherd, carrier, gardener, fellow, monk };
-const YOUNG = { foal: 'horse', calf: 'cow', lamb: 'sheep' };
 
 function thing(ctx, t, pal, eye) {
   const { what, x, y, seed, turn, size = 1, scale = 1 } = t;
@@ -3093,8 +3175,8 @@ function thing(ctx, t, pal, eye) {
   else if (what === 'garden') garden(ctx, t.wide ? x - t.wide / 2 - t.lean * (0.2 * t.rows + 0.1) : x, y, t.wide ?? GARDEN, seed, pal, eye, t);
   else if (what === 'pond') pond(ctx, t, pal, eye);
   else if (what === 'railing') for (const l of t.lines) FENCES[t.made](ctx, l.map((v, i) => v + (i % 2 ? y : x)), pal, eye);
-  else if (what === 'person' || PEOPLE[what]) put(ctx, PEOPLE[what] ?? someone(seed), x, y, pal, eye, { size: what === 'child' ? 0.75 : 1.1, turn, shadow: 0.5 });
-  else put(ctx, THINGS[YOUNG[what] ?? what], x, y, pal, eye, { size: YOUNG[what] ? 0.6 : scale, turn, shadow: ROOM[what]?.[0] ?? 0.4, high: ROOM[what]?.[1] });
+  else if (what === 'person' || PEOPLE[what]) put(ctx, PEOPLE[what] ?? someone(seed), x, y, pal, eye, { size: what === 'child' ? 0.75 : 1.1, turn, seed, shadow: 0.5 });
+  else put(ctx, THINGS[what], x, y, pal, eye, { size: YOUNG[what] ? 0.6 : scale, turn, seed, shadow: ROOM[what]?.[0] ?? 0.4, high: ROOM[what]?.[1] });
 }
 
 // Whether all of it stands on land, if somebody knows where that is.
@@ -3107,7 +3189,7 @@ function firm({ what, x, y, wide = GARDEN, lines }, dry) {
 // Who can be found on a roof, in some towns.
 const FINDS = [
   (ctx, o, pal, eye) => o.stack && put(ctx, THINGS.nest, ...smokestack(o), pal, eye, { size: 0.9, turn: o.side }),
-  (ctx, o, pal, eye) => put(ctx, THINGS.cat, ...ridge(o, crest(o) * (o.stack * o.long > crest(o) / 2 ? 0.12 : 0.88)), pal, eye, { turn: o.side }),
+  (ctx, o, pal, eye) => put(ctx, THINGS.cat, ...ridge(o, crest(o) * (o.stack * o.long > crest(o) / 2 ? 0.12 : 0.88)), pal, eye, { turn: o.side, seed: o.seed }),
   (ctx, o, pal, eye) => {
     for (const [i, u] of [0.1, 0.65, 1.6, 2.1, 2.6, 3.5].entries()) if (u < crest(o) && (!o.stack || Math.abs(u - o.stack * o.long) > 0.65)) put(ctx, THINGS.pigeon, ...ridge(o, u), pal, eye, { turn: i % 3 ? 1 : -1 });
   },
@@ -3328,7 +3410,7 @@ export function town(ctx, { x, y, size, name, path = name, lit, dry }, pal, eye)
   if (place.walled) {
     ctx.beginPath();
     ctx.ellipse(x, y, wide, deep, 0, 0, 7);
-    ctx.fillStyle = pal.land;
+    ctx.fillStyle = pal.turf;
     ctx.fill();
     yard(ctx, place, pal, eye);
   }

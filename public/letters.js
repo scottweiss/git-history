@@ -7,10 +7,10 @@ import { ease, mix } from './numbers.js';
 import { spread } from './pen.js';
 import { HAMLETS, LANDMARKS, castle, covers, crowded, shape } from './standing.js';
 
-export const CLOSEST = 40; // how many times closer than on the whole map one can come
+export const CLOSEST = 90; // how many times closer than on the whole map one can come: enough to see people's faces
 export const ROOMY = 3; // up to here nothing small stands behind a name
 
-// Four steps to each doubling.
+// Four steps to each doubling. They are kept as bits, so there can be no more than 32.
 const STEPS = Math.floor(Math.log2(CLOSEST) * 4 + 0.01) + 1;
 const zoomAt = (step) => 2 ** (step / 4);
 export const stepAt = (zoom) => Math.max(0, Math.min(STEPS - 1, Math.floor(Math.log2(zoom) * 4 + 0.01)));

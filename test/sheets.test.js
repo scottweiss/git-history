@@ -498,7 +498,7 @@ test('small names stay off buildings and summits, and those of rivers beside ope
   const alone = world.features.filter((f) => f.type === 'mill' || f.type === 'pyramid');
   const settled = [...world.towns.map((t) => box(t, 'town')), ...world.hamlets.map((h) => box(h, 'hamlet')), ...alone.map((f) => box(f, f.type))];
   const summits = peaks.map((f) => [f, vent(f)[0], f.y - 0.95 * f.h]).filter(([f, x, y]) => !peaks.some((o) => o.y > f.y && covers(o, x, y)));
-  const zooms = [3, 4.6, 7, 10, 15, 25, CLOSEST];
+  const zooms = [3, 4.6, 7, 10, 15, 25, 40, CLOSEST];
   let many = 0;
   for (const spot of [...world.towns.slice(0, 4), ...world.hamlets.slice(0, 4), ...alone, ...peaks.filter((_, i) => i % 9 === 0)]) for (const zoom of zooms) {
     for (const [text, ...b] of words(named('hamlet', 'landmark', 'file'), spot, zoom)) {
@@ -510,7 +510,7 @@ test('small names stay off buildings and summits, and those of rivers beside ope
   assert.ok(many > 1000, `only ${many} names are written`);
 
   // There is a bridge wherever they would be written without it.
-  const bridges = named('river').map((m) => [m.x, m.y, 0]);
+  const bridges = named('river').filter((m) => m.steps & (1 << stepAt(40))).map((m) => [m.x, m.y, 0]);
   marks = place(nothing(), world, labels, { roads: [{ parts: [], bridges }] });
   const waters = world.rivers.map((r) => visible(r.line, peaks));
   let letters = 0;

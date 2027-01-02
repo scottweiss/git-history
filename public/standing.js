@@ -58,11 +58,15 @@ export function shape({ type, w, h, kb = 4, size, seed = 1, bare }) {
   const [, , , part, more] = (type === 'dune' && found({ seed, bare })) || [0, 0, '', 0.2, 0];
   return { hill: [r, r * 0.8, r * 0.3, 0.6], tree: [r, r * 2.8, 0.5, 0.4], field: [r, r * 0.7, r * 0.7, 0], tuft: [r, r * 0.8, r * 0.2, 0], dune: [r, r * 0.8, r * part + more, 0] }[type];
 }
-export function covers(f, x, y) {
+// A question to ask of many spots: whether it covers them.
+export function cover(f) {
   const [half, up, down, lean] = shape(f);
-  const high = (f.y - y) / (y < f.y ? up : down);
-  return Math.abs(high) < 1 && Math.abs(f.x - x) < half * (1 - lean * Math.max(0, high));
+  return (x, y) => {
+    const high = (f.y - y) / (y < f.y ? up : down);
+    return Math.abs(high) < 1 && Math.abs(f.x - x) < half * (1 - lean * Math.max(0, high));
+  };
 }
+export const covers = (f, x, y) => cover(f)(x, y);
 
 // The castle from its walls to its highest tower, in three steps: left, top,
 // right and low of each.

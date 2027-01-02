@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { numbered } from '../public/camps.js';
-import { Muster, blaze } from '../public/muster.js';
+import { numbered, pairs } from '../public/camps.js';
+import { LIFE, Muster, blaze } from '../public/muster.js';
 import { PALETTES } from '../public/pen.js';
-import { node } from '../public/grid.js';
+import { encloses, node } from '../public/grid.js';
 import { pave } from '../public/roads.js';
-import { crowded, shape } from '../public/standing.js';
+import { covers, crowded, shape } from '../public/standing.js';
 import { outlines } from '../public/towns.js';
 import { build } from '../public/world.js';
 import { survey } from '../src/survey.js';
@@ -261,16 +261,32 @@ test('people are at work where files were changed in the last day, on dry land',
   assert.ok(m.workers.length > 20 && new Set(m.workers.map((w) => w.kind)).size > 3, 'few are at work');
   for (const w of m.workers) {
     assert.ok(ages.get(w.path) > Date.now() - 24 * HOUR, `${w.path} has been left alone for long`);
-    assert.ok(!wet(w.mx + w.side * (w.half + 8), w.my), `whoever works on ${w.path} stands in the water`);
+    assert.ok(!wet(w.mx + w.side * 8, w.my), `whoever works on ${w.path} stands in the water`);
   }
   m.show('Ada');
   assert.ok(m.workers.length > 5 && m.workers.every((w) => w.house === 'Ada') && m.riders.every((r) => r.house === 'Ada'));
 });
 
+// What can be in front of somebody: its foot, and whether a spot is behind it.
+const front = [
+  ...world.features.filter((f) => ['tree', 'peak', 'pyramid', 'mill'].includes(f.type) && !crowded(world).has(f)).map((f) => [f.y, (x, y) => covers(f, x, y)]),
+  ...[...world.towns.map((o) => ({ ...o, type: 'town' })), ...world.hamlets.map((o) => ({ ...o, type: 'hamlet' }))].flatMap(outlines).map(({ foot, line }) => [foot, (x, y) => encloses(line, x, y)]),
+];
+const behind = (x, y, high) => front.some(([foot, over]) => foot > y && over(x, y - high));
+
+test('whoever is at work can be seen, even in a wood', () => {
+  const heat = Object.keys(world.spots).map((path) => [path, 1, 'Ada', Date.now() - HOUR, 'Ada', 1, 0]);
+  const [m] = busy({ heat });
+  assert.ok(m.workers.length > 200, `only ${m.workers.length} are at work`);
+  // Up close they stand where they work, and not as far from it as on a sign.
+  const hidden = m.workers.filter((w) => behind(w.mx + w.side * 8 * LIFE, w.my + 2 * LIFE, 5.6 * LIFE));
+  assert.ok(hidden.length < 0.04 * m.workers.length, `${hidden.length} of ${m.workers.length} are behind something`);
+});
+
 test('as one comes closer there are more at work, and never two on one spot', () => {
   const [m] = busy();
   let before = new Set();
-  for (const zoom of [1, 2, 2.5, 4, 7, 12, 25, 40]) {
+  for (const zoom of [1, 2, 2.5, 4, 7, 12, 25, 40, 90]) {
     arranged(m, zoom);
     const now = m.workers.filter((w) => w.wanted);
     if (zoom < 2.4) assert.equal(now.length, 0);
@@ -326,7 +342,7 @@ test('all that moves can be drawn from near and far, at any moment', () => {
   m.tick(0.3);
   const spots = { 'the battle': world.spots[field], 'a fire': [m.fires[0].x, m.fires[0].y - m.fires[0].h], 'a road': m.roads[0].line.slice(0, 2), 'some work': [m.workers[0].mx, m.workers[0].my], 'the whole map': [1000, 625] };
   let most = 0;
-  for (const look of ['day', 'moon']) for (const [zoom, scale] of [[1, 0.88], [2.5, 1.18], [5, 1.5], [14, 2.1], [40, 5.6]]) for (const clock of [0, 8.9, 61.37]) {
+  for (const look of ['day', 'moon']) for (const [zoom, scale] of [[1, 0.88], [2.5, 1.18], [5, 1.5], [14, 2.1], [40, 5.6], [90, 11.6]]) for (const clock of [0, 8.9, 61.37]) {
     for (const [name, [x, y]] of Object.entries(spots)) {
       const pen = new Canvas(width, height).getContext();
       const k = (name === 'the whole map' ? 0.18 : FIT) * zoom;
@@ -359,23 +375,89 @@ test('all that moves can be drawn from near and far, at any moment', () => {
 
 test('whoever is looked at for too long looks back, and goes on once one looks away', () => {
   const [m] = busy();
-  const him = { x: 100, y: 100 };
+  const him = { x: 600, y: 400 };
+  const view = { k: 100, x: 0, y: 0, width: 1200, height: 750 };
   let clock = 0;
-  const watch = (seconds, gaze) => {
+  const watch = (seconds, { scale = 20, pull = 0, ...to } = {}) => {
     const looks = new Set();
-    m.gaze = gaze;
-    for (let i = 0; i < seconds * 20; i++) looks.add(m.mood('him', him, 4, { scale: 1, clock: (clock += 0.05), still: false }).look);
+    for (let i = 0; i < seconds * 20; i++) {
+      view.x += pull;
+      m.watch({ ...view, ...to }, scale, (clock += 0.05));
+      looks.add(m.mood('him', him, 4, { type: 'worker', scale, clock, still: false }).look);
+    }
     return looks;
   };
-  assert.deepEqual([...watch(60, [400, 400])], [undefined], 'nobody minds if one looks elsewhere');
-  assert.deepEqual([...watch(3, [102, 97])], [undefined], 'a short look is fine');
+  assert.deepEqual([...watch(60, { scale: 4 })], [undefined], 'nobody minds if one is far away');
+  assert.deepEqual([...watch(60, { width: 4000 })], [undefined], 'nobody minds if one looks elsewhere');
+  assert.deepEqual([...watch(60, { pull: 1 })], [undefined], 'nobody minds if one only passes');
+  assert.deepEqual([...watch(5)], [undefined], 'a short look is fine');
   assert.equal(m.moods.get('him').lost, 0);
-  watch(1, [400, 400]);
-  assert.deepEqual([...watch(8, [102, 97])], [undefined, 'back', 'us']);
+  watch(1, { pull: 1 });
+  assert.deepEqual([...watch(11)], [undefined, 'back', 'us']);
+  assert.deepEqual([m.caught.key, m.caught.type, m.caught.of], ['him', 'worker', him]);
   const { lost } = m.moods.get('him');
   assert.ok(lost > 1, 'the work has stopped');
-  watch(3, [400, 400]);
+  watch(3, { pull: 1 });
+  assert.equal(m.caught, null);
   const after = m.moods.get('him').lost;
-  assert.deepEqual([...watch(20, [400, 400])], [undefined]);
+  assert.deepEqual([...watch(20, { pull: 1 })], [undefined]);
   assert.equal(m.moods.get('him').lost, after, 'the work goes on');
+  // Who travels along looks at them all the time, though the map moves.
+  m.mate = him;
+  assert.ok(watch(11, { pull: 1 }).has('us'));
+});
+
+test('nobody looks back at us from behind something', () => {
+  const [m] = busy();
+  const k = FIT * 90;
+  const alone = world.features.find((f) => f.type === 'tree' && !crowded(world).has(f) && behind(f.x, f.y - 1, 5.6 * LIFE) && !behind(f.x, f.y + 1, 5.6 * LIFE));
+  let clock = 0;
+  const looks = (type, x, y) => {
+    const view = { k, x: 600 - x * k, y: 375 - y * k, width: 1200, height: 750 };
+    const met = new Set();
+    for (let i = 0; i < 250; i++) {
+      m.watch(view, k * LIFE, (clock += 0.05));
+      met.add(m.mood(`${type} ${y}`, { x: 600, y: 375 }, 2, { type, scale: k * LIFE, clock, still: false }).look);
+    }
+    return met;
+  };
+  assert.ok(looks('worker', alone.x, alone.y + 1).has('us'), 'nobody before a tree minds');
+  assert.deepEqual([...looks('worker', alone.x, alone.y - 1)], [undefined], 'somebody behind a tree looks back');
+  // An army is never behind anything.
+  assert.ok(looks('army', alone.x, alone.y - 1).has('us'));
+});
+
+test('whoever looks back can be drawn, and there is always one who does so first', () => {
+  const [width, height] = [360, 240];
+  Object.assign(globalThis, { innerWidth: width, innerHeight: height });
+  const inland = Object.keys(world.spots).filter((path) => !shore.includes(path));
+  const [field, camp] = [inland[0], inland.at(-1)];
+  const m = muster([field], [camp], { heat: inland.slice(40, 60).map((path) => [path, 1, 'Ada', Date.now() - HOUR, 'Ada', 1, 0]) });
+  const k = FIT * 90;
+  const scale = k * LIFE;
+  const over = ([x, y]) => ({ k, x: width / 2 - x * k, y: height / 2 - y * k, width, height });
+  const w = m.workers.find((o) => !behind(o.mx + o.side * 8 * LIFE, o.my + 2 * LIFE, 5.6 * LIFE));
+  arranged(m, 90);
+  const army = () => m.armies.find((a) => a.house === 'Cleo');
+  // Where each of them is on the screen, a little above their feet.
+  const sights = {
+    battle: [world.spots[field], () => pairs(m.battles[0], scale, () => 1)[0]],
+    worker: [[w.mx, w.my], () => w],
+    army: [[army().list[0].x, army().list[0].y], () => ({ x: army().x, y: army().y + 10 * scale })],
+  };
+  for (const [type, [near, who]] of Object.entries(sights)) for (const look of ['day', 'moon']) {
+    const caught = new Set();
+    let [view, clock] = [over(near), look === 'day' ? 100 : 200];
+    for (let i = 0; i < 56; i++) {
+      // Once they are in their places, the map is held still with one of them in the middle.
+      if (i === 8) view = (({ x, y }) => over([(x - view.x) / k, (y - 4 * scale - view.y) / k]))(who());
+      const pen = new Canvas(width, height).getContext();
+      m.tick(0.25);
+      m.draw(pen, view, { pal: PALETTES[look], scale, clock: (clock += 0.25), zoom: 90 });
+      tidy(pen);
+      if (m.caught) caught.add(`${m.caught.type} ${m.caught.key}`);
+    }
+    assert.equal(caught.size, 1, `in front of the ${type} by ${look}: ${[...caught].join() || 'nobody'}`);
+    assert.ok([...caught][0].startsWith(type), `${[...caught]} looks back, and not the ${type}`);
+  }
 });

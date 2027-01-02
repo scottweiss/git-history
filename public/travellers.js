@@ -1,8 +1,10 @@
 // Who goes along the roads and over the sea.
 
-import { asDrawn, asSign, bend, between, face, fine, form, gear, horse, light, man, pace, parts, path, put, round, shadow, sight, soft, stick, unit, wheel, within } from './figures.js';
+import { BEASTS, FACE, MUZZLE, SWAY, TROT, WALK, beast, laden, leaning, mule, sheep, steps } from './beasts.js';
+import { asDrawn, asSign, bend, between, fine, form, gear, horse, joint, light, pace, paled, parts, path, put, round, shadow, sight, smaller, soft, stick, tone, unit, wheel, within } from './figures.js';
 import { TAU, mix } from './numbers.js';
 import { speck, trace } from './pen.js';
+import { face, man } from './people.js';
 
 // Some have a feeling that they are being watched. `look` tells where one of them looks:
 // 'back' over the shoulder, 'us' out of the page, or nowhere but ahead.
@@ -16,165 +18,6 @@ const step = (t, many = STEPS) => Math.floor(part(t) * many + 1e-6) / many;
 // How far to either side a foot goes, for one of `kind` who is `q` large and takes `long`
 // seconds for two steps.
 const reach = (kind, long, q) => (0.3 * SPEEDS[kind] * long) / q;
-
-// Something smaller within a drawing, with an eye of its own.
-function smaller(ctx, x, y, q, eye, draw) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(q, q);
-  draw(sight(eye.k * q, (eye.k * q) / eye.dim, 0, eye.one));
-  ctx.restore();
-}
-
-// Where the knee is, between two joints, on the side that `way` tells.
-function joint([ax, ay], [bx, by], long, way) {
-  const [dx, dy] = [bx - ax, by - ay];
-  const far = Math.hypot(dx, dy) || 1;
-  const out = way * Math.sqrt(Math.max(0, long * long - (far * far) / 4));
-  return [(ax + bx) / 2 + (dy / far) * out, (ay + by) / 2 - (dx / far) * out];
-}
-
-// Animals that look to the right: the outline, where the legs begin, how long their bones
-// are and how wide, and the tail.
-const BEASTS = {
-  horse: {
-    body: [1.35, -5.8, 1.9, -6.9, 2.6, -8.0, 3.4, -8.7, 4.05, -8.4, 4.5, -7.6, 5.0, -6.6, 5.15, -6.1, 4.8, -5.7, 4.4, -5.9, 4.0, -6.5, 3.55, -6.7, 3.3, -6.1, 3.0, -5.2, 2.6, -4.4, 2.4, -3.6, 1.8, -3.1, 1.0, -3.0, 0, -2.95, -1.2, -3.2, -2.1, -3.0, -2.9, -3.2, -3.45, -4.0, -3.45, -4.8, -2.9, -5.6, -2.1, -5.85, -1.0, -5.55, 0.2, -5.45],
-    fore: [1.7, -3.7], hind: [-2.45, -3.8], bones: [1.56, 1.74], wide: [0.62, 0.9, 0.35, 0.22],
-    tail: [-3.1, -5.4, -3.8, -5.6, -4.6, -4.8, -5.0, -3.2, -4.7, -1.9, -4.7, -1.9, -4.2, -2.8, -3.7, -3.9, -3.2, -4.6],
-    mane: [3.6, -8.8, 2.9, -8.7, 2.1, -7.7, 1.4, -6.5, 1.0, -5.7, 1.7, -5.5, 2.4, -6.1, 2.8, -7.1, 3.5, -7.8],
-    ears: [[3.4, -8.5, 3.4, -8.5, 3.65, -9.5, 3.65, -9.5, 4.0, -8.5, 4.0, -8.5]],
-    eye: [4.25, -7.6],
-    marks: [[4.95, -5.95, 4.7, -6.2, 4.5, -6.1], [3.7, -6.8, 3.9, -7.2, 3.7, -7.8], [1.3, -5.2, 1.75, -4.4, 1.5, -3.5], [-1.6, -5.2, -1.9, -4.2, -1.6, -3.4]],
-  },
-  // The same at full speed, with its neck stretched out.
-  racer: {
-    body: [1.4, -5.9, 2.4, -6.6, 3.5, -7.5, 4.5, -8.2, 5.2, -8.1, 5.9, -7.3, 6.7, -6.5, 6.95, -6.0, 6.6, -5.6, 6.1, -5.7, 5.3, -6.2, 4.7, -6.2, 4.0, -5.4, 3.2, -4.5, 2.7, -3.6, 1.9, -3.1, 0.9, -3.0, -0.3, -3.25, -1.5, -3.7, -2.4, -3.3, -3.1, -3.5, -3.6, -4.3, -3.5, -5.1, -2.9, -5.7, -2.0, -5.85, -0.9, -5.6, 0.3, -5.5],
-    fore: [1.9, -3.7], hind: [-2.5, -3.9], bones: [1.66, 1.84], wide: [0.62, 0.98, 0.36, 0.22],
-    ears: [[4.5, -8.0, 4.5, -8.0, 4.15, -9.0, 4.15, -9.0, 5.0, -8.2, 5.0, -8.2]],
-    eye: [5.45, -7.3],
-    marks: [[6.75, -5.9, 6.4, -6.1, 6.2, -6.0], [4.8, -6.5, 5.0, -6.9, 4.8, -7.5], [1.5, -5.3, 2.0, -4.5, 1.8, -3.5], [-1.6, -5.3, -1.9, -4.4, -1.7, -3.7], [0.6, -3.3, -0.6, -3.5, -1.5, -3.9]],
-  },
-  ox: {
-    body: [1.5, -5.8, 2.6, -5.9, 3.5, -5.5, 4.2, -5.6, 4.9, -5.3, 5.5, -4.3, 5.75, -3.5, 5.3, -2.95, 4.6, -3.1, 4.0, -3.7, 3.5, -3.3, 3.2, -2.4, 2.5, -2.0, 1.4, -2.2, 0, -1.9, -1.4, -2.0, -2.4, -2.3, -3.4, -2.7, -3.8, -3.8, -3.75, -5.0, -3.1, -5.5, -1.6, -5.2, -0.2, -5.2],
-    fore: [1.9, -2.9], hind: [-2.6, -3.1], bones: [1.24, 1.38], wide: [0.78, 1.05, 0.44, 0.34],
-    tail: [-3.6, -5.2, -4.2, -5.1, -4.5, -3.6, -4.4, -2.4, -4.75, -1.6, -4.3, -1.2, -4.0, -1.7, -4.1, -2.5, -4.0, -3.6],
-    ears: [[4.0, -5.1, 3.3, -5.2, 3.1, -4.7, 3.9, -4.5]], horn: [4.1, -5.3, 4.1, -5.3, 4.3, -6.4, 5.9, -7.3, 5.9, -7.3, 5.3, -6.2, 4.85, -5.2, 4.85, -5.2],
-    eye: [4.85, -4.5],
-    marks: [[5.5, -3.7, 5.3, -3.5, 5.35, -3.3], [3.6, -4.9, 3.3, -4.0, 3.5, -3.4], [3.0, -4.0, 2.7, -3.2, 2.8, -2.4], [1.2, -5.0, 1.5, -4.0, 1.2, -2.8], [-2.0, -5.0, -2.3, -4.0, -1.9, -2.8]],
-  },
-  camel: {
-    body: [1.9, -5.9, 2.4, -5.1, 3.0, -4.6, 3.6, -5.1, 3.9, -6.3, 4.2, -7.6, 4.8, -8.6, 5.5, -8.7, 6.2, -8.2, 6.9, -7.9, 6.95, -7.4, 6.3, -7.2, 5.5, -7.3, 5.2, -6.6, 5.0, -5.2, 4.5, -3.9, 3.5, -3.2, 2.5, -3.4, 1.4, -3.5, 0, -3.7, -1.4, -4.0, -2.4, -3.8, -3.1, -4.2, -3.5, -5.0, -3.2, -5.9, -2.4, -6.4, -1.5, -6.9, -0.7, -7.9, 0.1, -7.9, 0.9, -6.9],
-    paws: true, fore: [2.0, -4.3], hind: [-2.3, -4.5], bones: [1.98, 2.1], wide: [0.56, 0.8, 0.36, 0.24],
-    tail: [-3.2, -5.8, -3.8, -5.6, -4.1, -4.5, -4.3, -3.6, -3.9, -3.5, -3.7, -4.4, -3.3, -5.0],
-    ears: [[4.9, -8.4, 4.9, -8.4, 4.6, -9.1, 4.6, -9.1, 5.3, -8.7, 5.3, -8.7]],
-    eye: [5.6, -8.1],
-    marks: [[6.8, -7.5, 6.4, -7.6, 6.1, -7.5], [4.9, -7.9, 4.8, -7.3, 5.1, -6.9], [2.0, -5.4, 2.3, -4.6, 1.9, -3.8], [-1.9, -6.0, -2.2, -5.0, -1.8, -4.1], [4.3, -4.0, 4.5, -4.8, 4.5, -5.6], [3.9, -3.7, 4.1, -4.4, 4.1, -5.2]],
-  },
-  dog: {
-    body: [-1.9, -2.2, -0.8, -2.4, 0.6, -2.5, 1.2, -3.0, 1.9, -3.4, 2.5, -3.0, 3.3, -2.6, 3.2, -2.25, 2.3, -2.2, 1.7, -1.7, 0.9, -1.2, -0.4, -1.5, -1.5, -1.3, -2.1, -1.6],
-    paws: true, fore: [0.9, -1.6], hind: [-1.5, -1.7], bones: [0.8, 0.86], wide: [0.34, 0.44, 0.2, 0.15],
-    tail: [-1.8, -2.1, -2.6, -2.5, -3.3, -3.2, -3.5, -3.2, -3.2, -2.3, -2.5, -1.8],
-    ears: [[1.6, -3.2, 1.0, -3.3, 0.7, -2.7, 1.3, -2.5]],
-    eye: [2.3, -2.8],
-    marks: [[0.6, -2.3, 0.4, -1.9, 0.6, -1.5], [-1.2, -2.2, -1.4, -1.8, -1.1, -1.5]],
-  },
-};
-
-// Where the feet are in a walk, a trot and the sway of a camel: near and far in front,
-// then near and far behind.
-const WALK = [0, 0.5, 0.25, 0.75];
-const TROT = [0, 0.5, 0.5, 0];
-const SWAY = [0, 0.5, 0.12, 0.62];
-function steps(name, t, long, high, turns = WALK) {
-  const { fore, hind } = BEASTS[name];
-  return [fore, fore, hind, hind].map(([x], i) => {
-    const [a, b] = pace(t + turns[i], long, high);
-    return [x + (i % 2 ? 0.45 : -0.05) + a, b];
-  });
-}
-
-// A leg with its knee and its hoof. Its top runs on into the body.
-function shank(ctx, top, [x, y], i, { bones, wide, paws }, tone, pal, eye) {
-  const [front, far] = [i < 2, i % 2 === 1];
-  const heel = [x, y - 0.4];
-  const knee = joint(top, heel, bones[front ? 0 : 1], front ? 1 : -1);
-  const [a, b, c] = [far ? wide[0] * 0.85 : wide[front ? 0 : 1], wide[2], wide[3]];
-  const side = ([ax, ay], [bx, by], w) => {
-    const long = Math.hypot(bx - ax, by - ay) || 1;
-    return [(-(by - ay) / long) * w, ((bx - ax) / long) * w];
-  };
-  const above = [mix(top[0], knee[0], 0.7), mix(top[1], knee[1], 0.7)];
-  const below = [mix(knee[0], x, 0.3), mix(knee[1], heel[1], 0.3)];
-  const spots = [[top, side(top, knee, a)], [above, side(top, knee, b)], [knee, side(top, heel, b)], [below, side(knee, heel, b * 0.72)], [heel, side(knee, heel, c)]];
-  const p = path((q) => {
-    trace(q, spots.flatMap(([[u, v], [dx, dy]]) => [u + dx, v + dy]));
-    trace(q, [...spots].reverse().flatMap(([[u, v], [dx, dy]]) => [u - dx, v - dy]), true);
-    q.closePath();
-  });
-  ctx.fillStyle = tone;
-  ctx.fill(p);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(-12, far ? -12 : top[1] + 0.5, 24, 24);
-  ctx.clip();
-  form(ctx, p, tone, pal, eye, 0.5);
-  ctx.restore();
-  const w = c * 1.3;
-  form(ctx, path(soft, [x - w, y, x - w, y, x - w * 0.8, y - 0.44, x + w * 0.8, y - 0.46, x + w * 1.8, y, x + w * 1.8, y]), paws ? tone : pal.ink, pal, eye, 0.36);
-}
-
-// Everything above the legs leans around the middle of the body.
-function leaning(ctx, lean, draw) {
-  ctx.save();
-  ctx.translate(0, -4);
-  ctx.rotate(lean);
-  ctx.translate(0, 4);
-  draw();
-  ctx.restore();
-}
-
-// An animal up close, on its four feet. `over` draws what it carries.
-function beast(ctx, name, feet, tone, pal, eye, { over, lean = 0, tail, mane } = {}) {
-  const look = { ...BEASTS[name] };
-  tail ??= look.tail;
-  mane ??= look.mane;
-  const near = eye.see(6, 12, 20);
-  const dark = between(tone, pal.soft, 0.55);
-  const [c, s] = [Math.cos(lean), Math.sin(lean)];
-  const leg = (i, off = 0) => {
-    const [x, y] = i < 2 ? look.fore : look.hind;
-    const [u, v] = [x + off, y + off * 0.6 + 4];
-    shank(ctx, [u * c - v * s, u * s + v * c - 4], feet[i], i, look, i % 2 ? dark : tone, pal, eye);
-  };
-  leg(1, 0.3);
-  leg(3, 0.3);
-  leaning(ctx, lean, () => {
-    form(ctx, path(soft, tail), dark, pal, eye, 0.45);
-    const body = path(soft, look.body);
-    form(ctx, body, tone, pal, eye, 0.55);
-    const [x, y] = look.hind;
-    within(ctx, body, () => fine(ctx, near, pal, eye, () => {
-      // Hatching under the belly and on the rump.
-      for (let i = 0; i < 24; i++) {
-        ctx.moveTo(x - 1 + i * 0.24, y + 1.1);
-        ctx.lineTo(x - 0.66 + i * 0.24, y + 0.5 - 0.5 * speck(i, 3));
-      }
-      for (let i = 0; i < 7; i++) bend(ctx, [x - 1.1, y + 0.1 - i * 0.2, x - 0.8, y + 0.2 - i * 0.2, x - 0.4 + (i % 3) * 0.12, y + 0.06 - i * 0.18]);
-    }));
-    if (mane) form(ctx, path(soft, mane), dark, pal, eye, 0.42);
-    for (const e of look.ears) form(ctx, path(soft, e), tone, pal, eye, 0.42);
-    if (look.horn) form(ctx, path(soft, look.horn), pal.card, pal, eye, 0.42);
-    fine(ctx, near, pal, eye, () => {
-      const [u, v] = look.eye;
-      ctx.moveTo(u + 0.12, v);
-      ctx.arc(u, v, 0.12, 0, TAU);
-      for (const m of look.marks) bend(ctx, m);
-    }, 1.6);
-    over?.();
-  });
-  leg(0);
-  leg(2);
-}
 
 // The same from afar: a dark shape on four legs.
 function beastSign(ctx, name, x, y, q, feet, tone, pal, eye, lean = 0, tail = BEASTS[name].tail) {
@@ -219,30 +62,6 @@ function staffed(t, long) {
   const [x, y] = pace(t, long, 0.9);
   const [foot, hand] = [[2.1 + x, y], [1.85 + 0.4 * x, -4.2 + 0.4 * y]];
   return { hand, foot, top: [mix(foot[0], hand[0], 1.76), mix(foot[1], hand[1], 1.76)] };
-}
-
-// Hats that only travellers wear, and where they sit on the head of somebody in this pose.
-const COVERS = {
-  broad: [
-    [[-0.78, -0.4, -0.78, -0.4, -0.66, -1.2, 0, -1.5, 0.62, -1.15, 0.76, -0.36, 0.76, -0.36], [[-0.74, -0.62, 0, -0.74, 0.74, -0.58]]],
-    [[-1.9, -0.1, -1.0, -0.56, 0, -0.66, 1.0, -0.5, 1.95, 0.02, 1.0, -0.14, 0, -0.24, -1.0, -0.2], [[-1.4, -0.26, 0, -0.44, 1.4, -0.16]]],
-  ],
-  turban: [
-    [[-0.3, -0.6, -0.9, -0.2, -1.4, 0.7, -1.1, 1.2, -0.7, 0.7, -0.4, 0], [[-0.6, -0.1, -0.9, 0.4, -1.0, 0.8]]],
-    [[-0.86, -0.3, -0.98, -0.9, -0.4, -1.46, 0.36, -1.4, 0.9, -0.86, 0.78, -0.34, 0, -0.2], [[-0.86, -0.4, -0.1, -1.0, 0.5, -1.36], [-0.6, -0.26, 0.2, -0.7, 0.84, -0.9], [-0.9, -0.8, -0.4, -1.0, 0, -1.42]]],
-  ],
-  tall: [
-    [[-0.66, -0.4, -0.66, -0.4, -0.76, -1.9, -0.76, -1.9, 0, -2.1, 0.74, -1.9, 0.74, -1.9, 0.64, -0.4, 0.64, -0.4], [[-0.66, -0.7, 0, -0.84, 0.64, -0.7], [0.4, -1.8, 0.4, -0.8], [0.56, -1.8, 0.54, -0.8]]],
-    [[-1.3, -0.42, -0.6, -0.6, 0, -0.64, 0.6, -0.58, 1.4, -0.3, 0.6, -0.26, 0, -0.3, -0.6, -0.3], []],
-  ],
-};
-function cover(ctx, name, { hip: [x, y], tilt, nod }, tone, pal, eye, look) {
-  ctx.save();
-  ctx.translate(x + 2.76 * Math.sin(tilt), y - 2.76 * Math.cos(tilt));
-  ctx.rotate(tilt * 0.5 + nod);
-  if (look === 'back') ctx.scale(-1, 1);
-  parts(ctx, COVERS[name].map(([line, marks]) => [tone, line, marks]), '', pal, eye, { size: 1.6, from: 5, width: 0.42 });
-  ctx.restore();
 }
 
 // A plain shape of a sign. Its rim does not need to be filled, as the sign comes on top.
@@ -361,7 +180,7 @@ function wagon(ctx, t, look, pal, eye) {
     p.quadraticCurveTo(1.9, -4, 1.6, -1.9);
     p.closePath();
   });
-  form(ctx, cloth, pal.card, pal, eye, 0.6);
+  form(ctx, cloth, paled(pal.card, 'linen', pal, near), pal, eye, 0.6);
   within(ctx, cloth, () => {
     ctx.fillStyle = pal.shade;
     ctx.beginPath();
@@ -383,7 +202,7 @@ function wagon(ctx, t, look, pal, eye) {
     });
   });
   // It is open in front, and drawn together with a cord.
-  form(ctx, path(soft, [1.7, -6, 1.1, -5.2, 0.9, -3.8, 1.2, -2.2, 1.7, -2, 2, -3.8]), pal.ink, pal, eye, 0.45);
+  form(ctx, path(soft, [1.7, -6, 1.1, -5.2, 0.9, -3.8, 1.2, -2.2, 1.7, -2, 2, -3.8]), paled(pal.ink, 'black', pal, near), pal, eye, 0.45);
   ctx.save();
   ctx.translate(2.2, 1.1);
   ctx.scale(0.66, 0.66);
@@ -393,7 +212,7 @@ function wagon(ctx, t, look, pal, eye) {
   ctx.save();
   ctx.translate(8.1, 1.3);
   ctx.scale(0.62, 0.62);
-  const { mouth } = horse(ctx, { coat: 'pale', bow: 0.12 + 0.04 * Math.sin(t * TAU * 2), gait: t }, pal.red, pal, small);
+  const { mouth } = horse(ctx, { coat: 'bay', bow: 0.12 + 0.04 * Math.sin(t * TAU * 2), gait: t }, pal.red, pal, small);
   fine(ctx, near, pal, small, () => {
     // Harness.
     bend(ctx, [1.6, -5.8, 2.6, -4.6, 2.5, -3.5]);
@@ -426,7 +245,7 @@ function coveredSign(ctx, clock, { seed, look }, pal, eye) {
 }
 
 // A high load of hay on a wagon, drawn by an ox. The farmer walks beside it.
-const straw = (pal) => between(between(pal.road, pal.soft, 0.6), pal.card, 0.74);
+const straw = (pal) => between(between(pal.road, pal.soft, 0.6), pal.card, 0.74); // from afar
 const HAY = [-9.6, -2.3, -9.6, -2.3, -10.6, -3.6, -12.2, -5.6, -12.6, -8, -11.6, -9.6, -8.6, -10.3, -5, -11, -1.6, -10.6, 1.4, -10, 3.4, -8.8, 4.2, -6.8, 3.2, -4.6, 1.8, -2.3, 1.8, -2.3, -3.6, -2.0];
 function stack(ctx, pal, eye) {
   const near = eye.see(7, 14, 22);
@@ -435,7 +254,7 @@ function stack(ctx, pal, eye) {
     ['pale', pane(-10.8, -1.9, 13.2, 0.9), [[-10.6, -1.5, 2.3, -1.5], [-8.8, -1.9, -8.8, -1], [-5, -1.9, -5, -1], [-1.4, -1.9, -1.4, -1]]],
   ], '', pal, eye, { size: 7, width: 0.5 });
   const load = path(soft, HAY);
-  form(ctx, load, straw(pal), pal, eye, 0.6);
+  form(ctx, load, tone('corn', pal), pal, eye, 0.6, 0.7);
   within(ctx, load, () => {
     ctx.fillStyle = pal.shade;
     for (const [x, y] of [[0, 0], [1.5, 1.2]]) {
@@ -489,7 +308,7 @@ function hay(ctx, clock, { seed, look }, pal, eye, way) {
   }, way);
   for (const x of [-8, -0.8]) roll(ctx, eye, 'hay', x, -0.5, 1.7, clock, pal, way);
   put(ctx, eye, `hay ${pal.ink}`, 0, jolt(clock, 0.6), [-14, -13.4, 9, 1], (pen) => stack(pen, pal, eye), way);
-  put(ctx, eye, `ox ${ox} ${pal.ink}`, way * 8.4, 1.2, [-4.6, -6.4, 5.4, 0.6], (pen) => smaller(pen, 0, 0, 0.8, eye, (e) => beast(pen, 'ox', steps('ox', ox, reach('hay', OX, 0.8), 0.8), between(pal.soft, pal.card, 0.36), pal, e, {
+  put(ctx, eye, `ox ${ox} ${pal.ink}`, way * 8.4, 1.2, [-4.6, -6.4, 5.4, 0.6], (pen) => smaller(pen, 0, 0, 0.8, eye, (e) => beast(pen, 'ox', steps('ox', ox, reach('hay', OX, 0.8), 0.8), tone('ox', pal), pal, e, {
     lean: 0.016 * Math.sin(ox * 2 * TAU),
     over: () => {
       // The yoke on its neck.
@@ -501,8 +320,7 @@ function hay(ctx, clock, { seed, look }, pal, eye, way) {
     shadow(pen, 0.2, 0.1, 3, pal, e);
     const pose = stride(farmer, reach('hay', FARMER, 0.76));
     pose.hands[1] = [1.9, -4.3];
-    man(pen, { look, hat: 'bare', coat: 'river', sleeves: 'card', hold: (c, [x, y]) => stick(c, [x - 0.8, y + 0.7, x + 4, y - 2.9], 0.2, pal, e) }, pose, '', pal, e);
-    cover(pen, 'broad', pose, straw(pal), pal, e, look);
+    man(pen, { look, hat: 'bare', over: 'straw', coat: 'river', sleeves: 'card', hold: (c, [x, y]) => stick(c, [x - 0.8, y + 0.7, x + 4, y - 2.9], 0.2, pal, e) }, pose, '', pal, e);
   }), way);
 }
 
@@ -566,8 +384,7 @@ function coachwork(ctx, hat, inside, outside, pal, eye) {
   ], '', pal, eye, { size: 7, width: 0.5 });
   smaller(ctx, 0.4, -1.5, 0.72, eye, (e) => {
     const pose = { hip: [0, -5.1], tilt: 0.06, nod: 0.02, feet: [[2.5, -2.2], [3.0, -2.3]], hands: [[2.0, -6.2], [1.9, -7.4]] };
-    man(ctx, { look: outside, hat: 'bare', hose: 'card', elbow: [-1, 1], sleeves: 'soft', coat: 'soft', hold: (c, [x, y]) => stick(c, [x - 0.3, y + 0.8, x + 1.5, y - 4.6], 0.18, pal, e) }, pose, '', pal, e);
-    cover(ctx, 'tall', pose, 'soft', pal, e, outside);
+    man(ctx, { look: outside, hat: 'bare', over: 'tall', felt: 'soft', hose: 'card', elbow: [-1, 1], sleeves: 'soft', coat: 'soft', hold: (c, [x, y]) => stick(c, [x - 0.3, y + 0.8, x + 1.5, y - 4.6], 0.18, pal, e) }, pose, '', pal, e);
   });
 }
 
@@ -594,7 +411,7 @@ function coach(ctx, clock, { seed, look }, pal, eye, way) {
     put(ctx, eye, `trot ${t} ${dy} ${pal.ink}`, way * (8 + dx), 1.2 + dy, [-4, -7.4, 4.2, 0.6], (pen) => smaller(pen, 0, 0, 0.68, eye, (e) => {
       const up = rise(t);
       pen.translate(0, up);
-      beast(pen, 'horse', trot(t, 0.68).map(([x, y]) => [x, y - up]), between(pal.soft, pal.card, dy ? 0.14 : 0.66), pal, e, {
+      beast(pen, 'horse', trot(t, 0.68).map(([x, y]) => [x, y - up]), tone(dy ? 'bay' : 'roan', pal), pal, e, {
         over: () => fine(pen, 1, pal, e, () => {
           for (const l of [[1.6, -5.8, 2.6, -4.8, 2.4, -3.5], [2.0, -5.9, 2.9, -4.9, 2.7, -3.9], [2.6, -4.4, 0, -4.4, -3.4, -4.3], [-0.9, -5.5, -1.1, -4, -0.9, -3.2], [3.6, -8.5, 4.1, -7.2, 4.2, -6.2], [4.1, -7.0, 4.8, -7.1]]) bend(pen, l);
         }, 2.4),
@@ -638,27 +455,8 @@ const BACKS = [5.4, -2.4, -10.2];
 function train(seed) {
   const [many, first] = [speck(seed, 11) < 0.6 ? 3 : 2, Math.floor(speck(seed, 12) * 6)];
   const off = many === 3 ? 0 : -3.6;
-  return { guide: 12 + off, list: BACKS.slice(0, many).map((x, i) => ({ x: x + off, off: i * 0.37, kind: (i + first) % 2 ? 'bales' : 'baskets', coat: (i + first) % 3 ? 'pale' : 'soft' })).reverse() };
+  return { guide: 12 + off, list: BACKS.slice(0, many).map((x, i) => ({ x: x + off, off: i * 0.37, kind: (i + first) % 2 ? 'bales' : 'baskets', coat: (i + first) % 3 ? 'dun' : 'soft' })).reverse() };
 }
-const LOADS = {
-  baskets: [
-    ['cloth', [-1.9, -5.5, -1.9, -5.5, 1.3, -5.6, 1.3, -5.6, 1.2, -4.6, 1.2, -4.6, -1.8, -4.4, -1.8, -4.4]],
-    ['card', [-1.4, -5.6, -1.7, -6.7, -0.8, -7.5, 0.2, -7.3, 1.0, -6.6, 0.9, -5.6], [[-1.2, -6.4, -0.3, -6.1, 0.8, -6.4], [-0.4, -7.3, -0.2, -6.4, -0.4, -5.7]]],
-    ['pale', [-2.0, -5.1, -2.0, -5.1, 1.2, -5.1, 1.2, -5.1, 0.9, -2.9, 0.9, -2.9, -0.4, -2.6, -1.7, -2.9, -1.7, -2.9], [[-1.9, -4.5, -0.4, -4.3, 1.1, -4.5], [-1.85, -3.9, -0.4, -3.7, 1.05, -3.9], [-1.8, -3.3, -0.4, -3.1, 1, -3.3], [-1.4, -5, -1.2, -2.8], [-0.7, -5, -0.6, -2.7], [0, -5, 0, -2.7], [0.6, -5, 0.5, -2.8]]],
-  ],
-  bales: [
-    ['cloth', [-2.1, -5.4, -2.1, -5.4, 1.4, -5.6, 1.4, -5.6, 1.4, -4.2, 1.4, -4.2, -2.1, -4.0, -2.1, -4.0]],
-    ['pale', [-1.7, -5.6, -1.9, -6.4, -1.2, -7.2, 0.6, -7.3, 1.3, -6.5, 1.1, -5.7], [[-1.0, -7.1, -1.1, -5.7], [0.4, -7.2, 0.5, -5.7]]],
-    ['card', [-2.2, -3.0, -2.5, -4.6, -1.9, -5.7, 0.6, -5.8, 1.4, -4.8, 1.3, -3.2, 0.2, -2.7, -1.4, -2.6], [[-1.3, -5.6, -1.5, -4.2, -1.2, -2.7], [0.3, -5.7, 0.5, -4.2, 0.3, -2.8], [-2.3, -4.2, -0.4, -4.0, 1.3, -4.2]]],
-  ],
-};
-function mule(ctx, kind, coat, t, pal, eye) {
-  const { ear: [x, y] } = horse(ctx, { coat, bow: 0.34 + 0.05 * Math.sin(t * 2 * TAU), gait: t }, pal.red, pal, eye);
-  parts(ctx, [0.5, 0].map((a) => [coat, [x - 0.2 + a, y + 0.3, x - 1.0 + a, y - 0.9, x - 0.9 + a, y - 2.0, x - 0.3 + a, y - 1.4, x + 0.4 + a, y], [[x - 0.1 + a, y, x - 0.5 + a, y - 0.7, x - 0.7 + a, y - 1.4]]]), '', pal, eye, { size: 2, width: 0.42 });
-  ctx.translate(0, 0.1 * Math.sin(t * 2 * TAU));
-  parts(ctx, LOADS[kind], pal.red, pal, eye, { size: 3 });
-}
-
 function mules(ctx, clock, { seed, look }, pal, eye, way) {
   const { guide, list } = train(seed);
   for (const { x, off, kind, coat } of list) {
@@ -674,8 +472,7 @@ function mules(ctx, clock, { seed, look }, pal, eye, way) {
     const long = reach('mules', GUIDE, 0.84);
     const { hand, foot, top } = staffed(t, long);
     const pose = stride(t, long, { tilt: 0.12, hands: [[-1.3, -3.6], hand] });
-    man(pen, { look, hat: 'bare', beard: 'soft', coat: 'red', sleeves: 'card', hold: (c) => stick(c, [...foot, ...top], 0.22, pal, e), elbow: [1, -1] }, pose, '', pal, e);
-    cover(pen, 'broad', pose, 'soft', pal, e, look);
+    man(pen, { look, skin: 1, hat: 'bare', over: 'broad', beard: 'soft', coat: 'red', sleeves: 'card', hold: (c) => stick(c, [...foot, ...top], 0.22, pal, e), elbow: [1, -1] }, pose, '', pal, e);
   }), way);
   // One rope from each to the next.
   cords(ctx, eye, way, pal, list.map(({ x }, i) => {
@@ -697,10 +494,10 @@ function mulesSign(ctx, clock, { seed, look }, pal, eye) {
 // Three who walk to some far place, each in a time of his own.
 const PILGRIMS = [
   { at: 6.6, long: 1.15, tone: 'soft', hat: 'pale' },
-  { at: 0, long: 1.24, tone: 'pale', hat: 'soft', beard: 'grey', lamp: true },
-  { at: -6.8, long: 1.07, tone: 'red', hat: 'pale', bundle: true },
+  { at: 0, long: 1.24, skin: 1, tone: 'pale', hat: 'soft', beard: 'grey', lamp: true },
+  { at: -6.8, long: 1.07, skin: 4, tone: 'red', hat: 'pale', bundle: true },
 ];
-const toned = (name, pal) => (name === 'pale' ? between(pal.soft, pal.card, 0.5) : pal[name]);
+const toned = (name, pal) => tone(name === 'pale' ? 'flax' : name, pal);
 // One of them looks around, and now and then a second one.
 const wary = (i, { seed, look }) => (i === Math.floor(speck(seed, 32) * 3) || speck(seed, i + 33) < 0.2 ? look : undefined);
 const hours = ({ long }, i, clock, seed) => clock / long + 0.31 * i + speck(seed, 20);
@@ -715,7 +512,7 @@ function lantern(ctx, x, y, t, pal, eye) {
   ctx.restore();
 }
 
-function pilgrim(ctx, { tone, hat, beard, lamp, bundle, long }, look, t, pal, eye) {
+function pilgrim(ctx, { skin, tone, hat, beard, lamp, bundle, long }, look, t, pal, eye) {
   shadow(ctx, 0.2, 0.1, 3.2, pal, eye);
   const wide = reach('pilgrims', long, 0.92);
   const { hand, foot, top } = staffed(t, wide);
@@ -734,7 +531,7 @@ function pilgrim(ctx, { tone, hat, beard, lamp, bundle, long }, look, t, pal, ey
   }
   const color = toned(tone, pal);
   man(ctx, {
-    look, hat: 'bare', beard, sleeves: tone === 'red' ? 'red' : 'soft',
+    look, skin, hat: 'bare', over: 'broad', felt: toned(hat, pal), beard, sleeves: tone === 'red' ? 'red' : 'soft',
     hold: (c) => {
       stick(c, [...foot, ...top], 0.26, pal, eye);
       if (lamp) lantern(c, ...top, t, pal, eye);
@@ -750,7 +547,6 @@ function pilgrim(ctx, { tone, hat, beard, lamp, bundle, long }, look, t, pal, ey
       }, 1.2));
     },
   }, pose, color, pal, eye);
-  cover(ctx, 'broad', pose, hat, pal, eye, look);
 }
 
 function pilgrims(ctx, clock, { seed, look }, pal, eye, way) {
@@ -772,37 +568,10 @@ function pilgrimsSign(ctx, clock, { seed, look }, pal, eye) {
 
 // A sheep on its thin legs.
 const SHEEP = 0.8;
-const FLEECE = Array.from({ length: 22 }, (_, i) => {
-  const [a, r] = [(i / 22) * TAU, i % 2 ? 1.14 : 0.94];
-  return [-0.3 + Math.cos(a) * 1.9 * r, -2.2 + Math.sin(a) * 1.2 * r];
-}).flat();
-const MUZZLE = [1.0, -3.2, 1.7, -3.5, 2.4, -3.0, 3.0, -2.2, 2.6, -1.8, 2.0, -2.0, 1.4, -2.3];
-const FACE = [0.75, -3.3, 1.5, -3.7, 2.25, -3.3, 2.1, -2.3, 1.85, -1.6, 1.5, -1.45, 1.15, -1.6, 0.9, -2.3]; // from in front
 const trotters = (t) => [0.8, 1.15, -1.5, -1.1].map((x, i) => {
   const [a, b] = pace(t + WALK[i], reach('flock', SHEEP, 1), 0.5);
   return [x, -1.4, x + a, b];
 });
-function sheep(ctx, t, dark, stares, pal, eye) {
-  shadow(ctx, 0, 0.1, 2.8, pal, eye);
-  for (const l of trotters(t)) stick(ctx, l, 0.16, pal, eye);
-  ctx.translate(0, 0.1 * Math.sin(t * 2 * TAU));
-  form(ctx, path(soft, FLEECE), dark ? pal.soft : pal.card, pal, eye, 0.5);
-  fine(ctx, eye.see(3, 12, 20), pal, eye, () => {
-    for (let i = 0; i < 15; i++) {
-      const [x, y] = [-1.9 + 3 * speck(i, 3), -3.0 + 1.7 * speck(3, i)];
-      bend(ctx, [x, y, x + 0.16, y + 0.24, x + 0.36, y + 0.16, x + 0.3, y - 0.06]);
-    }
-    for (let i = 0; i < 8; i++) bend(ctx, [-1.4 + i * 0.3, -0.95, -1.2 + i * 0.3, -1.3]);
-  }, 1.2);
-  if (stares) return parts(ctx, [
-    ...[-1, 1].map((side) => [dark ? 'soft' : 'card', [0.5, -3.1, 1.2, -3.3, 1.7, -2.9, 0.9, -2.7].map((v, i) => (i % 2 ? v : 1.5 + side * v))]),
-    ['soft', FACE],
-    ...[1.12, 1.88].flatMap((x) => [['card', round(x, -2.75, 0.25)], ['ink', round(x, -2.75, 0.05)]]),
-  ], '', pal, eye, { size: 3, width: 0.36 });
-  ctx.translate(0, 0.1 * Math.sin(t * TAU));
-  parts(ctx, [['soft', MUZZLE], [dark ? 'soft' : 'card', [1.3, -3.2, 0.5, -3.1, 0.4, -2.6, 1.2, -2.7]], ['card', round(2.05, -2.75, 0.14)]], '', pal, eye, { size: 3, width: 0.42 });
-}
-
 // Where each of the flock is. They do not keep quite in line, and one may be a black one. When
 // somebody looks at us it is a sheep in front, and the others walk on.
 const FLOCK = [[7.6, -1.3], [3.2, -1.7], [-1.4, -1.2], [9.6, 1.1], [5.2, 1.5], [0.8, 1.2]];
@@ -820,12 +589,15 @@ const scurry = (t) => steps('dog', t, 0.62, 0.6, TROT);
 function flock(ctx, clock, { seed, look }, pal, eye, way) {
   for (const { x, y, t, dark, stares } of herd(clock, { seed, look })) {
     const now = step(t, 12);
-    put(ctx, eye, `sheep ${now} ${dark} ${stares} ${pal.ink}`, way * x, y, [-3.2, -4.4, 4, 1], (pen) => sheep(pen, now, dark, stares, pal, eye), way);
+    put(ctx, eye, `sheep ${now} ${dark} ${stares} ${pal.ink}`, way * x, y, [-3.2, -4.4, 4, 1], (pen) => {
+      shadow(pen, 0, 0.1, 2.8, pal, eye);
+      sheep(pen, trotters(now), now, { dark, stares }, pal, eye);
+    }, way);
   }
   const run = step(clock / DOG, 12);
   put(ctx, eye, `dog ${run} ${pal.ink}`, way * dogAt(clock, seed), 4, [-4.4, -4.4, 4.4, 1], (pen) => smaller(pen, 0, 0, 0.86, eye, (e) => {
     shadow(pen, 0, 0.1, 3, pal, e);
-    beast(pen, 'dog', scurry(run), between(pal.soft, pal.card, 0.25), pal, e, { lean: 0.07 * Math.sin(2 * TAU * run) });
+    beast(pen, 'dog', scurry(run), tone('hound', pal), pal, e, { lean: 0.07 * Math.sin(2 * TAU * run) });
   }), way);
   const t = step(clock / SHEPHERD);
   const back = look === 'back' ? look : undefined;
@@ -858,29 +630,15 @@ function flockSign(ctx, clock, { seed, look }, pal, eye) {
 const STRING = [7.4, -0.9, -9.2];
 const CAMEL = 1.7;
 const swaying = (i, clock, seed) => clock / CAMEL + i * 0.29 + speck(seed, 4);
-const LADEN = [
-  ['card', [-1.8, -4.8, -2.2, -5.8, -1.6, -6.7, 0.8, -6.8, 1.4, -5.9, 1.2, -4.9, 0, -4.5], [[-1.1, -6.6, -1.2, -5.6, -1, -4.7], [0.5, -6.7, 0.6, -5.6, 0.4, -4.7], [-2.1, -5.4, 0, -5.2, 1.4, -5.4]]],
-  ['pale', [-1.9, -6.5, -2.2, -7.6, -1.4, -8.6, 0.5, -8.7, 1.3, -7.8, 1.1, -6.6], [[-1.1, -8.5, -1.2, -7.5, -1, -6.6], [0.3, -8.6, 0.5, -7.6, 0.3, -6.6]]],
-];
-const SADDLE = ['soft', [-1.7, -7.1, -1.9, -8.6, -1.4, -8.7, -0.9, -7.9, 0.6, -7.9, 1.1, -8.8, 1.5, -8.6, 1.3, -7.0]];
-const RUG = ['red', [-2.0, -6.4, -2.0, -6.4, 1.3, -6.5, 1.3, -6.5, 1.6, -3.9, 1.6, -3.9, -0.4, -3.5, -2.3, -3.9, -2.3, -3.9], [[-2, -5.9, 1.3, -6], [-2.2, -4.3, -0.4, -4.0, 1.5, -4.3]]];
 function camel(ctx, t, i, look, pal, eye) {
   const lean = 0.03 * Math.sin(t * TAU);
-  beast(ctx, 'camel', steps('camel', t, reach('camels', CAMEL, 0.82), 1.1, SWAY), between(pal.soft, pal.card, [0.56, 0.42, 0.64][i]), pal, eye, {
-    lean,
+  laden(ctx, steps('camel', t, reach('camels', CAMEL, 0.82), 1.1, SWAY), between(tone('camel', pal), pal[i === 1 ? 'soft' : 'card'], [0, 0.2, 0.3][i]), pal, eye, {
+    lean, load: i > 0,
     over: () => {
-      parts(ctx, i ? [RUG, ...LADEN] : [RUG, SADDLE], '', pal, eye, { size: 3, width: 0.45 });
-      fine(ctx, 1, pal, eye, () => {
-        // Tassels on the rug, and the halter.
-        for (let k = 0; k < 8; k++) bend(ctx, [-2.1 + k * 0.5, -3.75, -2.15 + k * 0.5 + lean * 4, -3.1]);
-        bend(ctx, [5.3, -8.6, 5.9, -8, 5.9, -7.3]);
-        bend(ctx, [5.8, -8, 6.5, -8, 6.8, -7.8]);
-      }, 2);
       if (i) return;
       const pose = { hip: [-0.1, -4.6], tilt: 0.04 + lean * 2, nod: -lean, feet: [[1.9, -2.5], [2.4, -2.6]], hands: [[1.9, -5.6], [2.0, -5.9]] };
       smaller(ctx, -0.2, -4.0, 0.84, eye, (e) => {
-        man(ctx, { look, hat: 'bare', beard: 'soft', coat: 'card', sleeves: 'card', hose: 'card' }, pose, '', pal, e);
-        cover(ctx, 'turban', pose, 'card', pal, e, look);
+        man(ctx, { look, skin: 3, hat: 'bare', over: 'turban', felt: 'linen', beard: 'soft', coat: 'linen', sleeves: 'linen', hose: 'card' }, pose, '', pal, e);
       });
     },
   });
@@ -992,7 +750,7 @@ function poleTop(t) {
 function gallant(ctx, t, look, color, pal, eye) {
   const [lift, lean] = [leap(t), pitch(t)];
   ctx.translate(0, lift);
-  beast(ctx, 'racer', gallop(t, LARGE).map(([x, y]) => [x, y - lift]), between(pal.soft, pal.card, 0.5), pal, eye, {
+  beast(ctx, 'racer', gallop(t, LARGE).map(([x, y]) => [x, y - lift]), tone('bay', pal), pal, eye, {
     lean, tail: tailed(t), mane: maned(t),
     over: () => {
       parts(ctx, [
@@ -1260,8 +1018,7 @@ function fisher(ctx, look, pal, eye) {
     const pose = { hip: [0, -2.9], tilt: -0.16, nod: 0.1, feet: [[-0.7, 0], [0.8, 0]], hands: [[-2.1, -4.3], [-1.6, -5]] };
     ctx.scale(-1, 1);
     pose.hands = pose.hands.map(([x, y]) => [-x, y]);
-    man(ctx, { look, hat: 'bare', beard: 'grey', coat: 'river', sleeves: 'card' }, pose, '', pal, e);
-    cover(ctx, 'broad', pose, 'soft', pal, e, look);
+    man(ctx, { look, hat: 'bare', over: 'broad', beard: 'grey', coat: 'river', sleeves: 'card' }, pose, '', pal, e);
   });
   // A basket full of fish.
   parts(ctx, [
